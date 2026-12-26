@@ -20,7 +20,12 @@ let hoverContextSeq = 0;
  * (`PLAYBACK_SOFT_ALPHA` через обёртки сил, alpha=1 только на паузе), камера —
  * однократный дот без перезапуска поверх идущего (`FitDotState` в camera.ts,
  * без периодического `fitNetwork`), новая мысль при воспроизведении
- * наследует скорость видимых соседей (`cloudSpawnVelocity`)).
+ * наследует скорость видимых соседей (`cloudSpawnVelocity`)); волна 12,
+ * 26.12.2026 — подсветка связей на паузе (наведение на связь и на мысль без
+ * Ctrl с задержкой 0.5 с: линия/соседи поверх облачков цветом `--warn`,
+ * как на карте) и преддемонстрация новых мыслей при воспроизведении
+ * (пачка демо-облачков поверх схемы в экранных px, перетекание в готовую
+ * точку графа, физика неизменна)).
  *
  * Модуль отвечает за:
  *  - рендер мыслей в canvas движка как ОБЛАЧКОВ (силуэт облачка фабрики:
@@ -144,6 +149,9 @@ import {
   CLOUD_NAME_MAX_WIDTH_PX,
   DRAG_VELOCITY_DECAY,
   FIT_ZOOM_MAX,
+  HOVER_HIGHLIGHT_DELAY_MS,
+  IDLE_HOVER_HIGHLIGHT,
+  LINK_HIGHLIGHT_EXTRA_WIDTH_PX,
   HIGHLIGHT_BORDER_DETAIL_EXTRA,
   HIGHLIGHT_BORDER_WIDTH,
   TIMELAPSE_ALPHA_MIN,
@@ -164,9 +172,21 @@ import {
   cloudSpawnVelocity,
   cloudSpringStrength,
   createIsolatedForce,
+  DEMO_FLIGHT_LAND_FRACTION,
+  demoEase,
+  demoLerp,
+  demoPackLayout,
+  demoPackSchedule,
+  demoPhaseAt,
+  demoShowIcons,
+  hoverHighlightActivate,
+  hoverHighlightHover,
   playbackReheatScale,
   playbackSettleScale,
   pointRadius,
+  type DemoPackLayout,
+  type HoverHighlightState,
+  type HoverHighlightTarget,
   type IsolatedForce,
 } from './layout.js';
 import { wrapTitleLines } from './export.js';
@@ -188,6 +208,9 @@ import {
   type TimelapseIndex,
 } from './projection.js';
 import {
+  DAY_MS,
+  GAP_SKIP_SECONDS,
+  gapPlaybackSeconds,
   isAtToday,
   SKIP_PLATE_MS,
   type TimeRange,
@@ -343,6 +366,55 @@ export interface TimelapseEngineHandle {
   destroy(): void;
 }
 
+/** Состояние преддемонстрации новой мысли на демо-слое (волна 12). */
+interface NodeDemoState {
+  /** Момент появления мысли в кадре (performance.now, мс). */
+  startAt: number;
+  /** Сколько показывать мысль на демо-слое перед перелётом, мс. */
+  holdMs: number;
+  /** Длительность перелёта к месту в схеме, мс (усечён под следующий шаг). */
+  flightMs: number;
+  /** Центр слота пачки на экране (CSS px от угла холста). */
+  slotX: number;
+  slotY: number;
+  /** Размер демо-облачка на экране (CSS px; одинаков для всей пачки). */
+  width: number;
+  height: number;
+  /** Показывать ли иконки (быстрый показ — без иконок). */
+  showIcons: boolean;
+  /** Номер пачки (один визуальный кадр — одна пачка). */
+  batch: number;
+}
+
+/** Экранная геометрия демо-облачка в момент кадра (волна 12). */
+interface DemoVisual {
+  phase: 'hold' | 'flow';
+  progress: number;
+  screenX: number;
+  screenY: number;
+  width: number;
+  height: number;
+}
+
+/** Переопределения отрисовки облачка: демо-слой и подсветка наведения (волна 12). */
+interface CloudPaintOptions {
+  /** Центр облачка в графовых координатах (демо-слой — экранная точка, а не позиция узла). */
+  center?: { x: number; y: number };
+  /** Размер облачка на экране, CSS px (демо-слой — фиксированный, не от зума). */
+  screenWidth?: number;
+  screenHeight?: number;
+  /** Рисовать ли иконку в детальном наполнении (по умолчанию да). */
+  showIcon?: boolean;
+  /** Подсветка периода (по умолчанию — `node.highlighted || node.playbackNew`). */
+  lit?: boolean;
+  /** Переопределить цвет рамки (подсветка наведения --warn). */
+  borderColor?: string;
+  /** Переопределить толщину рамки в CSS px (подсветка наведения 2 px). */
+  borderWidth?: number;
+  /** Кольцо-ореол снаружи рамки (подсветка наведения --warn-glow). */
+  glowColor?: string | null;
+}
+
 /** Узел графа force-graph: мысль таймлапса. */
 interface TimelapseNode extends NodeObject {
   id: string;
@@ -351,6 +423,10 @@ interface TimelapseNode extends NodeObject {
   visible: boolean;
   state: number;
   highlighted: boolean;
+  /** Мысль появилась в текущем периоде воспроизведения — подсветка периода до смены периода (волна 12). */
+  playbackNew: boolean;
+  /** Преддемонстрация новой мысли поверх схемы (волна 12); `null` — обычная отрисовка. */
+  demo: NodeDemoState | null;
   degree: number;
   freshnessMs: number;
   cloudWidth: number;
@@ -427,6 +503,10 @@ interface ThemeTokens {
    * отличная от рамки открытой мысли на всех темах и слоях (guard-cloud-state-frames).
    */
   highlightFrame: string;
+  /** Цвет подсветки наведения связи/мысли на карте (`--warn`, волна 12). */
+  warn: string;
+  /** Ореол подсветки наведения (`--warn-glow`, волна 12). */
+  warnGlow: string;
 }
 
 /** Снимок узла для диагностики стенда (`window.__etnTimelapseProbe`). */
@@ -452,6 +532,8 @@ export interface TimelapseProbeNode {
   iconPx: number;
   /** Сколько строк текста помещается в облачке при текущем зуме (ревизия 4). */
   maxTextLines: number;
+  /** Мысль новая в текущем периоде воспроизведения (подсветка периода, волна 12). */
+  playbackNew: boolean;
 }
 
 /** Состояние растров иконок движка (диагностика стенда). */
@@ -461,6 +543,55 @@ export interface TimelapseProbeIconStats {
   failed: number;
   pending: number;
   defaultSrcReady: boolean;
+}
+
+/** Демо-облачко преддемонстрации новой мысли в снимке стенда (волна 12). */
+export interface TimelapseProbeDemoNode {
+  id: string;
+  title: string;
+  batch: number;
+  phase: 'hold' | 'flow';
+  screenX: number;
+  screenY: number;
+  width: number;
+  height: number;
+  /** Демо-мысль всегда подсвечена цветом периода (волна 12). */
+  highlighted: boolean;
+  showIcons: boolean;
+  iconDrawn: boolean;
+  /** Сколько мс прошло с момента появления мысли в кадре (волна 12). */
+  elapsedMs: number;
+  /** Время показа демо-облачка, мс (волна 12). */
+  holdMs: number;
+  /** Длительность перелёта демо-облачка к месту в схеме, мс (волна 12). */
+  flightMs: number;
+}
+
+/** Цель подсветки наведения в снимке стенда (волна 12). */
+export interface TimelapseProbeHighlightTarget {
+  kind: 'link' | 'node';
+  id: string;
+}
+
+/** Состояние подсветки наведения на паузе в снимке стенда (волна 12). */
+export interface TimelapseProbeHighlight {
+  pending: TimelapseProbeHighlightTarget | null;
+  active: TimelapseProbeHighlightTarget | null;
+  linkIds: string[];
+  nodeIds: string[];
+}
+
+/** Состояние демо-слоя преддемонстрации новых мыслей (волна 12). */
+export interface TimelapseProbeDemo {
+  active: number;
+  hold: number;
+  flow: number;
+  lastHoldMs: number;
+  lastShowIcons: boolean;
+  batches: number;
+  shown: number;
+  landed: number;
+  nodes: TimelapseProbeDemoNode[];
 }
 
 /** Диагностические счётчики движка с открытия (стенд/замеры, только чтение). */
@@ -493,6 +624,10 @@ export interface TimelapseProbeSnapshot {
   drawnNodes: number;
   icons: TimelapseProbeIconStats;
   counters: TimelapseProbeCounters;
+  /** Подсветка наведения на паузе (волна 12). */
+  highlight: TimelapseProbeHighlight;
+  /** Демо-слой преддемонстрации новых мыслей (волна 12). */
+  demo: TimelapseProbeDemo;
   nodes: TimelapseProbeNode[];
 }
 
@@ -723,6 +858,8 @@ function readThemeTokens(): ThemeTokens {
     frameOpen: '#c02f77',
     focusRingContrast: '#1b2436',
     highlightFrame: '#0f8f86',
+    warn: '#c98a06',
+    warnGlow: 'rgba(201, 138, 6, 0.35)',
   };
   try {
     const rootEl = document.documentElement;
@@ -748,6 +885,8 @@ function readThemeTokens(): ThemeTokens {
       frameOpen: read('--frame-open', read('--focus-accent', read('--accent', fallback.frameOpen))),
       focusRingContrast: read('--focus-ring-contrast', fallback.focusRingContrast),
       highlightFrame: read('--frame-selected', read('--selection', fallback.highlightFrame)),
+      warn: read('--warn', fallback.warn),
+      warnGlow: read('--warn-glow', fallback.warnGlow),
     };
   } catch {
     return fallback;
@@ -965,6 +1104,8 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let highlightFrameCss = '';
   let frameOpenCss = '';
   let focusRingContrastCss = '';
+  let warnCss = '';
+  let warnGlowCss = '';
   const refreshPaletteCss = (): void => {
     activeNodeCss = timelapseColorCss(palette.activeNode);
     inactiveNodeCss = timelapseColorCss(palette.inactiveNode);
@@ -973,6 +1114,8 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     highlightFrameCss = tokens.highlightFrame;
     frameOpenCss = tokens.frameOpen;
     focusRingContrastCss = tokens.focusRingContrast;
+    warnCss = tokens.warn;
+    warnGlowCss = tokens.warnGlow;
   };
   refreshPaletteCss();
 
@@ -991,6 +1134,11 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let lastFitZoom = 1;
   let lastReportedZoom = 0;
   let hoveredNodeId: string | null = null;
+  let hoveredLinkId: string | null = null;
+  /** Подсветка по наведению на паузе (волна 12): ожидание 0.5 с и активная цель. */
+  let hoverHighlight: HoverHighlightState = IDLE_HOVER_HIGHLIGHT;
+  let hoverHighlightTimer: ReturnType<typeof setTimeout> | null = null;
+  let hoverHighlightEpoch = 0;
   let hoverAnchorNodeId: string | null = null;
   let ctrlHeld = false;
   let releaseHoverContext: (() => void) | null = null;
@@ -1040,6 +1188,13 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let reheatSoftCount = 0;
   let cameraRetargetCount = 0;
   let playbackSpawnCount = 0;
+  /** Время кадра отрисовки (performance.now, мс) — для фаз демо-слоя (волна 12). */
+  let frameNow = 0;
+  let demoBatchSeq = 0;
+  let demoShownCount = 0;
+  let demoLandedCount = 0;
+  let lastDemoHoldMs = 0;
+  let lastDemoShowIcons = false;
   let fpsWindow: FpsWindow | null = null;
   let avgFps: number | null = null;
   let skipTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1124,13 +1279,25 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     graph.nodeVisibility(NODE_VISIBILITY);
   }
 
+  /** Подсветить подпись связи цветом --warn, когда активна подсветка этой связи (волна 12). */
+  function syncLinkLabelHighlight(): void {
+    const highlighted =
+      !linkLabel.classList.contains('hidden') &&
+      hoverHighlight.active !== null &&
+      hoverHighlight.active.kind === 'link' &&
+      hoverHighlight.active.id === hoveredLinkId;
+    linkLabel.classList.toggle('timelapse-link-label--highlighted', highlighted);
+  }
+
   function hideLinkLabel(): void {
     linkLabel.classList.add('hidden');
+    linkLabel.classList.remove('timelapse-link-label--highlighted');
   }
 
   function showLinkLabel(text: string): void {
     linkLabel.textContent = text;
     linkLabel.classList.remove('hidden');
+    syncLinkLabelHighlight();
     updateLinkLabelPosition();
   }
 
@@ -1397,11 +1564,12 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     ctx: CanvasRenderingContext2D,
     viewScaleNow: number,
     hovered: boolean,
+    opts?: CloudPaintOptions,
   ): void {
-    const cx = node.x ?? 0;
-    const cy = node.y ?? 0;
-    const w = node.cloudWidth * viewScaleNow;
-    const h = node.cloudHeight * viewScaleNow;
+    const cx = opts?.center?.x ?? node.x ?? 0;
+    const cy = opts?.center?.y ?? node.y ?? 0;
+    const w = opts?.screenWidth ?? node.cloudWidth * viewScaleNow;
+    const h = opts?.screenHeight ?? node.cloudHeight * viewScaleNow;
     if (!(w > 0.5) || !(h > 0.5)) return;
     // Пилюля панели закреплённых мыслей: радиус скругления = половина высоты
     // (ревизия 3, 7a6e7cdd); рамка 1 CSS px цвета `--border-strong`, фон —
@@ -1416,18 +1584,19 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     // Ревизия 6: подсветка периода — отдельным цветом рамки (--frame-selected),
     // не равным рамке открытой мысли (--frame-open); на детальном масштабе
     // рамка подсветки толще (2 px обзор → 4 px детально).
-    const borderColor = node.highlighted
-      ? highlightFrameCss
-      : hovered
-        ? highlightNodeCss
-        : current
-          ? frameOpenCss
-          : tokens.borderStrong;
-    const borderWidth = node.highlighted
-      ? HIGHLIGHT_BORDER_WIDTH + HIGHLIGHT_BORDER_DETAIL_EXTRA * detail
-      : hovered
-        ? 1.5
-        : 1;
+    const lit = opts?.lit ?? (node.highlighted || node.playbackNew);
+    const borderColor =
+      opts?.borderColor ??
+      (lit
+        ? highlightFrameCss
+        : hovered
+          ? highlightNodeCss
+          : current
+            ? frameOpenCss
+            : tokens.borderStrong);
+    const borderWidth =
+      opts?.borderWidth ??
+      (lit ? HIGHLIGHT_BORDER_WIDTH + HIGHLIGHT_BORDER_DETAIL_EXTRA * detail : hovered ? 1.5 : 1);
 
     ctx.save();
     // Локальные оси — экранные CSS-пиксели с центром в мысли (текст чёткий на любом зуме).
@@ -1441,13 +1610,31 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     ctx.strokeStyle = borderColor;
     ctx.stroke();
     if (current) paintCurrentCloudHalo(ctx, w, h, radius, borderWidth, borderColor === frameOpenCss);
+    if (opts?.glowColor !== undefined && opts.glowColor !== null) {
+      // Подсветка наведения (волна 12): как `.link-end` карты — рамка 2 px
+      // --warn и ореол 2 px --warn-glow снаружи рамки облачка.
+      const offset = borderWidth / 2 + 1;
+      ctx.save();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = opts.glowColor;
+      roundedRectPath(
+        ctx,
+        -w / 2 - offset,
+        -h / 2 - offset,
+        w + offset * 2,
+        h + offset * 2,
+        radius + offset,
+      );
+      ctx.stroke();
+      ctx.restore();
+    }
 
     if (detail > 0.01) {
       ctx.save();
       roundedRectPath(ctx, -w / 2, -h / 2, w, h, radius);
       ctx.clip();
       ctx.globalAlpha = baseAlpha * detail;
-      drawCloudFill(ctx, node, w, h, fg);
+      drawCloudFill(ctx, node, w, h, fg, opts?.showIcon !== false);
       ctx.restore();
     }
     if (detail < 0.99) {
@@ -1472,10 +1659,13 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     w: number,
     h: number,
     fg: string,
+    showIcon = true,
   ): void {
     const metrics = cloudFillMetrics(w, h);
     const { fontPx, iconSize, textLeft, maxTextWidth, lineHeight, maxLines } = metrics;
-    drawNodeCloudIcon(ctx, node, -w / 2 + metrics.padLeft + iconSize / 2, 0, iconSize, fg);
+    if (showIcon) {
+      drawNodeCloudIcon(ctx, node, -w / 2 + metrics.padLeft + iconSize / 2, 0, iconSize, fg);
+    }
     if (maxTextWidth <= 4 || node.title === '') return;
     const weight = node.bold ? '600' : '400';
     const italic = node.italic ? 'italic ' : '';
@@ -1571,7 +1761,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     ctx.strokeText(text, 0, y);
     // Ревизия 6: подпись НАД облачком подсвеченной мысли — цветом подсветки;
     // подпись ВНУТРИ детального облачка (drawCloudFill) остаётся цвета мысли.
-    ctx.fillStyle = node.highlighted ? highlightFrameCss : tokens.text;
+    ctx.fillStyle = node.highlighted || node.playbackNew ? highlightFrameCss : tokens.text;
     ctx.fillText(text, 0, y);
   }
 
@@ -1621,17 +1811,21 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   }
 
   /** Техническая точка (режим «points», сверх бюджета облачков): экранный радиус от веса. */
-  function paintPoint(node: TimelapseNode, ctx: CanvasRenderingContext2D, viewScaleNow: number): void {
+  function paintPoint(
+    node: TimelapseNode,
+    ctx: CanvasRenderingContext2D,
+    viewScaleNow: number,
+    colorOverride?: string,
+  ): void {
     const cx = node.x ?? 0;
     const cy = node.y ?? 0;
-    const r = pointRadius(node.degree, node.highlighted);
+    const lit = node.highlighted || node.playbackNew;
+    const r = pointRadius(node.degree, lit);
     const inactive = node.state !== NODE_ACTIVE;
     const current = currentThoughtId === node.id;
-    const color = node.highlighted
-      ? highlightFrameCss
-      : inactive
-        ? inactiveNodeCss
-        : activeNodeCss;
+    const color =
+      colorOverride ??
+      (lit ? highlightFrameCss : inactive ? inactiveNodeCss : activeNodeCss);
     ctx.save();
     ctx.translate(cx, cy);
     ctx.scale(1 / viewScaleNow, 1 / viewScaleNow);
@@ -1664,6 +1858,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     countDrawn = true,
   ): void {
     if (!node.visible) return;
+    if (isDemoActive(node)) return;
     if (!isNodeOnScreen(node, viewScaleNow)) return;
     if (countDrawn) drawnNodesLastFrame += 1;
     if (cloudMode === 'points') paintPoint(node, ctx, viewScaleNow);
@@ -1678,6 +1873,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     scaleNow: number,
   ): void {
     if (!node.visible) return;
+    if (isDemoActive(node)) return;
     if (!isNodeOnScreen(node, scaleNow)) return;
     ctx.save();
     ctx.translate(node.x ?? 0, node.y ?? 0);
@@ -1788,50 +1984,74 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     }, NODE_DOUBLE_CLICK_MS);
   }
 
+  /** Форма конца связи для стрелки/обрезки линии: облачко или техническая точка. */
+  function linkEndpointShape(node: TimelapseNode, scale: number): ArrowEndpointShape {
+    if (cloudMode === 'points') {
+      return {
+        halfWidth: 0,
+        halfHeight: 0,
+        radius: pointRadius(node.degree, node.highlighted || node.playbackNew) / scale,
+      };
+    }
+    return { halfWidth: node.cloudWidth / 2, halfHeight: node.cloudHeight / 2, radius: 0 };
+  }
+
+  /** Стрелка одной связи заданным цветом (волна 10; волна 12 — подсветка цветом --warn). */
+  function drawLinkArrow(
+    link: TimelapseGraphLink,
+    ctx: CanvasRenderingContext2D,
+    scaleNow: number,
+    color: string,
+  ): void {
+    const scale = Number.isFinite(scaleNow) && scaleNow > 1e-6 ? scaleNow : 1;
+    const s = link.sNode;
+    const t = link.tNode;
+    const sx = s.x ?? Number.NaN;
+    const sy = s.y ?? Number.NaN;
+    const tx = t.x ?? Number.NaN;
+    const ty = t.y ?? Number.NaN;
+    if (!Number.isFinite(sx) || !Number.isFinite(sy) || !Number.isFinite(tx) || !Number.isFinite(ty)) {
+      return;
+    }
+    const arrow = arrowHeadGeometry(
+      sx,
+      sy,
+      tx,
+      ty,
+      linkEndpointShape(s, scale),
+      linkEndpointShape(t, scale),
+      scaleNow,
+    );
+    if (arrow === null) return;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(arrow.tipX, arrow.tipY);
+    ctx.lineTo(arrow.leftX, arrow.leftY);
+    ctx.lineTo(arrow.rightX, arrow.rightY);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.restore();
+  }
+
   /** Стрелки направления связей (волна 10): от источника к цели, в обоих режимах. */
   function paintLinkArrows(ctx: CanvasRenderingContext2D, scaleNow: number): void {
-    const scale = Number.isFinite(scaleNow) && scaleNow > 1e-6 ? scaleNow : 1;
-    const endpointShape = (node: TimelapseNode): ArrowEndpointShape =>
-      cloudMode === 'points'
-        ? { halfWidth: 0, halfHeight: 0, radius: pointRadius(node.degree, node.highlighted) / scale }
-        : { halfWidth: node.cloudWidth / 2, halfHeight: node.cloudHeight / 2, radius: 0 };
+    const now = demoNow();
     for (const link of links) {
       if (!link.visible) continue;
-      const s = link.sNode;
-      const t = link.tNode;
-      const sx = s.x ?? Number.NaN;
-      const sy = s.y ?? Number.NaN;
-      const tx = t.x ?? Number.NaN;
-      const ty = t.y ?? Number.NaN;
-      if (!Number.isFinite(sx) || !Number.isFinite(sy) || !Number.isFinite(tx) || !Number.isFinite(ty)) {
-        continue;
-      }
-      const arrow = arrowHeadGeometry(
-        sx,
-        sy,
-        tx,
-        ty,
-        endpointShape(s),
-        endpointShape(t),
-        scaleNow,
-      );
-      if (arrow === null) continue;
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(arrow.tipX, arrow.tipY);
-      ctx.lineTo(arrow.leftX, arrow.leftY);
-      ctx.lineTo(arrow.rightX, arrow.rightY);
-      ctx.closePath();
-      ctx.fillStyle = link.color;
-      ctx.fill();
-      ctx.restore();
+      if (isDemoActive(link.sNode, now) || isDemoActive(link.tNode, now)) continue;
+      drawLinkArrow(link, ctx, scaleNow, link.color);
     }
   }
 
   // --- Синхронизация данных графа и кадра -----------------------------------
 
   const NODE_VISIBILITY = (node: TimelapseNode): boolean => node.visible;
-  const LINK_VISIBILITY = (link: TimelapseGraphLink): boolean => link.visible;
+  const LINK_VISIBILITY = (link: TimelapseGraphLink): boolean => {
+    if (!link.visible) return false;
+    const at = demoNow();
+    return !isDemoActive(link.sNode, at) && !isDemoActive(link.tNode, at);
+  };
 
   function makeNode(
     thought: IndexedThought,
@@ -1845,6 +2065,8 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       visible: false,
       state: NODE_ABSENT,
       highlighted: false,
+      playbackNew: false,
+      demo: null,
       degree: 0,
       freshnessMs: 0,
       cloudWidth: CLOUD_BASE_WIDTH,
@@ -1885,6 +2107,8 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       visible: false,
       state: NODE_ABSENT,
       highlighted: false,
+      playbackNew: false,
+      demo: null,
       degree: 0,
       freshnessMs: 0,
       cloudWidth: CLOUD_BASE_WIDTH,
@@ -1968,6 +2192,27 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   }
 
   /**
+   * Оценка интервала до следующего шага воспроизведения (следующего события
+   * истории за текущей позицией), мс реального времени (волна 12). `null` —
+   * следующего события нет; `0` — часы промахнут пустой промежуток и шаг
+   * придёт на следующем же кадре.
+   */
+  function nextStepIntervalMs(): number | null {
+    if (index === null || !(speedDaysPerSec > 0) || !Number.isFinite(speedDaysPerSec)) return null;
+    let next: number | null = null;
+    for (const eventMs of index.eventPeriods) {
+      if (eventMs > positionMs) {
+        next = eventMs;
+        break;
+      }
+    }
+    if (next === null) return null;
+    const gapMs = next - positionMs;
+    if (gapPlaybackSeconds(gapMs, speedDaysPerSec) > GAP_SKIP_SECONDS) return 0;
+    return (gapMs / DAY_MS / speedDaysPerSec) * 1000;
+  }
+
+  /**
    * Обновить состояние/размеры узлов из кадра; `changed` — видимость
    * изменилась (перегрев), `spawned` — сколько мыслей появилось в этом кадре
    * (ревизия 8: по нему выбирается мягкий/полный подогрев).
@@ -1990,6 +2235,10 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       node.degree = degree;
       node.freshnessMs = next.nodeFreshness[i] ?? 0;
       node.visible = visible;
+      if (!visible && node.demo !== null) {
+        node.demo = null;
+        demoLandedCount += 1;
+      }
       const size = cloudSize(degree, highlighted);
       node.cloudWidth = size.width;
       node.cloudHeight = size.height;
@@ -2025,6 +2274,54 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         node.vx = 0;
         node.vy = 0;
       }
+    }
+    // Демо-слой преддемонстрации (волна 12): новые мысли кадра — одна пачка
+    // вокруг центра холста, одинаковые читабельные облачка в экранных px.
+    // Позиция/скорость/размер узла и физика не меняются: мысль уже в графе.
+    if (playing && spawned.length > 0) {
+      const at = nowMs();
+      // Уточнение решения 19 (замечание заказчика): на демо-слое всегда только
+      // ОДНА пачка — текущего шага воспроизведения. Следующий шаг никогда не
+      // накладывается на неулетевшую пачку: предыдущая мгновенно приземляется
+      // по своим готовым позициям графа, затем раскладывается новая (чистый
+      // слой, без очередей и «дожидающихся» узлов).
+      landAllDemo();
+      const fallbackW = typeof window !== 'undefined' ? window.innerWidth : 1;
+      const fallbackH = typeof window !== 'undefined' ? window.innerHeight : 1;
+      const layout: DemoPackLayout = demoPackLayout(spawned.length, {
+        width: viewWidth > 0 ? viewWidth : Math.max(1, fallbackW),
+        height: viewHeight > 0 ? viewHeight : Math.max(1, fallbackH),
+      });
+      const stepMs = nextStepIntervalMs();
+      const schedule = demoPackSchedule(stepMs, speedDaysPerSec);
+      const holdMs = schedule.holdMs;
+      const flightMs = schedule.flightMs;
+      const showIcons = demoShowIcons(flightMs);
+      demoBatchSeq += 1;
+      demoShownCount += spawned.length;
+      lastDemoHoldMs = holdMs;
+      lastDemoShowIcons = showIcons;
+      for (let k = 0; k < spawned.length; k += 1) {
+        const node = nodes[spawned[k]!]!;
+        const slot = layout.slots[k];
+        node.playbackNew = true;
+        node.demo =
+          slot === undefined
+            ? null
+            : {
+                startAt: at,
+                holdMs,
+                flightMs,
+                slotX: slot.x,
+                slotY: slot.y,
+                width: layout.width,
+                height: layout.height,
+                showIcons,
+                batch: demoBatchSeq,
+              };
+      }
+    } else if (!playing && spawned.length > 0) {
+      for (const i of spawned) nodes[i]!.demo = null;
     }
     return { changed: structureChanged, spawned: spawned.length };
   }
@@ -2181,14 +2478,28 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   ): void {
     if (graph === null || index === null) return;
     hideLinkLabel();
+    const previousPositionMs = frame === null ? null : frame.positionMs;
     frame = next;
     positionMs = next.positionMs;
+    if (previousPositionMs !== null && previousPositionMs !== next.positionMs) {
+      // Смена периода воспроизведения/ручной переход (волна 12): подсветка
+      // периода у новых мыслей прошлого периода гаснет; мысли нового периода
+      // получат её при появлении в кадре. Мысль ещё в демо-слое/перетекании
+      // сохраняет подсветку до входа в схему — период сменится после посадки.
+      for (const node of nodes) {
+        if (node.demo === null) node.playbackNew = false;
+      }
+    }
     const visible = next.visibleNodeCount;
     const mode: TimelapseCloudMode =
       visible === 0 ? 'none' : visible <= CLOUD_BUDGET ? 'clouds' : 'points';
     if (mode !== cloudMode) {
       cloudMode = mode;
-      if (mode !== 'clouds') hoveredNodeId = null;
+      if (mode !== 'clouds') {
+        hoveredNodeId = null;
+        if (mode === 'none') hoveredLinkId = null;
+        refreshHoverHighlight();
+      }
     }
     const dataChanged = ensureStructure(next);
     if (dataChanged) graph.graphData({ nodes, links });
@@ -2271,6 +2582,21 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   }
 
   function handleLinkHover(link: TimelapseGraphLink | null): void {
+    const nextId = link === null || playing ? null : link.id;
+    let changed = false;
+    if (nextId !== null && hoveredNodeId !== null) {
+      hoveredNodeId = null;
+      updateHoverAnchor();
+      changed = true;
+    }
+    if (nextId !== hoveredLinkId) {
+      hoveredLinkId = nextId;
+      changed = true;
+    }
+    if (changed) {
+      refreshHoverHighlight();
+      requestRedraw();
+    }
     if (link === null || playing) {
       hideLinkLabel();
       return;
@@ -2384,8 +2710,10 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     const measurer = measureContext();
     const width = viewWidth > 0 ? viewWidth : root.clientWidth;
     const height = viewHeight > 0 ? viewHeight : root.clientHeight;
+    const at = demoNow();
     for (const node of nodes) {
       if (!node.visible) continue;
+      if (isDemoActive(node, at)) continue;
       const x = node.x ?? Number.NaN;
       const y = node.y ?? Number.NaN;
       if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
@@ -2404,6 +2732,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       const detail = cloudDetailFactor(w);
       const inactive = node.state !== NODE_ACTIVE;
       const normal = detail >= 0.5;
+      const lit = node.highlighted || node.playbackNew;
       const fg = node.fg ?? tokens.text;
       const bg = node.bg ?? tokens.surface2;
       // Силуэт-пилюля панели закреплённых мыслей (ревизия 3, 7a6e7cdd):
@@ -2517,11 +2846,11 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         width: w,
         height: h,
         background: bg,
-        borderColor: node.highlighted ? highlightFrameCss : tokens.borderStrong,
-        borderWidth: node.highlighted ? HIGHLIGHT_BORDER_WIDTH + HIGHLIGHT_BORDER_DETAIL_EXTRA * detail : 1,
+        borderColor: lit ? highlightFrameCss : tokens.borderStrong,
+        borderWidth: lit ? HIGHLIGHT_BORDER_WIDTH + HIGHLIGHT_BORDER_DETAIL_EXTRA * detail : 1,
         borderRadius: radius,
         opacity: inactive ? CLOUD_INACTIVE_ALPHA : 1,
-        color: normal ? fg : node.highlighted ? highlightFrameCss : tokens.text,
+        color: normal ? fg : lit ? highlightFrameCss : tokens.text,
         boxShadow: '',
         icon,
         title,
@@ -2561,6 +2890,34 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         fontPx: fill.fontPx,
         iconPx: fill.iconSize,
         maxTextLines: fill.maxLines,
+        playbackNew: node.playbackNew,
+      });
+    }
+    const demoAt = nowMs();
+    const demoNodes: TimelapseProbeDemoNode[] = [];
+    let demoHoldCount = 0;
+    let demoFlowCount = 0;
+    for (const node of nodes) {
+      if (!node.visible || node.demo === null) continue;
+      const visual = demoVisualAt(node, demoAt);
+      if (visual === null) continue;
+      if (visual.phase === 'hold') demoHoldCount += 1;
+      else demoFlowCount += 1;
+      demoNodes.push({
+        id: node.id,
+        title: node.title,
+        batch: node.demo.batch,
+        phase: visual.phase,
+        screenX: Math.round(visual.screenX * 100) / 100,
+        screenY: Math.round(visual.screenY * 100) / 100,
+        width: Math.round(visual.width * 100) / 100,
+        height: Math.round(visual.height * 100) / 100,
+        highlighted: true,
+        showIcons: node.demo.showIcons,
+        iconDrawn: node.iconKind === 'emoji' ? node.iconText !== '' : iconRasterFor(node) !== null,
+        elapsedMs: Math.round((demoAt - node.demo.startAt) * 10) / 10,
+        holdMs: node.demo.holdMs,
+        flightMs: node.demo.flightMs,
       });
     }
     let rastersReady = 0;
@@ -2597,8 +2954,343 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         cameraRetargets: cameraRetargetCount,
         playbackSpawns: playbackSpawnCount,
       },
+      highlight: (() => {
+        const hl = collectHoverHighlight();
+        return {
+          pending: hoverHighlight.pending,
+          active: hoverHighlight.active,
+          linkIds: hl.links.map((link) => link.id),
+          nodeIds: [...hl.nodes].map((node) => node.id),
+        };
+      })(),
+      demo: {
+        active: demoHoldCount + demoFlowCount,
+        hold: demoHoldCount,
+        flow: demoFlowCount,
+        lastHoldMs: lastDemoHoldMs,
+        lastShowIcons: lastDemoShowIcons,
+        batches: demoBatchSeq,
+        shown: demoShownCount,
+        landed: demoLandedCount,
+        nodes: demoNodes,
+      },
       nodes: visibleNodes,
     };
+  }
+
+  // --- Демо-слой преддемонстрации новых мыслей (волна 12) -------------------
+
+  /** Время кадра для фаз демо-слоя: из onRenderFramePre или текущее. */
+  function demoNow(): number {
+    return frameNow > 0 ? frameNow : nowMs();
+  }
+
+  /** Активна ли преддемонстрация узла (пачка или перетекание) в момент `at`. */
+  function isDemoActive(node: TimelapseNode, at = demoNow()): boolean {
+    const demo = node.demo;
+    if (demo === null) return false;
+    return demoPhaseAt(demo.startAt, demo.holdMs, demo.flightMs, at).phase !== 'done';
+  }
+
+  /**
+   * Экранная геометрия демо-облачка в момент `at`: во время показа — слот
+   * пачки (фиксированный размер в экранных px), во время перетекания — плавная
+   * интерполяция экранных координат от слота к готовой точке графа и размера к
+   * масштабному размеру облачка. `null` — демо-слой завершён/не активен.
+   */
+  function demoVisualAt(node: TimelapseNode, at: number): DemoVisual | null {
+    const demo = node.demo;
+    if (demo === null) return null;
+    const phase = demoPhaseAt(demo.startAt, demo.holdMs, demo.flightMs, at);
+    if (phase.phase === 'done') return null;
+    if (phase.phase === 'hold') {
+      return {
+        phase: 'hold',
+        progress: 0,
+        screenX: demo.slotX,
+        screenY: demo.slotY,
+        width: demo.width,
+        height: demo.height,
+      };
+    }
+    // Перелёт (волна 12, уточнение решения 19 ТП): интерполяция в МИРОВЫХ
+    // координатах от слота пачки к реальной текущей точке узла; экранная
+    // точка считается через graph2ScreenCoords НА КАЖДОМ КАДРЕ, поэтому
+    // движущаяся камера (fitNetwork/дот) не уводит цель из-под интерполяции.
+    // К доле DEMO_FLIGHT_LAND_FRACTION облачко уже точно в точке графа (t = 1):
+    // последний кадр перелёта совпадает с graph2ScreenCoords(node) и смена
+    // на обычную отрисовку незаметна.
+    const t = demoEase(Math.min(1, phase.progress / DEMO_FLIGHT_LAND_FRACTION));
+    let screenX = demo.slotX;
+    let screenY = demo.slotY;
+    const x = node.x ?? Number.NaN;
+    const y = node.y ?? Number.NaN;
+    if (graph !== null && Number.isFinite(x) && Number.isFinite(y)) {
+      const start = graph.screen2GraphCoords(demo.slotX, demo.slotY);
+      const wx = demoLerp(start.x, x, t);
+      const wy = demoLerp(start.y, y, t);
+      const pt = graph.graph2ScreenCoords(wx, wy);
+      screenX = pt.x;
+      screenY = pt.y;
+    }
+    return {
+      phase: 'flow',
+      progress: phase.progress,
+      screenX,
+      screenY,
+      width: demoLerp(demo.width, node.cloudWidth * viewScale, t),
+      height: demoLerp(demo.height, node.cloudHeight * viewScale, t),
+    };
+  }
+
+  /**
+   * Нарисовать демо-облачко поверх основной схемы в экранных координатах
+   * (волна 12): цвет периода (`highlightFrameCss`), всегда одинаковый
+   * читабельный размер пачки; в полёте размер плавно переходит к масштабному.
+   */
+  function paintDemoNode(
+    node: TimelapseNode,
+    ctx: CanvasRenderingContext2D,
+    scaleNow: number,
+    at: number,
+  ): void {
+    if (graph === null || !node.visible || node.demo === null) return;
+    const visual = demoVisualAt(node, at);
+    if (visual === null) return;
+    const pt = graph.screen2GraphCoords(visual.screenX, visual.screenY);
+    paintCloud(node, ctx, scaleNow, false, {
+      center: { x: pt.x, y: pt.y },
+      screenWidth: visual.width,
+      screenHeight: visual.height,
+      showIcon: node.demo.showIcons,
+      lit: true,
+    });
+  }
+
+  /** Снять завершившиеся демо-состояния; `true` — демо-слой был активен в тике. */
+  function updateDemoStates(now: number): boolean {
+    let touched = false;
+    for (const node of nodes) {
+      const demo = node.demo;
+      if (demo === null) continue;
+      touched = true;
+      if (!node.visible || demoPhaseAt(demo.startAt, demo.holdMs, demo.flightMs, now).phase === 'done') {
+        node.demo = null;
+        demoLandedCount += 1;
+      }
+    }
+    return touched;
+  }
+
+  /**
+   * Мгновенно приземлить все демо-мысли (пауза/стоп/ручной переход/очистка/
+   * новый шаг воспроизведения — слой всегда несёт только одну пачку).
+   */
+  function landAllDemo(): boolean {
+    let changed = false;
+    for (const node of nodes) {
+      if (node.demo === null) continue;
+      node.demo = null;
+      demoLandedCount += 1;
+      changed = true;
+    }
+    return changed;
+  }
+
+  // --- Подсветка наведения на паузе (волна 12) -------------------------------
+
+  /** Цель под курсором: мысль приоритетнее связи (одновременно не наводятся). */
+  function currentHoverTarget(): HoverHighlightTarget | null {
+    if (hoveredNodeId !== null) return { kind: 'node', id: hoveredNodeId };
+    if (hoveredLinkId !== null) return { kind: 'link', id: hoveredLinkId };
+    return null;
+  }
+
+  function hoverTargetsEqual(
+    a: HoverHighlightTarget | null,
+    b: HoverHighlightTarget | null,
+  ): boolean {
+    return a !== null && b !== null && a.kind === b.kind && a.id === b.id;
+  }
+
+  function clearHoverHighlightTimer(): void {
+    if (hoverHighlightTimer !== null) {
+      clearTimeout(hoverHighlightTimer);
+      hoverHighlightTimer = null;
+    }
+    hoverHighlightEpoch += 1;
+  }
+
+  /** Завести таймер задержки 0.5 с для цели в ожидании (смена цели/модификатора). */
+  function armHoverHighlightTimer(): void {
+    clearHoverHighlightTimer();
+    const pending = hoverHighlight.pending;
+    if (pending === null || playing || destroyed) return;
+    const epoch = hoverHighlightEpoch;
+    hoverHighlightTimer = setTimeout(() => {
+      hoverHighlightTimer = null;
+      if (destroyed || epoch !== hoverHighlightEpoch || playing) return;
+      if (!hoverTargetsEqual(currentHoverTarget(), pending)) return;
+      if (pending.kind === 'node' && ctrlHeld) return;
+      const next = hoverHighlightActivate(hoverHighlight, pending);
+      if (next === hoverHighlight) return;
+      const activeChanged = !hoverTargetsEqual(hoverHighlight.active, next.active);
+      hoverHighlight = next;
+      if (activeChanged) {
+        syncLinkLabelHighlight();
+        requestRedraw();
+      }
+    }, HOVER_HIGHLIGHT_DELAY_MS);
+  }
+
+  /** Применить состояние подсветки наведения: перезапуск/снятие таймера и перерисовка. */
+  function setHoverHighlight(next: HoverHighlightState): void {
+    if (next === hoverHighlight) return;
+    const activeChanged = !hoverTargetsEqual(hoverHighlight.active, next.active);
+    const pendingChanged = !hoverTargetsEqual(hoverHighlight.pending, next.pending);
+    hoverHighlight = next;
+    if (next.pending === null) clearHoverHighlightTimer();
+    else if (pendingChanged) armHoverHighlightTimer();
+    if (activeChanged) {
+      syncLinkLabelHighlight();
+      requestRedraw();
+    }
+  }
+
+  /** Пересчитать подсветку по текущему объекту под курсором (пауза, Ctrl). */
+  function refreshHoverHighlight(): void {
+    setHoverHighlight(hoverHighlightHover(hoverHighlight, currentHoverTarget(), playing, ctrlHeld));
+  }
+
+  /** Снять подсветку наведения и таймер. */
+  function clearHoverHighlight(): void {
+    setHoverHighlight(IDLE_HOVER_HIGHLIGHT);
+  }
+
+  /**
+   * Что подсвечивается сейчас: связь (наведение на связь) или все видимые
+   * входящие/исходящие связи мысли и мысли на их концах (наведение на мысль без
+   * Ctrl). Только на паузе; демо-связи не участвуют.
+   */
+  function collectHoverHighlight(): { nodes: Set<TimelapseNode>; links: TimelapseGraphLink[] } {
+    const hlNodes = new Set<TimelapseNode>();
+    const hlLinks: TimelapseGraphLink[] = [];
+    if (playing || hoverHighlight.active === null) return { nodes: hlNodes, links: hlLinks };
+    const at = demoNow();
+    const active = hoverHighlight.active;
+    if (active.kind === 'link') {
+      for (const link of links) {
+        if (link.id !== active.id) continue;
+        if (!link.visible || isDemoActive(link.sNode, at) || isDemoActive(link.tNode, at)) break;
+        hlLinks.push(link);
+        hlNodes.add(link.sNode);
+        hlNodes.add(link.tNode);
+        break;
+      }
+      return { nodes: hlNodes, links: hlLinks };
+    }
+    const center = nodeById.get(active.id);
+    if (center === undefined || !center.visible || isDemoActive(center, at)) {
+      return { nodes: hlNodes, links: hlLinks };
+    }
+    hlNodes.add(center);
+    for (const link of links) {
+      if (!link.visible) continue;
+      if (link.sNode !== center && link.tNode !== center) continue;
+      if (isDemoActive(link.sNode, at) || isDemoActive(link.tNode, at)) continue;
+      hlLinks.push(link);
+      if (link.sNode.visible) hlNodes.add(link.sNode);
+      if (link.tNode.visible) hlNodes.add(link.tNode);
+    }
+    return { nodes: hlNodes, links: hlLinks };
+  }
+
+  /**
+   * Подсвеченная копия линии поверх облачков (волна 12, как верхний слой карты
+   * `links.ts`): цвет `--warn`, толщина базовая +2 CSS px, непрозрачность 1,
+   * штрих сохраняется; линия обрезана по границам облачков/точек концов.
+   */
+  function paintHighlightLine(
+    link: TimelapseGraphLink,
+    ctx: CanvasRenderingContext2D,
+    scaleNow: number,
+  ): void {
+    const scale = Number.isFinite(scaleNow) && scaleNow > 1e-6 ? scaleNow : 1;
+    const s = link.sNode;
+    const t = link.tNode;
+    const sx = s.x ?? Number.NaN;
+    const sy = s.y ?? Number.NaN;
+    const tx = t.x ?? Number.NaN;
+    const ty = t.y ?? Number.NaN;
+    if (!Number.isFinite(sx) || !Number.isFinite(sy) || !Number.isFinite(tx) || !Number.isFinite(ty)) {
+      return;
+    }
+    const dx = tx - sx;
+    const dy = ty - sy;
+    const dist = Math.hypot(dx, dy);
+    if (!(dist > 0)) return;
+    const ux = dx / dist;
+    const uy = dy / dist;
+    const clearance = (node: TimelapseNode): number => {
+      if (cloudMode === 'points') {
+        return pointRadius(node.degree, node.highlighted || node.playbackNew) / scale;
+      }
+      const shape = linkEndpointShape(node, scale);
+      const ax = Math.abs(ux);
+      const ay = Math.abs(uy);
+      const cx = ax > 1e-9 ? shape.halfWidth / ax : Number.POSITIVE_INFINITY;
+      const cy = ay > 1e-9 ? shape.halfHeight / ay : Number.POSITIVE_INFINITY;
+      const value = Math.min(cx, cy);
+      return Number.isFinite(value) ? value : 0;
+    };
+    const sourceClear = clearance(s);
+    const targetClear = clearance(t);
+    if (!(dist - sourceClear - targetClear > 0)) return;
+    const lineWidth = (linkWidthPx(link) + LINK_HIGHLIGHT_EXTRA_WIDTH_PX) / scale;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(sx + ux * sourceClear, sy + uy * sourceClear);
+    ctx.lineTo(tx - ux * targetClear, ty - uy * targetClear);
+    ctx.strokeStyle = warnCss;
+    ctx.lineWidth = lineWidth;
+    ctx.globalAlpha = 1;
+    if (link.dashBase !== null) {
+      ctx.setLineDash(link.dashBase.map((segment) => segment / scale));
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** Мысли на концах подсвеченных связей поверх облачков: рамка --warn + ореол --warn-glow. */
+  function paintHighlightNodes(
+    ctx: CanvasRenderingContext2D,
+    scaleNow: number,
+    hlNodes: Set<TimelapseNode>,
+    at: number,
+  ): void {
+    for (const node of hlNodes) {
+      if (!node.visible || isDemoActive(node, at)) continue;
+      if (!isNodeOnScreen(node, scaleNow)) continue;
+      if (cloudMode === 'points') {
+        paintPoint(node, ctx, scaleNow, warnCss);
+      } else {
+        paintCloud(node, ctx, scaleNow, false, {
+          borderColor: warnCss,
+          borderWidth: 2,
+          glowColor: warnGlowCss,
+        });
+      }
+    }
+  }
+
+  /** Подсвеченные связи поверх облачков/мыслей: линия и стрелка цвета --warn. */
+  function paintHighlightLinks(
+    ctx: CanvasRenderingContext2D,
+    scaleNow: number,
+    hlLinks: TimelapseGraphLink[],
+  ): void {
+    for (const link of hlLinks) paintHighlightLine(link, ctx, scaleNow);
+    for (const link of hlLinks) drawLinkArrow(link, ctx, scaleNow, warnCss);
   }
 
   // --- Цикл кадров (часы воспроизведения, замеры) ---------------------------
@@ -2666,6 +3358,10 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       fitNetwork(FIT_DOT_MS, view);
     }
 
+    // Демо-слой преддемонстрации (волна 12): показ и перетекание требуют
+    // перерисовки каждый кадр; по завершении мысль рисуется обычно.
+    if (updateDemoStates(now)) requestRedraw();
+
     // Масштаб мог измениться без нового кадра (колесо, поиск, анимация
     // вписывания) — атрибут для стенда следует за фактическим масштабом.
     const zoomNow = Math.round(graph.zoom() * 1000) / 1000;
@@ -2684,6 +3380,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
    */
   function afterRender(ctx: CanvasRenderingContext2D, scaleNow: number): void {
     viewScale = scaleNow;
+    const now = demoNow();
     if (cloudMode !== 'none') {
       paintLinkArrows(ctx, scaleNow);
       for (const node of nodes) {
@@ -2701,6 +3398,16 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         if (node !== undefined && node.visible) {
           paintNodeObject(node, ctx, scaleNow, true, false);
         }
+      }
+      // Подсветка наведения (волна 12, только на паузе): мысли на концах и
+      // связи поверх облачков цветом --warn, как верхний слой карты.
+      const hover = collectHoverHighlight();
+      if (hover.nodes.size > 0) paintHighlightNodes(ctx, scaleNow, hover.nodes, now);
+      if (hover.links.length > 0) paintHighlightLinks(ctx, scaleNow, hover.links);
+      // Демо-слой преддемонстрации новых мыслей (волна 12) — поверх схемы.
+      for (const node of nodes) {
+        if (node.demo === null || !node.visible) continue;
+        paintDemoNode(node, ctx, scaleNow, now);
       }
     }
     if (ctrlHeld || hoverAnchorNodeId !== null) updateHoverAnchor();
@@ -2750,6 +3457,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       if (nextCtrl !== ctrlHeld) {
         ctrlHeld = nextCtrl;
         updateHoverAnchor();
+        refreshHoverHighlight();
       }
       updateLinkLabelPosition();
     },
@@ -2757,6 +3465,11 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   );
   root.addEventListener('mouseleave', () => {
     hideLinkLabel();
+    hoveredLinkId = null;
+    hoveredNodeId = null;
+    updateHoverAnchor();
+    refreshHoverHighlight();
+    requestRedraw();
   });
 
   // Ctrl-наведение (волна 10): зажатие/отпускание модификатора включает и
@@ -2771,6 +3484,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     if (next === ctrlHeld) return false;
     ctrlHeld = next;
     updateHoverAnchor();
+    refreshHoverHighlight();
     if (next && hoverAnchorNodeId !== null) {
       // Ctrl нажат, когда курсор уже лежит на облачке: курсор не двигался,
       // поэтому отдаём движку предпросмотра наведение на якорь сами —
@@ -2808,6 +3522,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     if (!ctrlHeld) return;
     ctrlHeld = false;
     updateHoverAnchor();
+    refreshHoverHighlight();
   };
   window.addEventListener('blur', onHoverWindowBlur);
 
@@ -2865,7 +3580,9 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         const nextId = node === null || playing ? null : node.id;
         if (nextId === hoveredNodeId) return;
         hoveredNodeId = nextId;
+        if (nextId !== null) hoveredLinkId = null;
         updateHoverAnchor();
+        refreshHoverHighlight();
         requestRedraw();
       })
       .onNodeDrag((node) => {
@@ -2895,6 +3612,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       })
       .onRenderFramePre((_ctx, scaleNow) => {
         viewScale = scaleNow;
+        frameNow = nowMs();
         drawnNodesLastFrame = 0;
         // Экранный сдвиг камеры (zoom transform) для отсечки внеэкранных
         // облачков (З.6): force-graph рисует все visible-узлы без собственной
@@ -2981,7 +3699,12 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       startForceSettle();
     }
     hoveredNodeId = null;
+    hoveredLinkId = null;
+    clearHoverHighlight();
+    // Пауза/стоп во время показа (волна 12): пачка мгновенно приземляется.
+    landAllDemo();
     updateHoverAnchor();
+    hideLinkLabel();
     restoreDragBoost();
     syncGestures();
     root.dataset['timelapsePlaying'] = 'false';
@@ -3033,6 +3756,8 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       if (destroyed || index === null) return;
       positionMs = ms;
       if (graph === null || !ready) return;
+      landAllDemo();
+      clearHoverHighlight();
       if (clock !== null && range !== null) {
         clock = { ...clock, positionMs: ms, residualMs: 0, done: isAtToday(ms, range) };
       }
@@ -3056,6 +3781,9 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       // первый перегрев кадра задаст мягкий/полный коэффициент в applyFrame.
       cancelForceSettle();
       hoveredNodeId = null;
+      hoveredLinkId = null;
+      clearHoverHighlight();
+      landAllDemo();
       hideLinkLabel();
       syncGestures();
       root.dataset['timelapsePlaying'] = 'true';
@@ -3211,6 +3939,9 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       frame = null;
       range = null;
       structureMode = 'reset';
+      landAllDemo();
+      hoveredLinkId = null;
+      clearHoverHighlight();
       nodes = [];
       links = [];
       nodeById = new Map();
@@ -3267,6 +3998,11 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         clickTimer = null;
       }
       pendingClickId = null;
+      clearHoverHighlightTimer();
+      hoverHighlight = IDLE_HOVER_HIGHLIGHT;
+      hoveredLinkId = null;
+      for (const node of nodes) node.demo = null;
+      frameNow = 0;
       releaseHoverContext?.();
       releaseHoverContext = null;
       if (hoverContextId !== null) {

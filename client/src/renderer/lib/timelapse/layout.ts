@@ -269,6 +269,69 @@ export const PLAYBACK_SPAWN_VELOCITY_INHERIT = 0.5;
  */
 export const PLAYBACK_SETTLE_RAMP_MS = 800;
 
+/**
+ * Задержка подсветки по наведению на паузе (волна 12, 26.12.2026, решение 8
+ * ТП aa432b2b): наведение на связь или мысль (без Ctrl) подсвечивает их не
+ * мгновенно, а через полсекунды; увод курсора раньше отменяет подсветку.
+ */
+export const HOVER_HIGHLIGHT_DELAY_MS = 500;
+
+/**
+ * Прибавка толщины подсвеченной связи в CSS px (волна 12): как верхний слой
+ * карты (`links.ts`: `baseWidth * zoom + 2`) — подсвеченная копия линии на
+ * 2 px толще базовой.
+ */
+export const LINK_HIGHLIGHT_EXTRA_WIDTH_PX = 2;
+
+/**
+ * Размер демо-облачка преддемонстрации новых мыслей (волна 12, решение 19 ТП):
+ * всегда одинаковый и читабельный, задан в экранных CSS px и не зависит от
+ * масштаба камеры (120×44 — полный профиль облачка: иконка 18, кегль 12,
+ * до двух строк текста).
+ */
+export const DEMO_CLOUD_WIDTH_PX = 120;
+export const DEMO_CLOUD_HEIGHT_PX = 44;
+
+/** Зазор между демо-облачками в пачке (CSS px, волна 12). */
+export const DEMO_PACK_GAP_PX = 12;
+
+/** Поле от краёв холста для пачки демо-мыслей (CSS px, волна 12). */
+export const DEMO_PACK_MARGIN_PX = 24;
+
+/**
+ * Время показа новой мысли на демо-слое (волна 12, уточнение решения 19 ТП):
+ * короткое и одинаковое на всех скоростях — 0.4 с, «мелькнуло и полетело».
+ * Скорость воспроизведения влияет не на показ, а на то, успевает ли пачка
+ * завершить цикл (показ + перелёт) до следующего шага.
+ */
+export const DEMO_HOLD_MS = 400;
+
+/**
+ * Длительность перелёта демо-облачка к месту в схеме (волна 12, уточнение
+ * решения 19 ТП): заметная траектория ~0.6–1.0 с на медленной скорости
+ * (`DEMO_FLIGHT_BASE_MS / sqrt(speed)`), на быстрой короче, но не меньше
+ * `DEMO_FLIGHT_MIN_MS` (0.3 с). Верхняя граница — `DEMO_FLIGHT_MAX_MS`.
+ */
+export const DEMO_FLIGHT_BASE_MS = 800;
+export const DEMO_FLIGHT_MIN_MS = 300;
+export const DEMO_FLIGHT_MAX_MS = 800;
+
+/** Запас до следующего шага воспроизведения, чтобы слой был пуст к нему, мс (волна 12). */
+export const DEMO_STEP_MARGIN_MS = 40;
+
+/**
+ * Доля перелёта, на которой облачко уже приходит точно в точку графа (волна 12):
+ * к 0.9 прогресса t = 1, последний кадр перелёта совпадает с
+ * graph2ScreenCoords(node) и смена на обычную отрисовку незаметна.
+ */
+export const DEMO_FLIGHT_LAND_FRACTION = 0.9;
+
+/** Порог длительности перелёта для иконок на демо-облачке: ≥ 0.5 с — иконки есть (волна 12). */
+export const DEMO_ICON_MIN_FLIGHT_MS = 500;
+
+/** Минимальный масштаб демо-облачка при переполнении пачки (доля от базового, волна 12). */
+export const DEMO_PACK_MIN_SCALE = 0.4;
+
 /** Детерминированный псевдослучайный хеш 0..1 по целому индексу. */
 function hashUnit(seed: number, salt: number): number {
   let x = Math.imul((seed + 1) ^ 0x9e3779b9, salt | 0x85ebca6b);
@@ -495,6 +558,288 @@ export function cloudSpawnVelocity(
   if (sumWeight <= 0) return [0, 0];
   const factor = Number.isFinite(inherit) ? inherit : 0;
   return [(sumVx / sumWeight) * factor, (sumVy / sumWeight) * factor];
+}
+
+
+/**
+ * Длительность перелёта демо-облачка по скорости воспроизведения (волна 12,
+ * уточнение решения 19 ТП): `clamp(800 / sqrt(speed), 300, 800)` мс.
+ * 0.5–1 дн/с → 0.8 с (заметная траектория), 2 → ~0.57 с, 10–30 → 0.3 с.
+ * Нечисловая/нулевая скорость — как 1 дн/с.
+ */
+export function demoFlightMs(speedDaysPerSec: number): number {
+  const speed = Number.isFinite(speedDaysPerSec) && speedDaysPerSec > 0 ? speedDaysPerSec : 1;
+  const raw = DEMO_FLIGHT_BASE_MS / Math.sqrt(speed);
+  return Math.min(DEMO_FLIGHT_MAX_MS, Math.max(DEMO_FLIGHT_MIN_MS, raw));
+}
+
+/** План цикла пачки демо-слоя: показ и перелёт, мс (волна 12). */
+export interface DemoPackSchedule {
+  holdMs: number;
+  flightMs: number;
+}
+
+/**
+ * План цикла пачки демо-слоя (волна 12, уточнение решения 19 ТП): показ всегда
+ * `DEMO_HOLD_MS`; перелёт — `demoFlightMs(speed)`, но не длиннее остатка до
+ * следующего шага `stepMs` (мс от текущего момента до следующего события
+ * истории; `null` — шаг далеко/неизвестен). Если остатка после показа и запаса
+ * хватает хотя бы на `DEMO_FLIGHT_MIN_MS`, перелёт усекается до него — слой
+ * пуст к следующему шагу; если шаг ещё раньше, цикл не успевает завершиться и
+ * пачка приземляется новым шагом (чистый слой).
+ */
+export function demoPackSchedule(stepMs: number | null, speedDaysPerSec: number): DemoPackSchedule {
+  const holdMs = DEMO_HOLD_MS;
+  const flightBase = demoFlightMs(speedDaysPerSec);
+  if (stepMs === null || !Number.isFinite(stepMs)) return { holdMs, flightMs: flightBase };
+  const available = stepMs - holdMs - DEMO_STEP_MARGIN_MS;
+  if (available >= DEMO_FLIGHT_MIN_MS) {
+    return { holdMs, flightMs: Math.min(flightBase, available) };
+  }
+  return { holdMs, flightMs: flightBase };
+}
+
+/** Рисуются ли иконки на демо-облачке при данной длительности перелёта (волна 12). */
+export function demoShowIcons(flightMs: number): boolean {
+  return Number.isFinite(flightMs) && flightMs >= DEMO_ICON_MIN_FLIGHT_MS;
+}
+
+/** Фаза демо-слоя новой мысли (волна 12). */
+export type DemoPhase = 'hold' | 'flow' | 'done';
+
+/** Результат вычисления фазы демо-слоя: фаза и прогресс перетекания 0..1. */
+export interface DemoPhaseState {
+  phase: DemoPhase;
+  progress: number;
+}
+
+/**
+ * Фаза преддемонстрации в момент `nowMs`: сначала показ пачки `holdMs`, затем
+ * перелёт `flightMs`; после — `done` (обычная отрисовка и физика). Чистая
+ * функция (волна 12, уточнение решения 19 ТП).
+ */
+export function demoPhaseAt(
+  spawnedAtMs: number,
+  holdMs: number,
+  flightMs: number,
+  nowMs: number,
+): DemoPhaseState {
+  const elapsed = nowMs - spawnedAtMs;
+  const hold = Number.isFinite(holdMs) && holdMs > 0 ? holdMs : 0;
+  if (elapsed < hold) return { phase: 'hold', progress: 0 };
+  const flight = Number.isFinite(flightMs) && flightMs > 0 ? flightMs : DEMO_FLIGHT_MIN_MS;
+  const flightElapsed = elapsed - hold;
+  if (flightElapsed >= flight) return { phase: 'done', progress: 1 };
+  const t = Math.min(1, Math.max(0, flightElapsed / flight));
+  return { phase: 'flow', progress: t };
+}
+
+/** Плавное сглаживание перетекания (smoothstep) 0..1 (волна 12). */
+export function demoEase(progress: number): number {
+  const t = Number.isFinite(progress) ? Math.min(1, Math.max(0, progress)) : 0;
+  return t * t * (3 - 2 * t);
+}
+
+/** Линейная интерполяция чисел для перетекания демо-облачка (волна 12). */
+export function demoLerp(from: number, to: number, t: number): number {
+  return from + (to - from) * t;
+}
+
+/** Центр слота пачки демо-облачков в экранных CSS px (от угла холста). */
+export interface DemoPackSlot {
+  x: number;
+  y: number;
+}
+
+/** Прямоугольник занятого демо-облачка (центр и размер в CSS px). */
+export interface DemoPackOccupied {
+  x: number;
+  y: number;
+  width?: number;
+  height?: number;
+}
+
+/** Вход раскладки пачки демо-мыслей (волна 12). */
+export interface DemoPackLayoutOptions {
+  width: number;
+  height: number;
+  cloudWidth?: number;
+  cloudHeight?: number;
+  gap?: number;
+  margin?: number;
+  occupied?: ReadonlyArray<DemoPackOccupied>;
+}
+
+/** Результат раскладки пачки: слоты, размер облачка и применённый масштаб. */
+export interface DemoPackLayout {
+  slots: DemoPackSlot[];
+  width: number;
+  height: number;
+  scale: number;
+}
+
+/** Клетки сетки вокруг центра холста в порядке «от центра наружу» (кольца). */
+function demoPackGridCells(
+  width: number,
+  height: number,
+  cloudWidth: number,
+  cloudHeight: number,
+  gap: number,
+  margin: number,
+): DemoPackSlot[] {
+  if (!(width > 0) || !(height > 0)) return [];
+  const availW = width - margin * 2;
+  const availH = height - margin * 2;
+  if (availW < cloudWidth || availH < cloudHeight) return [];
+  const pitchX = cloudWidth + gap;
+  const pitchY = cloudHeight + gap;
+  const maxDc = Math.floor((availW - cloudWidth) / (2 * pitchX));
+  const maxDr = Math.floor((availH - cloudHeight) / (2 * pitchY));
+  const cells: Array<DemoPackSlot & { ring: number; dist: number; dr: number; dc: number }> = [];
+  const cx = width / 2;
+  const cy = height / 2;
+  for (let dr = -maxDr; dr <= maxDr; dr += 1) {
+    for (let dc = -maxDc; dc <= maxDc; dc += 1) {
+      cells.push({
+        x: cx + dc * pitchX,
+        y: cy + dr * pitchY,
+        ring: Math.max(Math.abs(dc), Math.abs(dr)),
+        dist: dc * dc + dr * dr,
+        dr,
+        dc,
+      });
+    }
+  }
+  cells.sort((a, b) => a.ring - b.ring || a.dist - b.dist || a.dr - b.dr || a.dc - b.dc);
+  return cells.map((cell) => ({ x: cell.x, y: cell.y }));
+}
+
+/** Пересекается ли слот с уже занятым демо-облачком (с зазором). */
+function demoSlotOverlaps(
+  slot: DemoPackSlot,
+  cloudWidth: number,
+  cloudHeight: number,
+  occupied: DemoPackOccupied,
+  gap: number,
+): boolean {
+  const ow = occupied.width !== undefined && occupied.width > 0 ? occupied.width : DEMO_CLOUD_WIDTH_PX;
+  const oh = occupied.height !== undefined && occupied.height > 0 ? occupied.height : DEMO_CLOUD_HEIGHT_PX;
+  return (
+    Math.abs(slot.x - occupied.x) < (cloudWidth + ow) / 2 + gap &&
+    Math.abs(slot.y - occupied.y) < (cloudHeight + oh) / 2 + gap
+  );
+}
+
+/**
+ * Раскладка пачки новых мыслей демо-слоя (волна 12, решение 19 ТП aa432b2b):
+ * сетка вокруг центра карты кольцами (центр → наружу), одинаковые читабельные
+ * облачка без наложений, свободные слоты обходят уже занятые демо-облачка,
+ * за пределы холста (с полем `margin`) не выходят. Если пачка не помещается,
+ * облачко пачки равномерно уменьшается (до `DEMO_PACK_MIN_SCALE`), но остаётся
+ * одинаковым внутри пачки. Чистая функция.
+ */
+export function demoPackLayout(count: number, options: DemoPackLayoutOptions): DemoPackLayout {
+  const n = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+  const baseW = options.cloudWidth ?? DEMO_CLOUD_WIDTH_PX;
+  const baseH = options.cloudHeight ?? DEMO_CLOUD_HEIGHT_PX;
+  const gap = options.gap ?? DEMO_PACK_GAP_PX;
+  const margin = options.margin ?? DEMO_PACK_MARGIN_PX;
+  const occupied = options.occupied ?? [];
+  if (n === 0) {
+    return { slots: [], width: baseW, height: baseH, scale: 1 };
+  }
+  let lastFallback: DemoPackLayout | null = null;
+  for (let step = 0; step <= 12; step += 1) {
+    const scale = Math.max(DEMO_PACK_MIN_SCALE, 1 - step * 0.05);
+    const cw = Math.max(1, Math.round(baseW * scale));
+    const ch = Math.max(1, Math.round(baseH * scale));
+    const cells = demoPackGridCells(options.width, options.height, cw, ch, gap, margin);
+    const free = cells.filter(
+      (slot) => !occupied.some((rect) => demoSlotOverlaps(slot, cw, ch, rect, gap)),
+    );
+    if (free.length >= n) {
+      return { slots: free.slice(0, n), width: cw, height: ch, scale };
+    }
+    if (step === 12) {
+      const source = free.length > 0 ? free : cells;
+      const slots: DemoPackSlot[] = [];
+      for (let i = 0; i < n; i += 1) {
+        const cell =
+          source.length > 0 ? source[i % source.length]! : { x: options.width / 2, y: options.height / 2 };
+        slots.push(cell);
+      }
+      lastFallback = { slots, width: cw, height: ch, scale };
+    }
+  }
+  return lastFallback ?? { slots: [], width: baseW, height: baseH, scale: 1 };
+}
+
+/** Цель подсветки по наведению (связь или мысль) — волна 12. */
+export interface HoverHighlightTarget {
+  kind: 'link' | 'node';
+  id: string;
+}
+
+/** Состояние подсветки наведения: ожидание задержки и активная подсветка. */
+export interface HoverHighlightState {
+  pending: HoverHighlightTarget | null;
+  active: HoverHighlightTarget | null;
+}
+
+/** Исходное состояние подсветки наведения: ничего не подсвечено. */
+export const IDLE_HOVER_HIGHLIGHT: HoverHighlightState = { pending: null, active: null };
+
+function sameHoverTarget(a: HoverHighlightTarget | null, b: HoverHighlightTarget | null): boolean {
+  return a !== null && b !== null && a.kind === b.kind && a.id === b.id;
+}
+
+/**
+ * Смена цели наведения на паузе (волна 12, решение 8 ТП): новый валидный
+ * объект встаёт в ожидание задержки; активная подсветка прежней цели гаснет;
+ * уход курсора/воспроизведение/Ctrl над мыслью снимают всё. Повторное наведение
+ * на ту же цель (в ожидании или активную) состояние не сбрасывает — таймер
+ * задержки не перезапускается. Чистая функция.
+ */
+export function hoverHighlightHover(
+  state: HoverHighlightState,
+  next: HoverHighlightTarget | null,
+  playing: boolean,
+  ctrlHeld: boolean,
+): HoverHighlightState {
+  const blocked = next === null || playing || (next.kind === 'node' && ctrlHeld);
+  if (blocked) return IDLE_HOVER_HIGHLIGHT;
+  if (sameHoverTarget(state.active, next) || sameHoverTarget(state.pending, next)) return state;
+  return { pending: next, active: null };
+}
+
+/**
+ * Смена модификатора (Ctrl) или уход курсора с холста без смены объекта:
+ * при зажатом Ctrl подсветка соседей мысли выключается (Ctrl+наведение —
+ * предпросмотр), отпущенный Ctrl возвращает ожидание подсветки для мысли под
+ * курсором. Чистая функция (волна 12).
+ */
+export function hoverHighlightModifiers(
+  state: HoverHighlightState,
+  hovered: HoverHighlightTarget | null,
+  playing: boolean,
+  ctrlHeld: boolean,
+): HoverHighlightState {
+  if (hovered === null || playing) return IDLE_HOVER_HIGHLIGHT;
+  if (hovered.kind === 'node' && ctrlHeld) return IDLE_HOVER_HIGHLIGHT;
+  if (sameHoverTarget(state.active, hovered) || sameHoverTarget(state.pending, hovered)) return state;
+  return { pending: hovered, active: null };
+}
+
+/**
+ * Срабатывание задержки 0.5 с для цели `target`: если она всё ещё в ожидании —
+ * становится активной подсветкой. Чистая функция (волна 12).
+ */
+export function hoverHighlightActivate(
+  state: HoverHighlightState,
+  target: HoverHighlightTarget,
+): HoverHighlightState {
+  if (!sameHoverTarget(state.pending, target)) return state;
+  return { pending: null, active: target };
 }
 
 /**
