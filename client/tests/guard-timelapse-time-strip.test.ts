@@ -71,6 +71,21 @@
  *     иконкой видеокамеры; разметка оси — динамические подписи (годы →
  *     короткие месяцы → даты `DD.MM`). Шаблоны сверяются по склейке
  *     `time-strip.ts` + `timelapse.css`.
+ *  9. Полоса дневниковых записей (волна 19, задача bf964f1d, требование
+ *     b7227b2b): классы `.diarystrip*` модуля `screens/timelapse/diary-strip.ts`
+ *     и CSS совпадают с линией `EXPECTED_DIARY_CLASSES`
+ *     (`diaryStripClassViolations`); настройка «Показывать дневниковые
+ *     записи» — штатный `checkboxRow` сразу после «Скрывать неактуальные
+ *     мысли», ключи словарей `timelapse.settings.showDiary`/`diary.emptyTitle`;
+ *     ряд стоит в `.timelapse-view` между холстом и полосой времени (вариант
+ *     A); экран связан с модулем, запросом подписей
+ *     `etn.networks.timelapseDiary`, переходом `revealRecordInEditor`, HOME в
+ *     отборе и data-атрибутами; модель отбрасывает цели-связи и сортирует
+ *     чипы; `showDiary` по умолчанию false, старые записи читаются как false;
+ *     на воспроизведении `pointer-events: none` и сброс прокрутки при смене
+ *     периода/старте воспроизведения (`DIARY_SCREEN_CHECKS`,
+ *     `DIARY_MODULE_CHECKS`, `DIARY_CSS_CHECKS`, `DIARY_MODEL_CHECKS`,
+ *     `DIARY_STATE_CHECKS`).
  *
  * **Самопроверка (стандарт f36a5207, раздел «Самопроверка сторожа»).** Логика
  * сторожа — извлечённые чистые функции (`facadeViolations`,
@@ -237,12 +252,34 @@ const EXPECTED_SETTINGS_CLASSES: readonly string[] = [
   'timelapse-settings-row',
   'timelapse-settings-row--wrap',
   'timelapse-settings-scale',
+  'timelapse-settings-show-diary',
   'timelapse-settings-speed-input',
   'timelapse-settings-speed-unit',
 ];
 
+/**
+ * Классы `.diarystrip*` полосы дневниковых записей таймлапса (волна 19,
+ * задача bf964f1d): разметка модуля `screens/timelapse/diary-strip.ts`,
+ * правила `styles/screens/timelapse.css` и эта линия совпадают
+ * (`diaryStripClassViolations`).
+ */
+const EXPECTED_DIARY_CLASSES: readonly string[] = [
+  'diarystrip',
+  'diarystrip--playing',
+  'diarystrip-chip',
+  'diarystrip-period',
+  'diarystrip-row',
+  'diarystrip-rows',
+  'diarystrip-title',
+  'diarystrip-window',
+];
+
 /** Классы, скрываемые атрибутом `hidden`: требуют правила `[hidden]`. */
-const HIDDEN_TOGGLE_CLASSES: readonly string[] = ['timestrip-highlight', 'timestrip-skip'];
+const HIDDEN_TOGGLE_CLASSES: readonly string[] = [
+  'diarystrip',
+  'timestrip-highlight',
+  'timestrip-skip',
+];
 
 interface RequirementCheck {
   /** Имя проверяемой конструкции (для сообщения нарушения). */
@@ -347,6 +384,8 @@ const TIMELAPSE_REQUIRED_LOCALE_KEYS: readonly string[] = [
   'timelapse.settings.maxNameWidth',
   'timelapse.settings.px',
   'timelapse.settings.hideInactive',
+  'timelapse.settings.showDiary',
+  'diary.emptyTitle',
   'plurals.timelapseLinkFilterCount',
   'timelapse.filterPanel.toggle',
   'timelapse.filterPanel.setFilter',
@@ -663,9 +702,21 @@ const SETTINGS_FACADE_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'волна 15: состав и порядок группы «Масштаб и ограничения»',
-    pattern: /groupScaleBody\.append\(scaleRow, periodRow, hideInactiveRow, linkFilterRow\);/,
+    pattern: /groupScaleBody\.append\(scaleRow, periodRow, hideInactiveRow, showDiaryRow, linkFilterRow\);/,
     reason:
-      'порядок полей группы: детальность полосы хронологии, отображаемый период, скрывать неактуальные мысли, показывать типы связей (волна 15)',
+      'порядок полей группы: детальность полосы хронологии, отображаемый период, скрывать неактуальные мысли, показывать дневниковые записи (волна 19), показывать типы связей (волна 15)',
+  },
+  {
+    name: 'волна 19: опция «Показывать дневниковые записи» — штатный checkboxRow после «Скрывать неактуальные мысли»',
+    pattern:
+      /checkboxRow\(\{[\s\S]*?label: t\('timelapse\.settings\.showDiary'\)[\s\S]*?checked: showDiary[\s\S]*?extraClass: 'timelapse-settings-show-diary'[\s\S]*?showDiary = checked/,
+    reason:
+      'флажок «Показывать дневниковые записи» — штатный checkboxRow сразу после «Скрывать неактуальные мысли» (волна 19, требование b7227b2b)',
+  },
+  {
+    name: 'волна 19: «Применить» передаёт showDiary',
+    pattern: /maxNameWidthPx: clampMaxNameWidthPx\(maxNameWidth\),\s*showDiary,\s*\}\);/,
+    reason: '«Применить» передаёт настройку «Показывать дневниковые записи» в экран (волна 19)',
   },
   {
     name: 'волна 15: состав и порядок группы «Параметры воспроизведения»',
@@ -905,6 +956,255 @@ const SINGLE_ROW_CHECKS: readonly RequirementCheck[] = [
   },
 ];
 
+/**
+ * Полоса дневниковых записей (волна 19, задача bf964f1d, требование
+ * b7227b2b): связи экрана `screens/timelapse/timelapse.ts` — модуль
+ * `diary-strip.ts` между холстом и полосой времени (вариант A), запрос
+ * подписей `etn.networks.timelapseDiary`, переход `revealRecordInEditor`,
+ * HOME в отборе (дневниковые строки HOME сохраняются, мысль и связи HOME в кадр
+ * не добавляются), порог обновления на воспроизведении и data-атрибуты стенда.
+ */
+const DIARY_SCREEN_CHECKS: readonly RequirementCheck[] = [
+  {
+    name: 'волна 19: модуль полосы дневниковых записей создаётся экраном',
+    pattern: /createDiaryStrip\s*\(/,
+    reason: 'полоса дневниковых записей — композитный экранный модуль diary-strip.ts (волна 19)',
+  },
+  {
+    name: 'волна 19: компоновка A — ряд между холстом и полосой времени',
+    pattern: /view\.append\(toolbar, canvasArea, diaryStrip\.root, stripHost\);/,
+    reason:
+      'ряд полосы дневниковых записей стоит в общем потоке .timelapse-view между областью холста и хостом полосы времени (вариант A, волна 19)',
+  },
+  {
+    name: 'волна 19: подписи записей — отдельный запрос ETag-кэша',
+    pattern: /etn\.networks\.timelapseDiary\(/,
+    reason:
+      'подписи записей дневника читаются из GET /networks/{id}/timelapse-diary одним запросом на сессию при включённой опции (волна 19)',
+  },
+  {
+    name: 'волна 19: клик по чипу — переход к записи в редакторе',
+    pattern: /revealRecordInEditor\(/,
+    reason:
+      'клик по чипу наводит камеру и открывает запись на вкладке «Дневник», раскрывая скрытый редактор (волна 19)',
+  },
+  {
+    name: 'волна 19: HOME сохраняется отбором истории',
+    pattern: /filterTimelapseHistory\(history, filterIds, homeId\)/,
+    reason:
+      'HOME передаётся в filterTimelapseHistory — его дневниковые строки сохраняются при любом отборе, цель HOME всегда проходит в полосу (волна 19)',
+  },
+  {
+    name: 'волна 19: порог обновления полосы на воспроизведении — 100 мс',
+    pattern: /const DIARY_PLAYBACK_THROTTLE_MS = 100;/,
+    reason: 'во время воспроизведения полоса обновляется не чаще раза в 100 мс (волна 19)',
+  },
+  {
+    name: 'волна 19: data-атрибуты стенда полосы дневниковых записей',
+    pattern:
+      /'data-timelapse-diary-visible'[\s\S]*?'data-timelapse-diary-count'[\s\S]*?'data-timelapse-diary-overflow'[\s\S]*?'data-timelapse-diary-scroll'/,
+    reason:
+      'атрибуты стенда data-timelapse-diary-visible/count/overflow/scroll отражают состояние полосы (волна 19, Д5)',
+  },
+  {
+    name: 'волна 19: showDiary сохраняется в состоянии экрана',
+    pattern: /showDiary: next\.showDiary,/,
+    reason: 'настройка «Показывать дневниковые записи» применяется и сохраняется в ui_state (волна 19)',
+  },
+];
+
+/**
+ * Модуль полосы дневниковых записей `screens/timelapse/diary-strip.ts`:
+ * чип из фасадов и стиля `.chron-chip`, меню целей, колесо только при
+ * переполнении, сброс прокрутки (смена периода и старт воспроизведения),
+ * запрет обработчиков на воспроизведении, виртуализация строк.
+ */
+const DIARY_MODULE_CHECKS: readonly RequirementCheck[] = [
+  {
+    name: 'волна 19: чип — иконка календаря фасада svgIcon',
+    pattern: /svgIcon\('calendar-month', 12\)/,
+    reason: 'иконка чипа записи — svgIcon("calendar-month") фасада lib/ui/icon (волна 19)',
+  },
+  {
+    name: 'волна 19: чип — нейтральный стиль .chron-chip',
+    pattern: /el\('span', 'chron-chip diarystrip-chip'\)/,
+    reason: 'чип записи собран штатным .chron-chip без стиля облачка мысли (волна 19)',
+  },
+  {
+    name: 'волна 19: меню целей — showMenuAt у чипа без HOME',
+    pattern: /showMenuAt\(rect\.left, rect\.bottom \+ 2, menuItems\);/,
+    reason:
+      'чип с двумя и более целями открывает меню целей (без HOME) у чипа — общий showMenuAt (волна 19)',
+  },
+  {
+    name: 'волна 19: пункт меню цели — menuAction с именем мысли',
+    pattern: /menuAction\(labels\[index\] \?\? target\.id, \(\) => \{/,
+    reason: 'пункты меню целей — menuAction с именем мысли (резолв на сервере, откат — id) (волна 19)',
+  },
+  {
+    name: 'волна 19: колесо гасится только при переполнении',
+    pattern: /if \(!isOverflow\(\)\) return;\s*event\.preventDefault\(\);/,
+    reason: 'колесо прокручивает состав только при переполнении; без переполнения — ничего (волна 19)',
+  },
+  {
+    name: 'волна 19: сброс прокрутки при смене периода показа',
+    pattern: /if \(next\.periodKey !== prevPeriodKey\) scrollRow = 0;/,
+    reason: 'смена периода показа сбрасывает прокрутку полосы к началу (волна 19)',
+  },
+  {
+    name: 'волна 19: сброс прокрутки при старте воспроизведения',
+    pattern: /if \(next\.playing && !wasPlaying\) scrollRow = 0;/,
+    reason: 'старт воспроизведения сбрасывает прокрутку полосы к началу (волна 19)',
+  },
+  {
+    name: 'волна 19: на воспроизведении обработчики клика и колеса не действуют',
+    pattern: /if \(destroyed \|\| playing \|\| !visible\) return;/,
+    reason: 'во время воспроизведения клик и колесо полосы не обрабатываются (волна 19)',
+  },
+  {
+    name: 'волна 19: класс --playing переключается на корне',
+    pattern: /root\.classList\.toggle\('diarystrip--playing', playing\);/,
+    reason: 'корень полосы получает класс .diarystrip--playing во время воспроизведения (волна 19)',
+  },
+  {
+    name: 'волна 19: две видимые строки полосы',
+    pattern: /export const DIARY_STRIP_ROWS = 2;/,
+    reason: 'полоса показывает 2 строки чипов (решение заказчика, волна 19)',
+  },
+  {
+    name: 'волна 19: буфер виртуализации — строка сверху и снизу',
+    pattern:
+      /const DIARY_STRIP_BUFFER_ROWS_BEFORE = 1;\s*const DIARY_STRIP_BUFFER_ROWS_AFTER = 1;/,
+    reason: 'виртуализация рендерит видимые строки и по одной строке буфера с каждой стороны (волна 19)',
+  },
+];
+
+/**
+ * CSS полосы дневниковых записей в `styles/screens/timelapse.css`: прозрачный
+ * ряд, высота 52 px, 2 строки по 24 px с зазором 4 px, чип ≤ 220 px,
+ * усечение имени, без горизонтальной прокрутки, pointer-events на
+ * воспроизведении.
+ */
+const DIARY_CSS_CHECKS: readonly RequirementCheck[] = [
+  {
+    name: 'волна 19: ряд полосы прозрачный, без рамок, высота 52 px',
+    pattern:
+      /\.diarystrip\s*\{(?:(?!border\s*:)[^}])*height:\s*52px;(?:(?!border\s*:)[^}])*background:\s*transparent;(?:(?!border\s*:)[^}])*\}/,
+    reason: 'корень .diarystrip — прозрачный ряд без рамок, высота зарезервирована 52 px (волна 19)',
+  },
+  {
+    name: 'волна 19: окно полосы 52 px без горизонтальной прокрутки',
+    pattern: /\.diarystrip-window\s*\{[^}]*height:\s*52px;[^}]*overflow:\s*hidden;/,
+    reason: 'окно полосы — 52 px и overflow: hidden, горизонтальной прокрутки нет (волна 19)',
+  },
+  {
+    name: 'волна 19: строки — колонка с зазором 4 px',
+    pattern:
+      /\.diarystrip-rows\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*gap:\s*4px;/,
+    reason: 'строки полосы уложены колонкой с зазором 4 px (волна 19)',
+  },
+  {
+    name: 'волна 19: строка — 24 px, nowrap, без горизонтального выхода',
+    pattern:
+      /\.diarystrip-row\s*\{[^}]*flex-direction:\s*row;[^}]*flex-wrap:\s*nowrap;[^}]*height:\s*24px;[^}]*overflow:\s*hidden;/,
+    reason:
+      'строка полосы — 24 px, чипы не переносятся и не выходят по горизонтали: на узком холсте 2 строки (волна 19)',
+  },
+  {
+    name: 'волна 19: чип — высота 24 px и max-width 220 px',
+    pattern: /\.diarystrip-chip\s*\{[^}]*max-width:\s*220px;[^}]*height:\s*24px;/,
+    reason: 'чип полосы — 24 px высотой и не шире 220 px (волна 19)',
+  },
+  {
+    name: 'волна 19: имя чипа усекается многоточием',
+    pattern:
+      /\.diarystrip-title\s*\{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/,
+    reason: 'имя записи в чипе усекается многоточием (полное — в подсказке title) (волна 19)',
+  },
+  {
+    name: 'волна 19: pointer-events: none на воспроизведении',
+    pattern: /\.diarystrip--playing\s*\{[^}]*pointer-events:\s*none;/,
+    reason: 'на воспроизведении корень .diarystrip--playing не принимает указатель (волна 19)',
+  },
+];
+
+/**
+ * Чистая модель полосы дневниковых записей `lib/timelapse/diary-strip-model.ts`:
+ * активность записи в периоде, отбрасывание целей-связей, видимость цели,
+ * одна запись — один чип, порядок valid_from ↑ / valid_to ↑ / id ↑, план
+ * клика без HOME.
+ */
+const DIARY_MODEL_CHECKS: readonly RequirementCheck[] = [
+  {
+    name: 'волна 19: запись действует в периоде по diaryActiveInPeriod',
+    pattern: /!diaryActiveInPeriodRange\(record, positionMs, nextPeriodMs\)/,
+    reason:
+      'чип записи появляется по правилу подсветки diaryActiveInPeriod (его диапазонная форма diaryActiveInPeriodRange с одним расчётом границы периода на пересборку, волна 19)',
+  },
+  {
+    name: 'волна 19: цель-связь (legacy) отбрасывается индексом мыслей',
+    pattern:
+      /const isHome = homeId !== null && targetId === homeId;[\s\S]*?if \(!inIndex && !isHome\) continue;/,
+    reason:
+      'цели-связи в полосе, меню и переходе не участвуют; HOME — всегда проходящая цель, даже если её нет в индексе отобранного кадра (волна 19)',
+  },
+  {
+    name: 'волна 19: цель участвует только видимая на схеме',
+    pattern:
+      /const visibleIds = visibleThoughtIdsAt\(index, positionMs, \{ liveSnapshot \}\);[\s\S]*?if \(inIndex && !visibleIds\.has\(targetId\)\) continue;/,
+    reason:
+      'цель записи участвует, если видима на схеме на момент позиции (множество видимых строится общим правилом thoughtRowVisibleAt — visibleThoughtIdsAt); для отсутствующей в индексе отбора HOME проверка не применяется (волна 19)',
+  },
+  {
+    name: 'волна 19: одна запись — один чип',
+    pattern: /const groups = new Map<string, DiaryGroup>\(\);/,
+    reason: 'строки-цели одной записи схлопываются в один чип (волна 19)',
+  },
+  {
+    name: 'волна 19: порядок чипов — valid_from ↑, valid_to ↑, id ↑',
+    pattern:
+      /a\.validFromMs - b\.validFromMs \|\|\s*a\.validToMs - b\.validToMs \|\|\s*compareIds\(a\.id, b\.id\),?/,
+    reason: 'порядок чипов — по началу периода по возрастанию, затем конец и id (волна 19)',
+  },
+  {
+    name: 'волна 19: меню целей исключает HOME',
+    pattern: /const nonHome = item\.targets\.filter\(\(target\) => !target\.isHome\);/,
+    reason: 'меню целей чипа строится без HOME; одна цель (включая единственную HOME) — сразу (волна 19)',
+  },
+];
+
+/**
+ * Настройка и отбор в `lib/timelapse/time-strip.ts`: showDiary по умолчанию
+ * выключена, старые записи читаются как false, сериализуется boolean;
+ * `filterTimelapseHistory` сохраняет дневниковые строки HOME, не добавляя мысль и
+ * связи HOME в кадр отбора.
+ */
+const DIARY_STATE_CHECKS: readonly RequirementCheck[] = [
+  {
+    name: 'волна 19: showDiary по умолчанию выключена',
+    pattern:
+      /hideInactive: false,\s*minNameWidthPx: TIMELAPSE_MIN_NAME_WIDTH_DEFAULT,\s*maxNameWidthPx: TIMELAPSE_MAX_NAME_WIDTH_DEFAULT,\s*showDiary: false,/,
+    reason: 'по умолчанию «Показывать дневниковые записи» выключена (волна 19)',
+  },
+  {
+    name: 'волна 19: старые записи без showDiary читаются как false',
+    pattern: /showDiary: record\.showDiary === true,/,
+    reason: 'сохранения без поля showDiary читаются как false — только явное true включает полосу (волна 19)',
+  },
+  {
+    name: 'волна 19: сериализация showDiary — boolean',
+    pattern: /showDiary: state\.showDiary === true,/,
+    reason: 'showDiary сохраняется в ui_state булевым значением (волна 19)',
+  },
+  {
+    name: 'волна 19: filterTimelapseHistory сохраняет HOME',
+    pattern:
+      /export function filterTimelapseHistory\(\s*history: TimelapseHistory,\s*selectedIds: ReadonlySet<string> \| null,\s*homeId: string \| null = null,?\s*\): TimelapseHistory \{[\s\S]*?const thoughts = history\.thoughts\.filter\(\(row\) => selectedIds\.has\(row\[0\]\)\);[\s\S]*?const diary = history\.diary\.filter\(\s*\(row\) =>\s*thoughtIds\.has\(row\[1\]\) \|\|\s*linkIds\.has\(row\[1\]\) \|\|\s*\(homeId !== null && row\[1\] === homeId\),?\s*\);/,
+    reason:
+      'HOME всегда проходит отбор: filterTimelapseHistory сохраняет дневниковые строки HOME, не добавляя мысль и связи HOME в кадр (подсветка облачков HOME не меняется) (волна 19)',
+  },
+];
+
 // ---------------------------------------------------------------------------
 // Чистые детекторы
 // ---------------------------------------------------------------------------
@@ -981,6 +1281,68 @@ function stripClassViolations(
   }
   for (const cls of [...declared].sort()) {
     if (!expected.includes(cls)) problems.push(`styles/screens/timelapse.css объявляет лишний класс ${cls}`);
+  }
+  return problems;
+}
+
+/** Классы `.diarystrip*`, использованные кодом модуля полосы дневниковых записей. */
+function usedDiaryClasses(sourceText: string): string[] {
+  const code = stripCodeComments(sourceText);
+  const set = new Set<string>();
+  for (const match of code.matchAll(
+    /(?<![a-zA-Z0-9_-])(diarystrip(?:-[a-z0-9]+)*(?:--[a-z0-9]+)?)(?![a-zA-Z0-9_-])/g,
+  )) {
+    const value = match[1];
+    if (value !== undefined) set.add(value);
+  }
+  return [...set].sort();
+}
+
+/** Классы `.diarystrip*`, объявленные правилами CSS (комментарии отброшены). */
+function declaredDiaryClasses(cssText: string): string[] {
+  const code = cssText.replace(/\/\*[\s\S]*?\*\//g, '');
+  const set = new Set<string>();
+  for (const match of code.matchAll(
+    /(?<![a-zA-Z0-9_-])(diarystrip(?:-[a-z0-9]+)*(?:--[a-z0-9]+)?)(?![a-zA-Z0-9_-])/g,
+  )) {
+    const value = match[1];
+    if (value !== undefined) set.add(value);
+  }
+  return [...set].sort();
+}
+
+/**
+ * Нарушения состава классов полосы дневниковых записей: разметка модуля,
+ * CSS и линия `EXPECTED_DIARY_CLASSES` обязаны совпадать. Ветки: пустая линия,
+ * класс линии не используется в модуле, класс линии не объявлен в CSS, лишний
+ * класс в модуле, лишний класс в CSS.
+ */
+function diaryStripClassViolations(
+  tsText: string,
+  cssText: string,
+  expected: readonly string[],
+): string[] {
+  if (expected.length === 0) {
+    return [
+      'линия EXPECTED_DIARY_CLASSES пуста — состав классов полосы дневниковых записей не проверяется',
+    ];
+  }
+  const used = new Set(usedDiaryClasses(tsText));
+  const declared = new Set(declaredDiaryClasses(cssText));
+  const problems: string[] = [];
+  for (const cls of expected) {
+    if (!used.has(cls)) problems.push(`diary-strip.ts не использует класс ${cls}`);
+    if (!declared.has(cls)) {
+      problems.push(`styles/screens/timelapse.css не объявляет класс ${cls}`);
+    }
+  }
+  for (const cls of [...used].sort()) {
+    if (!expected.includes(cls)) problems.push(`diary-strip.ts использует незаявленный класс ${cls}`);
+  }
+  for (const cls of [...declared].sort()) {
+    if (!expected.includes(cls)) {
+      problems.push(`styles/screens/timelapse.css объявляет лишний класс ${cls}`);
+    }
   }
   return problems;
 }
@@ -1292,6 +1654,12 @@ function assertNonEmptyLines(): void {
   assert.ok(SETTINGS_CSS_CHECKS.length > 0, 'линия SETTINGS_CSS_CHECKS пуста');
   assert.ok(FILTER_PANEL_CHECKS.length > 0, 'линия FILTER_PANEL_CHECKS пуста');
   assert.ok(SINGLE_ROW_CHECKS.length > 0, 'линия SINGLE_ROW_CHECKS пуста');
+  assert.ok(EXPECTED_DIARY_CLASSES.length > 0, 'линия EXPECTED_DIARY_CLASSES пуста');
+  assert.ok(DIARY_SCREEN_CHECKS.length > 0, 'линия DIARY_SCREEN_CHECKS пуста');
+  assert.ok(DIARY_MODULE_CHECKS.length > 0, 'линия DIARY_MODULE_CHECKS пуста');
+  assert.ok(DIARY_CSS_CHECKS.length > 0, 'линия DIARY_CSS_CHECKS пуста');
+  assert.ok(DIARY_MODEL_CHECKS.length > 0, 'линия DIARY_MODEL_CHECKS пуста');
+  assert.ok(DIARY_STATE_CHECKS.length > 0, 'линия DIARY_STATE_CHECKS пуста');
   assert.ok(SELF_CHECK_CASES.length > 0, 'таблица SELF_CHECK_CASES пуста');
   assert.ok(SELF_CHECK_BASELINE.length > 0, 'линия SELF_CHECK_BASELINE пуста');
   assert.ok(GUARD_POSITIVE_CHECKS.length > 0, 'таблица GUARD_POSITIVE_CHECKS пуста');
@@ -1957,9 +2325,179 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
         'timelapse-settings-row',
         'timelapse-settings-row--wrap',
         'timelapse-settings-scale',
+        'timelapse-settings-show-diary',
         'timelapse-settings-speed-input',
         'timelapse-settings-speed-unit',
       ]),
+  },
+  {
+    name: 'diaryStripClassViolations: пустая линия — красный',
+    run: () =>
+      assert.deepEqual(diaryStripClassViolations("div('diarystrip');", '.diarystrip {}', []), [
+        'линия EXPECTED_DIARY_CLASSES пуста — состав классов полосы дневниковых записей не проверяется',
+      ]),
+  },
+  {
+    name: 'diaryStripClassViolations: класс линии не используется в модуле — красный',
+    run: () =>
+      assert.deepEqual(
+        diaryStripClassViolations("div('diarystrip');", '.diarystrip {}\n.diarystrip-x {}', [
+          'diarystrip',
+          'diarystrip-x',
+        ]),
+        ['diary-strip.ts не использует класс diarystrip-x'],
+      ),
+  },
+  {
+    name: 'diaryStripClassViolations: класс линии не объявлен в CSS — красный',
+    run: () =>
+      assert.deepEqual(
+        diaryStripClassViolations("div('diarystrip'); div('diarystrip-x');", '.diarystrip {}', [
+          'diarystrip',
+          'diarystrip-x',
+        ]),
+        ['styles/screens/timelapse.css не объявляет класс diarystrip-x'],
+      ),
+  },
+  {
+    name: 'diaryStripClassViolations: лишний класс в модуле — красный',
+    run: () =>
+      assert.deepEqual(
+        diaryStripClassViolations("div('diarystrip'); div('diarystrip-y');", '.diarystrip {}', [
+          'diarystrip',
+        ]),
+        ['diary-strip.ts использует незаявленный класс diarystrip-y'],
+      ),
+  },
+  {
+    name: 'diaryStripClassViolations: лишний класс в CSS — красный',
+    run: () =>
+      assert.deepEqual(
+        diaryStripClassViolations("div('diarystrip');", '.diarystrip {}\n.diarystrip-z {}', [
+          'diarystrip',
+        ]),
+        ['styles/screens/timelapse.css объявляет лишний класс diarystrip-z'],
+      ),
+  },
+  {
+    name: 'diaryStripClassViolations: классы согласованы — чисто',
+    run: () =>
+      assert.deepEqual(
+        diaryStripClassViolations(
+          "div('diarystrip'); root.classList.toggle('diarystrip--playing', playing);",
+          '.diarystrip { color: red; }\n.diarystrip--playing { pointer-events: none; }',
+          ['diarystrip', 'diarystrip--playing'],
+        ),
+        [],
+      ),
+  },
+  {
+    name: 'волна 19: перечень классов полосы дневниковых записей не снят',
+    run: () =>
+      assert.deepEqual(EXPECTED_DIARY_CLASSES, [
+        'diarystrip',
+        'diarystrip--playing',
+        'diarystrip-chip',
+        'diarystrip-period',
+        'diarystrip-row',
+        'diarystrip-rows',
+        'diarystrip-title',
+        'diarystrip-window',
+      ]),
+  },
+  {
+    name: 'волна 19: проверки экрана полосы дневниковых записей не сняты',
+    run: () =>
+      assert.deepEqual(
+        DIARY_SCREEN_CHECKS.map((check) => check.name),
+        [
+          'волна 19: модуль полосы дневниковых записей создаётся экраном',
+          'волна 19: компоновка A — ряд между холстом и полосой времени',
+          'волна 19: подписи записей — отдельный запрос ETag-кэша',
+          'волна 19: клик по чипу — переход к записи в редакторе',
+          'волна 19: HOME сохраняется отбором истории',
+          'волна 19: порог обновления полосы на воспроизведении — 100 мс',
+          'волна 19: data-атрибуты стенда полосы дневниковых записей',
+          'волна 19: showDiary сохраняется в состоянии экрана',
+        ],
+      ),
+  },
+  {
+    name: 'волна 19: проверки модуля полосы дневниковых записей не сняты',
+    run: () =>
+      assert.deepEqual(
+        DIARY_MODULE_CHECKS.map((check) => check.name),
+        [
+          'волна 19: чип — иконка календаря фасада svgIcon',
+          'волна 19: чип — нейтральный стиль .chron-chip',
+          'волна 19: меню целей — showMenuAt у чипа без HOME',
+          'волна 19: пункт меню цели — menuAction с именем мысли',
+          'волна 19: колесо гасится только при переполнении',
+          'волна 19: сброс прокрутки при смене периода показа',
+          'волна 19: сброс прокрутки при старте воспроизведения',
+          'волна 19: на воспроизведении обработчики клика и колеса не действуют',
+          'волна 19: класс --playing переключается на корне',
+          'волна 19: две видимые строки полосы',
+          'волна 19: буфер виртуализации — строка сверху и снизу',
+        ],
+      ),
+  },
+  {
+    name: 'волна 19: проверки CSS полосы дневниковых записей не сняты',
+    run: () =>
+      assert.deepEqual(
+        DIARY_CSS_CHECKS.map((check) => check.name),
+        [
+          'волна 19: ряд полосы прозрачный, без рамок, высота 52 px',
+          'волна 19: окно полосы 52 px без горизонтальной прокрутки',
+          'волна 19: строки — колонка с зазором 4 px',
+          'волна 19: строка — 24 px, nowrap, без горизонтального выхода',
+          'волна 19: чип — высота 24 px и max-width 220 px',
+          'волна 19: имя чипа усекается многоточием',
+          'волна 19: pointer-events: none на воспроизведении',
+        ],
+      ),
+  },
+  {
+    name: 'волна 19: проверки модели полосы дневниковых записей не сняты',
+    run: () =>
+      assert.deepEqual(
+        DIARY_MODEL_CHECKS.map((check) => check.name),
+        [
+          'волна 19: запись действует в периоде по diaryActiveInPeriod',
+          'волна 19: цель-связь (legacy) отбрасывается индексом мыслей',
+          'волна 19: цель участвует только видимая на схеме',
+          'волна 19: одна запись — один чип',
+          'волна 19: порядок чипов — valid_from ↑, valid_to ↑, id ↑',
+          'волна 19: меню целей исключает HOME',
+        ],
+      ),
+  },
+  {
+    name: 'волна 19: проверки состояния showDiary не сняты',
+    run: () =>
+      assert.deepEqual(
+        DIARY_STATE_CHECKS.map((check) => check.name),
+        [
+          'волна 19: showDiary по умолчанию выключена',
+          'волна 19: старые записи без showDiary читаются как false',
+          'волна 19: сериализация showDiary — boolean',
+          'волна 19: filterTimelapseHistory сохраняет HOME',
+        ],
+      ),
+  },
+  {
+    name: 'волна 19: проверки диалога настроек не сняты',
+    run: () =>
+      assert.deepEqual(
+        SETTINGS_FACADE_CHECKS.map((check) => check.name).filter((name) =>
+          name.startsWith('волна 19:'),
+        ),
+        [
+          'волна 19: опция «Показывать дневниковые записи» — штатный checkboxRow после «Скрывать неактуальные мысли»',
+          'волна 19: «Применить» передаёт showDiary',
+        ],
+      ),
   },
 ];
 
@@ -2029,6 +2567,19 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'settingsClassViolations: лишний класс в диалоге — красный',
   'settingsClassViolations: классы согласованы — чисто',
   'волна 16: перечень классов диалога настроек не снят',
+  'diaryStripClassViolations: пустая линия — красный',
+  'diaryStripClassViolations: класс линии не используется в модуле — красный',
+  'diaryStripClassViolations: класс линии не объявлен в CSS — красный',
+  'diaryStripClassViolations: лишний класс в модуле — красный',
+  'diaryStripClassViolations: лишний класс в CSS — красный',
+  'diaryStripClassViolations: классы согласованы — чисто',
+  'волна 19: перечень классов полосы дневниковых записей не снят',
+  'волна 19: проверки экрана полосы дневниковых записей не сняты',
+  'волна 19: проверки модуля полосы дневниковых записей не сняты',
+  'волна 19: проверки CSS полосы дневниковых записей не сняты',
+  'волна 19: проверки модели полосы дневниковых записей не сняты',
+  'волна 19: проверки состояния showDiary не сняты',
+  'волна 19: проверки диалога настроек не сняты',
 ];
 
 /**
@@ -2159,6 +2710,12 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
       /settingsClassViolations\(\s*directRead\('screens\/timelapse\/settings-dialog\.ts'\),\s*EXPECTED_SETTINGS_CLASSES,?\s*\)/,
     reason: 'вызов settingsClassViolations(settings-dialog.ts, EXPECTED_SETTINGS_CLASSES) в реальном it снят',
   },
+  {
+    name: 'якорь: полоса дневниковых записей проверяется',
+    pattern:
+      /it\(\s*'полоса дневниковых записей: классы, компоновка A, настройка и поведение \(волна 19\)',\s*\(\)\s*=>\s*\{[\s\S]*?diaryStripClassViolations\(diaryModule, css, EXPECTED_DIARY_CLASSES\)[\s\S]*?requirementCheckViolations\(screen, DIARY_SCREEN_CHECKS, 'DIARY_SCREEN_CHECKS'\)[\s\S]*?requirementCheckViolations\(diaryModule, DIARY_MODULE_CHECKS, 'DIARY_MODULE_CHECKS'\)[\s\S]*?requirementCheckViolations\(css, DIARY_CSS_CHECKS, 'DIARY_CSS_CHECKS'\)[\s\S]*?requirementCheckViolations\(diaryModel, DIARY_MODEL_CHECKS, 'DIARY_MODEL_CHECKS'\)[\s\S]*?requirementCheckViolations\(timeStrip, DIARY_STATE_CHECKS, 'DIARY_STATE_CHECKS'\)[\s\S]*?\}\);/,
+    reason: 'it проверки полосы дневниковых записей снят или его вызовы изменены',
+  },
 ];
 
 const GUARD_POSITIVE_BASELINE: readonly string[] = [
@@ -2183,6 +2740,7 @@ const GUARD_POSITIVE_BASELINE: readonly string[] = [
   'якорь: точные формы склонения проверяются',
   'якорь: двоеточие подписи фильтра проверяется',
   'позитив вызова: сверка классов диалога настроек',
+  'якорь: полоса дневниковых записей проверяется',
 ];
 
 describe('guard: полоса времени таймлапса (17938f0d, волна 3 ТП aa432b2b)', () => {
@@ -2384,6 +2942,69 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
     );
   });
 
+  it('полоса дневниковых записей: классы, компоновка A, настройка и поведение (волна 19)', () => {
+    const diaryModule = directRead('screens/timelapse/diary-strip.ts');
+    const diaryModel = directRead('lib/timelapse/diary-strip-model.ts');
+    const timeStrip = directRead('lib/timelapse/time-strip.ts');
+    const screen = directRead('screens/timelapse/timelapse.ts');
+    const settings = directRead('screens/timelapse/settings-dialog.ts');
+    const css = directRead('styles/screens/timelapse.css');
+    assert.equal(
+      source('screens/timelapse/diary-strip.ts'),
+      diaryModule,
+      'общее чтение diary-strip.ts разошлось с прямым',
+    );
+    assert.equal(
+      source('lib/timelapse/diary-strip-model.ts'),
+      diaryModel,
+      'общее чтение diary-strip-model.ts разошлось с прямым',
+    );
+    assert.equal(
+      source('lib/timelapse/time-strip.ts'),
+      timeStrip,
+      'общее чтение time-strip.ts разошлось с прямым',
+    );
+    assert.equal(
+      source('screens/timelapse/timelapse.ts'),
+      screen,
+      'общее чтение timelapse.ts разошлось с прямым',
+    );
+    assert.equal(
+      source('screens/timelapse/settings-dialog.ts'),
+      settings,
+      'общее чтение settings-dialog.ts разошлось с прямым',
+    );
+    assert.equal(
+      source('styles/screens/timelapse.css'),
+      css,
+      'общее чтение timelapse.css разошлось с прямым',
+    );
+    assert.deepEqual(
+      diaryStripClassViolations(diaryModule, css, EXPECTED_DIARY_CLASSES),
+      [],
+    );
+    assert.deepEqual(
+      requirementCheckViolations(screen, DIARY_SCREEN_CHECKS, 'DIARY_SCREEN_CHECKS'),
+      [],
+    );
+    assert.deepEqual(
+      requirementCheckViolations(diaryModule, DIARY_MODULE_CHECKS, 'DIARY_MODULE_CHECKS'),
+      [],
+    );
+    assert.deepEqual(
+      requirementCheckViolations(css, DIARY_CSS_CHECKS, 'DIARY_CSS_CHECKS'),
+      [],
+    );
+    assert.deepEqual(
+      requirementCheckViolations(diaryModel, DIARY_MODEL_CHECKS, 'DIARY_MODEL_CHECKS'),
+      [],
+    );
+    assert.deepEqual(
+      requirementCheckViolations(timeStrip, DIARY_STATE_CHECKS, 'DIARY_STATE_CHECKS'),
+      [],
+    );
+  });
+
   it('линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', () => {
     assert.equal(
       SELF_CHECK_BASELINE.length,
@@ -2420,7 +3041,7 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '6ec964777f8e103d';
+const SELF_SOURCE_SKELETON_HASH = '6ff9a1244f0461e1';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: '6337efa6f0ff1076' },
@@ -2430,6 +3051,7 @@ const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'панель условий отбора таймлапса — на общей фабрике и сохраняет наборы', hash: '7e3ebe006ddb912d' },
   { name: 'самопроверка логики сторожа', hash: '291cbbfa1b97f813' },
   { name: 'полоса — единый ряд: ползунок на оси и вид захвата (ревизия 24bd993c)', hash: '4eb2315334f8ae16' },
+  { name: 'полоса дневниковых записей: классы, компоновка A, настройка и поведение (волна 19)', hash: '0871cf9170902aff' },
   { name: 'линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', hash: 'e2bd1ca42f46e233' },
   { name: 'позитивы сторожа: проверки реально исполняются в файле', hash: '50e1cfe0c5dcb594' },
 ];

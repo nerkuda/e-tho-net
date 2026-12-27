@@ -520,11 +520,13 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
       linkFilter: null,
       period: null,
       hideInactive: false,
+      showDiary: false,
       minNameWidthPx: TIMELAPSE_MIN_NAME_WIDTH_DEFAULT,
       maxNameWidthPx: TIMELAPSE_MAX_NAME_WIDTH_DEFAULT,
     });
     assert.equal(defaults.quality, '1080p');
     assert.equal(defaults.hideInactive, false);
+    assert.equal(defaults.showDiary, false);
     assert.equal(defaults.minNameWidthPx, 24);
     assert.equal(defaults.maxNameWidthPx, 160);
     assert.equal(clampSpeed(0), TIMELAPSE_SPEED_MIN);
@@ -585,6 +587,7 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
         linkFilter: null,
         period: { from: { kind: 'unbounded' }, to: { kind: 'date', date: '2024-06-30' } },
         hideInactive: true,
+        showDiary: true,
         minNameWidthPx: TIMELAPSE_MIN_NAME_WIDTH_DEFAULT,
         maxNameWidthPx: TIMELAPSE_MAX_NAME_WIDTH_DEFAULT,
       }),
@@ -594,6 +597,7 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     assert.equal(round.filter, null);
     assert.equal(round.linkFilter, null);
     assert.equal(round.hideInactive, true);
+    assert.equal(round.showDiary, true);
     assert.deepEqual(round.period, {
       from: { kind: 'unbounded' },
       to: { kind: 'date', date: '2024-06-30' },
@@ -601,6 +605,12 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     assert.equal(parseTimelapseSavedState({ hideInactive: 'yes' }).hideInactive, false);
     assert.equal(parseTimelapseSavedState({ hideInactive: 1 }).hideInactive, false);
     assert.equal(parseTimelapseSavedState({ hideInactive: true }).hideInactive, true);
+    // Волна 19: showDiary по умолчанию false, старые записи без поля — false,
+    // только явное true включает полосу дневниковых записей.
+    assert.equal(parseTimelapseSavedState({ hideInactive: true }).showDiary, false);
+    assert.equal(parseTimelapseSavedState({ showDiary: 'yes' }).showDiary, false);
+    assert.equal(parseTimelapseSavedState({ showDiary: 1 }).showDiary, false);
+    assert.equal(parseTimelapseSavedState({ showDiary: true }).showDiary, true);
     // Битый фильтр типов связей — как «все типы» (дефолт таймлапса).
     assert.equal(
       parseTimelapseSavedState({ linkFilter: 'garbage' }).linkFilter,
@@ -647,6 +657,29 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
       'дневник — записи отобранных мыслей и связей',
     );
     assert.deepEqual(filterTimelapseHistory(history, new Set()).thoughts, []);
+    // Волна 19: HOME — всегда проходящая цель записей; filterTimelapseHistory
+    // сохраняет дневниковые строки HOME при активном отборе, но мысль и связи
+    // HOME в кадр отбора не добавляет (подсветка облачков HOME не меняется).
+    const withHome = filterTimelapseHistory(history, new Set(['a']), 'c');
+    assert.deepEqual(
+      withHome.thoughts.map((row) => row[0]),
+      ['a'],
+      'HOME в кадр не добавляется',
+    );
+    assert.deepEqual(withHome.links.map((row) => row[0]), [], 'связи HOME в кадр не добавляются');
+    assert.deepEqual(
+      withHome.diary.map((row) => row[0]),
+      ['d1', 'd2'],
+      'дневник отобранной мысли и строки HOME остаются',
+    );
+    const onlyHome = filterTimelapseHistory(history, new Set(), 'c');
+    assert.deepEqual(onlyHome.thoughts, []);
+    assert.deepEqual(onlyHome.links, []);
+    assert.deepEqual(
+      onlyHome.diary.map((row) => row[0]),
+      ['d2'],
+      'без отобранных мыслей остаются только строки HOME',
+    );
   });
 
   installShim();
