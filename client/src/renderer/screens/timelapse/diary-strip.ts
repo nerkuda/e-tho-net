@@ -1,52 +1,81 @@
 /**
  * Полоса дневниковых записей таймлапса — композитный экранный модуль
- * (0.18.1, волна 19, задача bf964f1d, требование b7227b2b «Полоса
- * дневниковых записей таймлапса»; прецедент — ADR полосы времени таймлапса
- * 2330c65b-ce99-4a45-b6c5-518c240a43d2).
+ * (0.18.1, волна 19, задача bf964f1d; ревизия 27.12.2026 — волна 21, ошибка
+ * d6c99732, требование b7227b2b «Полоса дневниковых записей таймлапса»;
+ * прецедент — ADR полосы времени таймлапса 2330c65b-ce99-4a45-b6c5-518c240a43d2,
+ * ADR модуля 46f2d8b1-b350-48f5-8e41-7307ce18f44d).
  *
- * **Роль.** Прозрачный ряд в 2 строки над полосой времени: чипы дневниковых
+ * **Роль.** Прозрачный ряд в 2 ряда над полосой времени: чипы дневниковых
  * записей выбранного периода (состав и порядок считает чистая модель
- * `lib/timelapse/diary-strip-model.ts`). Собирается из существующих фасадов
- * (`svgIcon`, `menuAction`/`showMenuAt`, стили `.chron-chip`) и НЕ является
- * универсальным контролом: после приёмки — включение в коллекцию эталонов
- * (`cf36bf55-aec0-459b-bdb5-125ed5539038`) по её порядку.
+ * `lib/timelapse/diary-strip-model.ts`, раскладку — `diary-strip-layout.ts`,
+ * переходы наведения/анимации — `diary-strip-state.ts`). Собирается из
+ * существующих фасадов (`svgIcon`, `menuAction`/`showMenuAt`, `openPopover`,
+ * стили `.chron-chip`) и НЕ является универсальным контролом: после приёмки —
+ * включение в коллекцию эталонов (`cf36bf55-aec0-459b-bdb5-125ed5539038`).
  *
- * **Чип.** `svgIcon('calendar-month')` + период (`formatRecordPeriod` в
- * модели) + имя (`recordDisplayTitle` сервера; пустое — `diary.emptyTitle`);
- * нейтральные цвета `.chron-chip` (`--surface`/`--border`), высота 24 px,
- * max-width 220 px, усечение многоточием с подсказкой полного имени; запись
- * не мысль — стиль облачка не наследует.
+ * **Чип (ревизия 27.12.2026).** `svgIcon('calendar-month')` + имя
+ * (`recordDisplayTitle` сервера; пустое — `diary.emptyTitle`); периода в чипе
+ * нет (отменено положение волны 19); нативного `title` нет (подсказка —
+ * всплывашка наведения); нейтральные цвета `.chron-chip` (`--surface`/
+ * `--border`), высота 24 px, обвязка ширины 36 px; запись не мысль — стиль
+ * облачка не наследует. Чип несёт атрибуты Ctrl-предпросмотра
+ * `markDiaryRecordPreview` (`data-hp-kind="diary-record"`, id записи, полное
+ * имя, период).
  *
- * **Компоновка (вариант A).** Ряд в общем потоке `.timelapse-view` между
- * областью холста и хостом полосы времени (прозрачный, без фона и рамок);
- * высота (2 × 24 + 4 = 52 px) зарезервирована всегда при включённой опции,
- * включая период без записей. Высота ряда автоматически учитывается
- * автовписываниями через ResizeObserver движка/камеры — движок и камера не
- * меняются. На узком холсте чипы переносятся в 2 строки, горизонтальной
- * прокрутки нет; смена ширины пересчитывает состав (ResizeObserver).
+ * **Компоновка (вариант A, ревизия 27.12.2026).** Ряд в общем потоке
+ * `.timelapse-view` между областью холста и хостом полосы времени
+ * (прозрачный, без фона и рамок); высота (2 × 24 + 4 = 52 px) зарезервирована
+ * всегда при включённой опции, включая период без записей. Рядов всегда ровно
+ * 2, укладка row-major (ряд 1 — первые ⌈n/2⌉ записей, ряд 2 — остальные).
+ * Ширина чипа динамическая: естественная = 36 + textWidth(имя); просторный
+ * кап — min(550, W); если суммарная ширина рядов в просторном капе > W —
+ * плотный режим: кап 220 для длинных имён (короткие — естественные), пересчёт
+ * с нуля; без гистерезиса; W — ширина окна полосы; пересчёт при смене состава
+ * и ширины (ResizeObserver). Переполнение даёт горизонтальную панораму с
+ * кусочками чипов у краёв (окно `overflow: hidden`).
  *
- * **Прокрутка и виртуализация.** Строки укладываются лениво
- * (`measureText` + жадная раскладка по ширине ряда); рендерятся только
- * видимые строки + буфер (1 строка сверху, 1 снизу) — при сотнях записей
- * DOM остаётся маленьким, смена периода не перестраивает всю полосу. Строки
- * (`rowsEl`) и чипы внутри них обновляются keyed-сверкой `reconcileKeyed`
- * (`lib/ui/keyed-list.ts`, задача 6952c619): неизменные строки и чипы
- * сохраняют DOM-identity при прокрутке; смена раскладки/состава пересобирает
- * только чипы затронутых рядов. Колесо над полосой прокручивает состав по
- * рядам при переполнении; без переполнения — ничего (ряд вне холста — зум
- * колесом сюда не доходит). Прокрутка сбрасывается к началу при смене периода
- * показа и при старте воспроизведения.
+ * **Панорама и порции.** Колесо над полосой плавно панорамирует ленту
+ * горизонтально (накопление дельты, как на карте; без переполнения — ничего,
+ * событие не гасится). Рендерятся только чипы окна `[pan − W, pan + 2W]`
+ * (видимые + запас ~1 экран в обе стороны, прижато к содержимому) — при
+ * подходе к краю отрисованного добавляется следующая порция чипов: все записи
+ * периода уже в памяти, порции только рендерятся. Ряды (`rowsEl`) и чипы
+ * внутри них обновляются keyed-сверкой `reconcileKeyed`
+ * (`lib/ui/keyed-list.ts`, задача 6952c619): неизменные чипы сохраняют
+ * DOM-identity. Сброс панорамы к началу — при смене периода показа и при
+ * старте воспроизведения.
  *
- * **Воспроизведение.** На воспроизведении полоса только показывается:
- * корень получает `.diarystrip--playing` (`pointer-events: none`), обработчики
- * клика и колеса не действуют; экран обновляет состав не чаще раза в 100 мс
- * (константа экрана `DIARY_PLAYBACK_THROTTLE_MS`).
+ * **Наведение (ревизия 27.12.2026).** Только на паузе. Одно состояние на
+ * всплывашку и подсветку целей (`diary-strip-state.ts`): чип → ожидание 0,5 с
+ * (общий планировщик `createDelayedOpen`, константа 500 мс) → одновременно
+ * всплывашка (`openPopover`: строка 1 — период, строка 2 — полное имя;
+ * max-width 420 px, перенос строк, `pointer-events: none`, якорь — курсор) и
+ * подсветка целей записи (`onHighlightChange` → движок
+ * `setExternalHover`: «как при наведении на мысль»). Соседний чип — прежнее
+ * снимается сразу, новое через 0,5 с; уход с чипа/с полосы на холст —
+ * снимается сразу; Ctrl на чипе — всплывашка и подсветка скрыты (идёт
+ * Ctrl-предпросмотр записи, свои 500 мс); отпущенный Ctrl — обычное наведение;
+ * на воспроизведении всё выключено, при старте воспроизведения открытое
+ * закрывается.
+ *
+ * **Воспроизведение.** На воспроизведении полоса только показывается: корень
+ * получает `.diarystrip--playing` (`pointer-events: none`), обработчики
+ * клика, колеса и наведения не действуют; экран обновляет состав не чаще раза
+ * в 100 мс. При смене периода чипы влетают справа-налево (~200 мс ease-out,
+ * класс `.diarystrip--enter` + `@keyframes diary-chip-enter`), старый состав
+ * исчезает мгновенно; если период держался < 250 мс — мгновенная замена без
+ * анимации; prefers-reduced-motion — без анимации; на паузе смена периода —
+ * без анимации; «Стоп» — анимация отменяется.
  *
  * **Клик.** Чип с одной целью (включая единственную HOME) — переход сразу;
  * с двумя и более целями-мыслями (HOME исключён) — меню `showMenuAt` из
- * участвующих целей; Esc или клик вне меню отменяют переход (поведение меню
- * по умолчанию). Переход — доменное действие экрана `onOpenRecord`
- * (`focusThought` + `openRecordInEditor` с раскрытием скрытого редактора).
+ * участвующих целей, якорь — курсор; Esc или клик вне меню отменяют переход.
+ * У кусочка чипа зона клика/наведения — видимая часть (окно обрезает).
+ * Переход — доменное действие экрана `onOpenRecord` (`focusThought` +
+ * `openRecordInEditor` с раскрытием скрытого редактора).
+ *
+ * **Скриншот.** `clearHover()` гасит транзиентные hover-слои полосы
+ * (всплывашку, внешнюю подсветку) перед снимком.
  *
  * Стили `.diarystrip-*` — только в `styles/screens/timelapse.css` под
  * сторожем `guard-timelapse-time-strip.test.ts`.
@@ -55,40 +84,49 @@
 import { div, el, span } from '../../lib/dom.js';
 import { t } from '../../lib/i18n.js';
 import { menuAction, showMenuAt } from '../../lib/menu.js';
+import { markDiaryRecordPreview } from '../../lib/hover-preview.js';
+import { createDelayedOpen } from '../../lib/preview-open-delay.js';
+import { openPopover, type PopoverHandle } from '../../lib/ui/popover.js';
 import { svgIcon } from '../../lib/ui/icon.js';
 import { reconcileKeyed, type KeyedRenderSpec } from '../../lib/ui/keyed-list.js';
 import {
   diaryStripClickPlan,
   type DiaryStripItem,
 } from '../../lib/timelapse/diary-strip-model.js';
+import {
+  clampDiaryStripPan,
+  DIARY_CHIP_CHROME_PX,
+  DIARY_CHIP_GAP_PX,
+  DIARY_STRIP_ROWS,
+  diaryStripMaxPan,
+  diaryStripOverflow,
+  diaryStripRenderRange,
+  diaryStripWheelDeltaPx,
+  diaryStripWheelPan,
+  layoutDiaryStrip,
+  renderedDiaryIndexes,
+  type DiaryStripLayout,
+} from '../../lib/timelapse/diary-strip-layout.js';
+import {
+  DIARY_STRIP_ENTER_ANIMATION_MS,
+  diaryStripEnterAnimation,
+  diaryStripHoverActivate,
+  diaryStripHoverSync,
+  IDLE_DIARY_STRIP_HOVER,
+  type DiaryStripHoverState,
+} from '../../lib/timelapse/diary-strip-state.js';
 
-/** Число видимых строк полосы (решение заказчика — 2 строки). */
-export const DIARY_STRIP_ROWS = 2;
+/** Число видимых рядов полосы (решение заказчика — 2 ряда). */
+export { DIARY_STRIP_ROWS };
 
 /** Высота чипа, px (как `.chron-chip`). */
 export const DIARY_STRIP_ROW_HEIGHT_PX = 24;
 
-/** Зазор между рядами и между чипами, px. */
-export const DIARY_STRIP_ROW_GAP_PX = 4;
+/** Зазор между рядами, px (совпадает с зазором чипов `DIARY_CHIP_GAP_PX`). */
+export const DIARY_STRIP_ROW_GAP_PX = DIARY_CHIP_GAP_PX;
 
 /** Шаг ряда по вертикали, px: высота чипа + зазор. */
 const DIARY_STRIP_ROW_STRIDE_PX = DIARY_STRIP_ROW_HEIGHT_PX + DIARY_STRIP_ROW_GAP_PX;
-
-/** Буфер виртуализации: строки сверху и снизу от видимых. */
-const DIARY_STRIP_BUFFER_ROWS_BEFORE = 1;
-const DIARY_STRIP_BUFFER_ROWS_AFTER = 1;
-
-/** Предел ширины чипа, px (max-width ~220 px по требованию). */
-export const DIARY_STRIP_CHIP_MAX_WIDTH_PX = 220;
-
-/**
- * Неизменная «обвязка» ширины чипа, px: рамка 2 + отступы 14 + слот иконки
- * 16 + два зазора flex по 4 (`.chron-chip .chip-icon` — 16 px, `gap: 4px`).
- */
-const DIARY_STRIP_CHIP_CHROME_PX = 40;
-
-/** Запас раскладки, px: курсорная мера текста чуть уже DOM — строка не переполняется. */
-const DIARY_STRIP_FIT_SLACK_PX = 2;
 
 /** Состояние, которое экран передаёт в полосу. */
 export interface DiaryStripState {
@@ -98,7 +136,7 @@ export interface DiaryStripState {
   items: readonly DiaryStripItem[];
   /** Идёт воспроизведение: только показ, без обработчиков. */
   playing: boolean;
-  /** Ключ периода показа: смена сбрасывает прокрутку к началу. */
+  /** Ключ периода показа: смена сбрасывает панораму к началу. */
   periodKey: string | null;
 }
 
@@ -107,10 +145,20 @@ export interface DiaryStripSnapshot {
   visible: boolean;
   /** Число чипов (0, пока полоса скрыта или записей нет). */
   count: number;
-  /** Состав не помещается в 2 строки — колесо прокручивает. */
+  /** Содержимое шире окна — доступна горизонтальная панорама. */
   overflow: boolean;
-  /** Позиция прокрутки — индекс первого видимого ряда (0 — начало). */
+  /** Панорама, px (округлённо; 0 — начало). */
   scroll: number;
+  /** Плотный режим (кап 220 для длинных имён). */
+  dense: boolean;
+  /** Ширина содержимого, px (0 — пока полоса скрыта). */
+  contentWidth: number;
+  /** Чипов в DOM (видимые + запас ~1 экран). */
+  rendered: number;
+  /** Активный чип наведения (всплывашка/подсветка) или ''. */
+  hover: string;
+  /** Идёт анимация влёта чипов (класс `.diarystrip--enter`). */
+  animating: boolean;
   playing: boolean;
 }
 
@@ -121,8 +169,14 @@ export interface DiaryStripOptions {
   /** Имя мысли-цели для пункта меню (экран резолвит имена через сервер). */
   targetLabel: (thoughtId: string) => Promise<string>;
   /**
-   * Состояние прокрутки/переполнения изменилось без операции экрана (колесо,
-   * пересчёт раскладки при смене ширины): экран обновляет атрибуты стенда.
+   * Внешняя подсветка целей записи (волна 21): id мыслей-целей активного чипа
+   * или `null` — снять. Экран передаёт в движок `setExternalHover`.
+   */
+  onHighlightChange?: (targets: readonly string[] | null) => void;
+  /**
+   * Наблюдаемое состояние изменилось без операции экрана (колесо, пересчёт
+   * раскладки при смене ширины, наведение, анимация): экран обновляет
+   * атрибуты стенда.
    */
   onChange?: () => void;
 }
@@ -132,28 +186,28 @@ export interface DiaryStripHandle {
   root: HTMLElement;
   setState(state: DiaryStripState): void;
   snapshot(): DiaryStripSnapshot;
+  /** Погасить транзиентные hover-слои полосы (всплывашка, подсветка) — перед скриншотом. */
+  clearHover(): void;
   destroy(): void;
-}
-
-interface RowRange {
-  start: number;
-  end: number;
 }
 
 /** Отрендеренный ряд полосы — элемент keyed-сверки `rowsEl`. */
 interface RenderedRow {
-  /** Номер ряда в раскладке (стабильный ключ строки в окне). */
-  index: number;
-  start: number;
-  end: number;
-  /** Поколение состава/раскладки: смена пересобирает чипы ряда. */
+  /** Номер ряда (0/1) — стабильный ключ строки. */
+  index: 0 | 1;
+  /** Поколение раскладки/состава: смена пересобирает чипы ряда. */
   generation: number;
+  /** Ревизия окна рендера (панорама): смена пересверяет состав чипов ряда. */
+  revision: number;
 }
 
-/** Узлы чипа, которым обновляются подпись и период без пересоздания DOM. */
-interface ChipParts {
-  periodEl: HTMLElement;
-  titleEl: HTMLElement;
+/** Представление чипа для keyed-сверки: запись + геометрия + подписи. */
+interface ChipView {
+  item: DiaryStripItem;
+  x: number;
+  width: number;
+  titleText: string;
+  fullTitle: string;
 }
 
 /**
@@ -173,20 +227,37 @@ export function createDiaryStrip(options: DiaryStripOptions): DiaryStripHandle {
   let playing = false;
   let periodKey: string | null = null;
   let items: readonly DiaryStripItem[] = [];
-  /** Измеренные ряды: `rows[i]` — диапазон индексов чипов `[start, end)`. */
-  let rows: RowRange[] = [];
-  /** Первый ещё не разложенный по рядам индекс записи. */
-  let measuredUntil = 0;
-  let scrollRow = 0;
-  let lastWidth = 0;
-  /** Поколение состава/раскладки: растёт при смене items или ширины. */
+  let itemsById = new Map<string, DiaryStripItem>();
+  let layout: DiaryStripLayout = layoutDiaryStrip([], 0);
+  /** Поколение раскладки/состава: пересобирает чипы обоих рядов. */
   let layoutGeneration = 0;
-  /** Текущий элемент чипа и его узлы подписи/периода (keyed-обновление). */
-  const chipItems = new WeakMap<HTMLElement, DiaryStripItem>();
-  const chipParts = new WeakMap<HTMLElement, ChipParts>();
+  /** Ревизия окна рендера: меняется при каждой перерисовке (панорама). */
+  let renderRevision = 0;
+  /** Панорама, px: сдвиг ленты влево (0 — начало). */
+  let pan = 0;
+  /** Индексы чипов, отрисованных сейчас (видимые + запас). */
+  let renderIndexes: number[] = [];
+  let renderedSet = new Set<number>();
+  let lastWidth = 0;
+  /** Момент, с которого держится текущий период (для порога анимации 250 мс). */
+  let periodSinceMs = 0;
+  let enterTimer: ReturnType<typeof setTimeout> | null = null;
 
-  // Кэш ширины текста (курсорная мера): имена и периоды повторяются между
-  // периодами, пересчёт строк после прокрутки/смены ширины дёшев.
+  // --- Наведение -----------------------------------------------------------
+  let hoverState: DiaryStripHoverState = IDLE_DIARY_STRIP_HOVER;
+  /** Чип под курсором (по посл. mousemove) или null. */
+  let hoveredId: string | null = null;
+  let ctrlHeld = false;
+  let cursorX = 0;
+  let cursorY = 0;
+  let tip: PopoverHandle | null = null;
+
+  // Текущий элемент чипа и его узел имени (keyed-обновление).
+  const chipViews = new WeakMap<HTMLElement, ChipView>();
+  const chipTitleEls = new WeakMap<HTMLElement, HTMLElement>();
+
+  // Кэш ширины текста (курсорная мера): имена повторяются между периодами,
+  // пересчёт раскладки после смены ширины дёшев.
   let widthCache = new Map<string, number>();
   let fontKey = '';
   let measureCanvas: HTMLCanvasElement | null = null;
@@ -218,155 +289,118 @@ export function createDiaryStrip(options: DiaryStripOptions): DiaryStripHandle {
     return item.displayTitle !== '' ? item.displayTitle : t('diary.emptyTitle');
   }
 
-  function chipWidth(item: DiaryStripItem): number {
-    const natural =
-      DIARY_STRIP_CHIP_CHROME_PX + textWidth(item.periodText) + textWidth(chipTitleText(item));
-    return Math.min(DIARY_STRIP_CHIP_MAX_WIDTH_PX, Math.ceil(natural));
+  function chipFullTitle(item: DiaryStripItem): string {
+    return item.fullTitle.trim() !== '' ? item.fullTitle : t('diary.emptyTitle');
   }
 
   function rowsWidth(): number {
     return windowEl.clientWidth;
   }
 
-  /**
-   * Разложить следующий ряд: жадно набрать чипы, пока суммарная ширина с
-   * зазорами не превысит ширину полосы (первый чип в ряду — всегда).
-   * `false` — записей больше нет или ширина ещё не известна.
-   */
-  function packNextRow(): boolean {
-    if (measuredUntil >= items.length) return false;
-    const width = rowsWidth();
-    if (width <= 0) return false;
-    const limit = Math.max(1, width - DIARY_STRIP_FIT_SLACK_PX);
-    const start = measuredUntil;
-    let used = 0;
-    let count = 0;
-    while (measuredUntil < items.length) {
-      const itemWidth = chipWidth(items[measuredUntil]!);
-      const gap = count === 0 ? 0 : DIARY_STRIP_ROW_GAP_PX;
-      if (count > 0 && used + gap + itemWidth > limit) break;
-      used += gap + itemWidth;
-      measuredUntil += 1;
-      count += 1;
-    }
-    rows.push({ start, end: measuredUntil });
-    return true;
-  }
-
-  function ensureRows(upToRow: number): void {
-    while (rows.length <= upToRow && packNextRow()) {
-      // packNextRow добавил ряд или остановился
+  function prefersReducedMotion(): boolean {
+    try {
+      return (
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      );
+    } catch {
+      return false;
     }
   }
 
-  function totalRowsKnown(): boolean {
-    return measuredUntil >= items.length;
+  // --- Раскладка и рендер --------------------------------------------------
+
+  /** Пересчитать раскладку по текущему составу и ширине окна (без рендера). */
+  function relayout(): void {
+    const natural = items.map(
+      (item) => DIARY_CHIP_CHROME_PX + textWidth(chipTitleText(item)),
+    );
+    layout = layoutDiaryStrip(natural, rowsWidth());
+    layoutGeneration += 1;
+    pan = clampDiaryStripPan(pan, diaryStripMaxPan(layout));
   }
 
-  function isOverflow(): boolean {
-    return rows.length > DIARY_STRIP_ROWS;
+  function buildChipView(index: number): ChipView {
+    const item = items[index]!;
+    return {
+      item,
+      x: layout.xs[index]!,
+      width: layout.widths[index]!,
+      titleText: chipTitleText(item),
+      fullTitle: chipFullTitle(item),
+    };
   }
 
-  /** Прижать прокрутку к найденному концу (пока конец не измерен — только ≥ 0). */
-  function clampScroll(): void {
-    if (scrollRow < 0) scrollRow = 0;
-    if (!totalRowsKnown()) return;
-    const max = Math.max(0, rows.length - DIARY_STRIP_ROWS);
-    if (scrollRow > max) scrollRow = max;
+  function markChip(chip: HTMLElement, view: ChipView): void {
+    chip.setAttribute('data-diary-id', view.item.id);
+    markDiaryRecordPreview(chip, view.item.id, view.fullTitle, view.item.periodText);
   }
 
-  function buildChip(item: DiaryStripItem): HTMLElement {
+  function applyChipGeometry(chip: HTMLElement, view: ChipView): void {
+    chip.style.left = `${view.x}px`;
+    chip.style.width = `${view.width}px`;
+  }
+
+  function buildChip(view: ChipView): HTMLElement {
     const chip = el('span', 'chron-chip diarystrip-chip');
-    chip.setAttribute('data-diary-id', item.id);
-    const titleText = chipTitleText(item);
+    markChip(chip, view);
     const iconSlot = span('', 'chip-icon');
     iconSlot.append(svgIcon('calendar-month', 12));
-    const periodEl = span(item.periodText, 'diarystrip-period');
-    const titleEl = span(titleText, 'chip-title diarystrip-title');
-    chip.title = titleText;
-    chip.append(iconSlot, periodEl, titleEl);
-    chipItems.set(chip, item);
-    chipParts.set(chip, { periodEl, titleEl });
+    const titleEl = span(view.titleText, 'chip-title diarystrip-title');
+    chip.append(iconSlot, titleEl);
+    chipViews.set(chip, view);
+    chipTitleEls.set(chip, titleEl);
+    applyChipGeometry(chip, view);
     chip.addEventListener('click', (event) => {
       event.stopPropagation();
-      const current = chipItems.get(chip);
-      if (current !== undefined) handleChipActivate(current, chip);
+      const current = chipViews.get(chip);
+      if (current !== undefined) handleChipActivate(current.item, event, chip);
     });
     return chip;
   }
 
-  /** Обновить чип под новое значение записи, сохранив DOM-узел чипа. */
-  function updateChip(chipEl: HTMLElement, item: DiaryStripItem): void {
-    const titleText = chipTitleText(item);
-    chipItems.set(chipEl, item);
-    chipEl.setAttribute('data-diary-id', item.id);
-    chipEl.title = titleText;
-    const parts = chipParts.get(chipEl);
-    if (parts !== undefined) {
-      parts.periodEl.textContent = item.periodText;
-      parts.titleEl.textContent = titleText;
-    }
+  /** Обновить чип под новое значение записи/геометрию, сохранив DOM-узел. */
+  function updateChip(chipEl: HTMLElement, view: ChipView): void {
+    chipViews.set(chipEl, view);
+    markChip(chipEl, view);
+    const titleEl = chipTitleEls.get(chipEl);
+    if (titleEl !== undefined) titleEl.textContent = view.titleText;
+    applyChipGeometry(chipEl, view);
   }
 
-  /** Дешёвое равенство записи чипа для keyed-сверки (без deepEqual). */
-  function sameChipItem(a: DiaryStripItem, b: DiaryStripItem): boolean {
-    if (a === b) return true;
-    if (
-      a.id !== b.id ||
-      a.displayTitle !== b.displayTitle ||
-      a.periodText !== b.periodText ||
-      a.validFromMs !== b.validFromMs ||
-      a.validToMs !== b.validToMs ||
-      a.useTime !== b.useTime ||
-      a.targets.length !== b.targets.length
-    ) {
-      return false;
-    }
-    for (let i = 0; i < a.targets.length; i += 1) {
-      const left = a.targets[i];
-      const right = b.targets[i];
-      if (
-        left === undefined ||
-        right === undefined ||
-        left.id !== right.id ||
-        left.isHome !== right.isHome
-      ) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  const chipSpec: KeyedRenderSpec<DiaryStripItem> = {
-    key: (item) => item.id,
+  const chipSpec: KeyedRenderSpec<ChipView> = {
+    key: (view) => view.item.id,
     build: buildChip,
     update: updateChip,
-    equals: sameChipItem,
+    equals: (a, b) =>
+      a.item === b.item &&
+      a.x === b.x &&
+      a.width === b.width &&
+      a.titleText === b.titleText &&
+      a.fullTitle === b.fullTitle,
   };
 
-  /** Записи ряда по его диапазону индексов. */
-  function rowItems(row: RenderedRow): DiaryStripItem[] {
-    const result: DiaryStripItem[] = [];
-    for (let i = row.start; i < row.end; i += 1) {
-      const item = items[i];
-      if (item !== undefined) result.push(item);
+  function rowChipViews(row: 0 | 1): ChipView[] {
+    const views: ChipView[] = [];
+    for (const index of layout.rows[row]) {
+      if (!renderedSet.has(index)) continue;
+      views.push(buildChipView(index));
     }
-    return result;
-  }
-
-  /** Синхронизировать чипы ряда с текущим составом (keyed по id записи). */
-  function syncRowChips(rowEl: HTMLElement, row: RenderedRow): void {
-    reconcileKeyed(rowEl, rowItems(row), chipSpec);
+    return views;
   }
 
   function buildRow(row: RenderedRow): HTMLElement {
     const rowEl = div('diarystrip-row');
-    syncRowChips(rowEl, row);
+    rowEl.setAttribute('data-diary-row', String(row.index));
+    rowEl.style.top = `${row.index * DIARY_STRIP_ROW_STRIDE_PX}px`;
+    reconcileKeyed(rowEl, rowChipViews(row.index), chipSpec);
     return rowEl;
   }
 
   function updateRow(rowEl: HTMLElement, row: RenderedRow): void {
-    syncRowChips(rowEl, row);
+    rowEl.style.top = `${row.index * DIARY_STRIP_ROW_STRIDE_PX}px`;
+    reconcileKeyed(rowEl, rowChipViews(row.index), chipSpec);
   }
 
   const rowSpec: KeyedRenderSpec<RenderedRow> = {
@@ -374,10 +408,154 @@ export function createDiaryStrip(options: DiaryStripOptions): DiaryStripHandle {
     build: buildRow,
     update: updateRow,
     equals: (a, b) =>
-      a.generation === b.generation && a.start === b.start && a.end === b.end,
+      a.index === b.index &&
+      a.generation === b.generation &&
+      a.revision === b.revision,
   };
 
-  function handleChipActivate(item: DiaryStripItem, anchor: HTMLElement): void {
+  /** Отрисовать окно: ряды, чипы видимой части + запас, сдвиг панорамы. */
+  function renderWindow(): void {
+    if (destroyed) return;
+    if (!visible) {
+      renderIndexes = [];
+      renderedSet = new Set();
+      reconcileKeyed(rowsEl, [], rowSpec);
+      rowsEl.style.transform = '';
+      return;
+    }
+    const range = diaryStripRenderRange(layout, pan);
+    renderIndexes = renderedDiaryIndexes(layout, range);
+    renderedSet = new Set(renderIndexes);
+    renderRevision += 1;
+    const rendered: RenderedRow[] = [
+      { index: 0, generation: layoutGeneration, revision: renderRevision },
+      { index: 1, generation: layoutGeneration, revision: renderRevision },
+    ];
+    reconcileKeyed(rowsEl, rendered, rowSpec);
+    rowsEl.style.transform = `translateX(${-pan}px)`;
+  }
+
+  // --- Всплывашка и подсветка целей ----------------------------------------
+
+  function closeTip(): void {
+    const current = tip;
+    if (current === null) return;
+    tip = null;
+    current.close();
+  }
+
+  function openTip(chipId: string): void {
+    const item = itemsById.get(chipId);
+    if (item === undefined || playing) return;
+    closeTip();
+    const nameEl = div('diarystrip-tip-name');
+    nameEl.textContent = chipFullTitle(item);
+    let opened: PopoverHandle | null = null;
+    opened = openPopover({
+      anchor: { x: Math.round(cursorX), y: Math.round(cursorY) },
+      content: { title: item.periodText, body: nameEl },
+      extraClass: 'diarystrip-tip',
+      dataset: { diaryTip: chipId },
+      onClose: () => {
+        // Панель закрылась сама (клик вне, прокрутка, blur, Escape) —
+        // синхронизируем машину наведения: всё гаснет.
+        if (tip === opened) {
+          tip = null;
+          if (hoverState !== IDLE_DIARY_STRIP_HOVER) applyHover(IDLE_DIARY_STRIP_HOVER);
+        }
+      },
+    });
+    tip = opened;
+  }
+
+  /** Применить состояние наведения: таймер, всплывашка, подсветка целей. */
+  function applyHover(next: DiaryStripHoverState): void {
+    const prev = hoverState;
+    if (next === prev) return;
+    hoverState = next;
+    if (next.pending === null) hoverOpen.cancel();
+    else if (next.pending !== prev.pending) hoverOpen.schedule(next.pending);
+    if (next.active !== prev.active) {
+      if (next.active === null) closeTip();
+      else openTip(next.active);
+      const item = next.active !== null ? itemsById.get(next.active) : undefined;
+      options.onHighlightChange?.(item !== undefined ? item.targets.map((target) => target.id) : null);
+      options.onChange?.();
+    }
+  }
+
+  /** Общий планировщик задержки 0,5 с (та же константа, что у Ctrl-предпросмотра). */
+  const hoverOpen = createDelayedOpen<string>((chipId) => {
+    if (destroyed || playing || ctrlHeld || !visible) return;
+    applyHover(diaryStripHoverActivate(hoverState, chipId));
+  });
+
+  /** Снять наведение целиком: таймер, всплывашка, подсветка целей. */
+  function clearHover(): void {
+    hoveredId = null;
+    hoverOpen.cancel();
+    if (hoverState !== IDLE_DIARY_STRIP_HOVER) {
+      applyHover(IDLE_DIARY_STRIP_HOVER);
+    } else {
+      closeTip();
+    }
+  }
+
+  function chipIdFromTarget(target: EventTarget | null): string | null {
+    const node = target as { closest?: (selector: string) => Element | null } | null;
+    const chipEl = node?.closest?.('.diarystrip-chip') ?? null;
+    const id = chipEl?.getAttribute('data-diary-id') ?? null;
+    return id !== null && id !== '' ? id : null;
+  }
+
+  function onRootMouseMove(event: MouseEvent): void {
+    if (destroyed) return;
+    cursorX = event.clientX;
+    cursorY = event.clientY;
+    if (playing || !visible) return;
+    const id = chipIdFromTarget(event.target);
+    const ctrl = event.ctrlKey === true;
+    if (id === hoveredId && ctrl === ctrlHeld) return;
+    hoveredId = id;
+    ctrlHeld = ctrl;
+    applyHover(diaryStripHoverSync(hoverState, hoveredId, playing, ctrlHeld));
+  }
+
+  function onRootMouseLeave(): void {
+    if (destroyed) return;
+    if (hoveredId === null && hoverState === IDLE_DIARY_STRIP_HOVER) return;
+    hoveredId = null;
+    applyHover(diaryStripHoverSync(hoverState, null, playing, ctrlHeld));
+  }
+
+  function onWindowKeyDown(event: KeyboardEvent): void {
+    if (destroyed || event.key !== 'Control' || ctrlHeld) return;
+    ctrlHeld = true;
+    if (playing || !visible) return;
+    applyHover(diaryStripHoverSync(hoverState, hoveredId, playing, true));
+  }
+
+  function onWindowKeyUp(event: KeyboardEvent): void {
+    if (destroyed || event.key !== 'Control' || !ctrlHeld) return;
+    ctrlHeld = false;
+    if (playing || !visible) return;
+    applyHover(diaryStripHoverSync(hoverState, hoveredId, playing, false));
+  }
+
+  function onWindowBlur(): void {
+    if (destroyed) return;
+    hoveredId = null;
+    ctrlHeld = false;
+    applyHover(IDLE_DIARY_STRIP_HOVER);
+  }
+
+  // --- Клик и меню ----------------------------------------------------------
+
+  function handleChipActivate(
+    item: DiaryStripItem,
+    event: MouseEvent,
+    anchor: HTMLElement,
+  ): void {
     if (destroyed || playing || !visible) return;
     const plan = diaryStripClickPlan(item);
     if (plan.kind === 'none') return;
@@ -385,7 +563,12 @@ export function createDiaryStrip(options: DiaryStripOptions): DiaryStripHandle {
       options.onOpenRecord(item.id, plan.target.id);
       return;
     }
+    // Меню якорится к курсору (волна 21); синтетический клик без координат —
+    // к области чипа.
     const rect = anchor.getBoundingClientRect();
+    const hasCursor = event.clientX !== 0 || event.clientY !== 0;
+    const menuX = hasCursor ? event.clientX : rect.left;
+    const menuY = hasCursor ? event.clientY : rect.bottom + 2;
     const targets = plan.targets;
     void Promise.all(
       targets.map((target) =>
@@ -399,85 +582,66 @@ export function createDiaryStrip(options: DiaryStripOptions): DiaryStripHandle {
           options.onOpenRecord(item.id, target.id);
         }),
       );
-      showMenuAt(rect.left, rect.bottom + 2, menuItems);
+      showMenuAt(menuX, menuY, menuItems);
     });
   }
 
-  function renderWindow(): void {
-    if (destroyed) return;
-    if (!visible) {
-      reconcileKeyed(rowsEl, [], rowSpec);
-      rowsEl.style.transform = '';
-      return;
-    }
-    syncFont();
-    if (rowsWidth() <= 0) return;
-    // Третий ряд — признак переполнения; затем видимые + буфер снизу.
-    ensureRows(DIARY_STRIP_ROWS);
-    ensureRows(scrollRow + DIARY_STRIP_ROWS - 1 + DIARY_STRIP_BUFFER_ROWS_AFTER);
-    clampScroll();
-    if (rows.length === 0) {
-      reconcileKeyed(rowsEl, [], rowSpec);
-      rowsEl.style.transform = '';
-      return;
-    }
-    const firstRender = Math.max(0, scrollRow - DIARY_STRIP_BUFFER_ROWS_BEFORE);
-    const lastRender = Math.min(
-      rows.length - 1,
-      scrollRow + DIARY_STRIP_ROWS - 1 + DIARY_STRIP_BUFFER_ROWS_AFTER,
-    );
-    const rendered: RenderedRow[] = [];
-    for (let r = firstRender; r <= lastRender; r += 1) {
-      const range = rows[r]!;
-      rendered.push({
-        index: r,
-        start: range.start,
-        end: range.end,
-        generation: layoutGeneration,
-      });
-    }
-    reconcileKeyed(rowsEl, rendered, rowSpec);
-    rowsEl.style.transform = `translateY(-${(scrollRow - firstRender) * DIARY_STRIP_ROW_STRIDE_PX}px)`;
-  }
+  // --- Колесо и панорама ----------------------------------------------------
 
-  function scrollByRows(deltaRows: number): void {
-    if (deltaRows === 0 || !visible) return;
-    ensureRows(DIARY_STRIP_ROWS);
-    if (!isOverflow()) return;
-    const target = scrollRow + deltaRows;
-    if (target < 0) {
-      if (scrollRow === 0) return;
-      scrollRow = 0;
-      renderWindow();
-      options.onChange?.();
-      return;
-    }
-    ensureRows(target + DIARY_STRIP_ROWS - 1);
-    const max = totalRowsKnown() ? Math.max(0, rows.length - DIARY_STRIP_ROWS) : Infinity;
-    const clamped = Math.min(target, max);
-    if (clamped === scrollRow) return;
-    scrollRow = clamped;
+  function onWheel(event: WheelEvent): void {
+    if (destroyed || playing || !visible) return;
+    if (layout.viewportWidth <= 0) return;
+    const maxPan = diaryStripMaxPan(layout);
+    // Без переполнения колесо ничего не делает (событие не гасится).
+    if (maxPan <= 0) return;
+    event.preventDefault();
+    const delta = diaryStripWheelDeltaPx(
+      event.deltaX,
+      event.deltaY,
+      event.deltaMode,
+      layout.viewportWidth,
+    );
+    const next = diaryStripWheelPan(pan, maxPan, delta);
+    if (next === pan) return;
+    pan = next;
+    // Панорама сдвигает ленту под курсором — наведение сбрасывается.
+    if (hoveredId !== null || hoverState !== IDLE_DIARY_STRIP_HOVER) clearHover();
     renderWindow();
     options.onChange?.();
   }
 
-  function onWheel(event: WheelEvent): void {
-    if (destroyed || playing || !visible) return;
-    ensureRows(DIARY_STRIP_ROWS);
-    // Без переполнения колесо ничего не делает (и событие не гасится).
-    if (!isOverflow()) return;
-    event.preventDefault();
-    const delta = event.deltaY > 0 ? 1 : event.deltaY < 0 ? -1 : 0;
-    scrollByRows(delta);
-  }
-  root.addEventListener('wheel', onWheel, { passive: false });
+  // --- Анимация влёта на воспроизведении ------------------------------------
 
-  function relayout(): void {
-    rows = [];
-    measuredUntil = 0;
-    layoutGeneration += 1;
-    renderWindow();
+  function cancelEnterAnimation(): void {
+    if (enterTimer !== null) {
+      clearTimeout(enterTimer);
+      enterTimer = null;
+    }
+    if (root.classList.contains('diarystrip--enter')) {
+      root.classList.remove('diarystrip--enter');
+      options.onChange?.();
+    }
   }
+
+  function startEnterAnimation(): void {
+    if (enterTimer !== null) {
+      clearTimeout(enterTimer);
+      enterTimer = null;
+    }
+    root.classList.remove('diarystrip--enter');
+    // Перезапуск CSS-анимации на новых чипах (reflow между снятием и классом).
+    void root.offsetWidth;
+    root.classList.add('diarystrip--enter');
+    enterTimer = setTimeout(() => {
+      enterTimer = null;
+      if (destroyed) return;
+      root.classList.remove('diarystrip--enter');
+      options.onChange?.();
+    }, DIARY_STRIP_ENTER_ANIMATION_MS);
+    options.onChange?.();
+  }
+
+  // --- Синхронизация состояния ----------------------------------------------
 
   const resizeObserver = new ResizeObserver(() => {
     if (destroyed || !visible) return;
@@ -485,52 +649,97 @@ export function createDiaryStrip(options: DiaryStripOptions): DiaryStripHandle {
     if (width === lastWidth) return;
     lastWidth = width;
     if (width <= 0) return;
-    // Смена ширины (окно, док редактора, панель отбора) — состав
-    // пересчитывается; прокрутка остаётся тем же номером ряда (прижата к концу).
+    syncFont();
     relayout();
+    renderWindow();
     options.onChange?.();
   });
   resizeObserver.observe(windowEl);
 
+  root.addEventListener('mousemove', onRootMouseMove);
+  root.addEventListener('mouseleave', onRootMouseLeave);
+  root.addEventListener('wheel', onWheel, { passive: false });
+  window.addEventListener('keydown', onWindowKeyDown);
+  window.addEventListener('keyup', onWindowKeyUp);
+  window.addEventListener('blur', onWindowBlur);
+
   function setState(next: DiaryStripState): void {
     if (destroyed) return;
+    const now = performance.now();
     const wasVisible = visible;
     const wasPlaying = playing;
     const prevPeriodKey = periodKey;
+    const prevItems = items;
     visible = next.visible;
     playing = next.playing;
     periodKey = next.periodKey;
     root.hidden = !visible;
     root.classList.toggle('diarystrip--playing', playing);
-    // Сброс прокрутки к началу: смена периода показа и старт воспроизведения.
-    if (next.periodKey !== prevPeriodKey) scrollRow = 0;
-    if (next.playing && !wasPlaying) scrollRow = 0;
+
+    if (playing && !wasPlaying) {
+      periodSinceMs = now;
+    }
+    let animateEnter = false;
+    if (next.periodKey !== prevPeriodKey) {
+      const heldMs = periodSinceMs === 0 ? Number.POSITIVE_INFINITY : now - periodSinceMs;
+      animateEnter = diaryStripEnterAnimation({
+        prevPeriodKey,
+        nextPeriodKey: next.periodKey,
+        playing,
+        periodHeldMs: heldMs,
+        reducedMotion: prefersReducedMotion(),
+      });
+      periodSinceMs = now;
+      pan = 0;
+    }
+    if (playing && !wasPlaying) {
+      // Старт воспроизведения: панорама к началу, открытое наведение закрыто.
+      pan = 0;
+      clearHover();
+    }
+
     if (!visible) {
+      clearHover();
+      cancelEnterAnimation();
       items = next.items;
-      rows = [];
-      measuredUntil = 0;
+      itemsById = new Map(items.map((item) => [item.id, item]));
+      layout = layoutDiaryStrip([], 0);
       layoutGeneration += 1;
-      reconcileKeyed(rowsEl, [], rowSpec);
+      renderWindow();
       return;
     }
-    if (next.items !== items || !wasVisible) {
+
+    if (next.items !== prevItems || !wasVisible) {
       items = next.items;
-      rows = [];
-      measuredUntil = 0;
-      layoutGeneration += 1;
-      clampScroll();
+      itemsById = new Map(items.map((item) => [item.id, item]));
+      // Смена состава (период/подписи/отбор): наведение на прежние чипы гаснет.
+      clearHover();
+      syncFont();
+      relayout();
     }
-    syncFont();
+
+    if (!animateEnter && (!playing || next.periodKey !== prevPeriodKey)) {
+      cancelEnterAnimation();
+    }
     renderWindow();
+    // Класс анимации ставится после перерисовки: старый состав уже заменён
+    // новым, влёт анимируется только он.
+    if (animateEnter) startEnterAnimation();
+    // Первое появление при уже известной ширине — запомнить её для ResizeObserver.
+    if (!wasVisible && rowsWidth() > 0) lastWidth = rowsWidth();
   }
 
   function snapshot(): DiaryStripSnapshot {
-    ensureRows(DIARY_STRIP_ROWS);
     return {
       visible,
       count: visible ? items.length : 0,
-      overflow: visible && isOverflow(),
-      scroll: visible ? scrollRow : 0,
+      overflow: visible ? diaryStripOverflow(layout) : false,
+      scroll: visible ? Math.round(pan) : 0,
+      dense: visible ? layout.dense : false,
+      contentWidth: visible ? Math.round(layout.contentWidth) : 0,
+      rendered: visible ? renderIndexes.length : 0,
+      hover: hoverState.active ?? '',
+      animating: root.classList.contains('diarystrip--enter'),
       playing,
     };
   }
@@ -538,10 +747,18 @@ export function createDiaryStrip(options: DiaryStripOptions): DiaryStripHandle {
   function destroy(): void {
     if (destroyed) return;
     destroyed = true;
+    hoverOpen.cancel();
+    clearHover();
+    cancelEnterAnimation();
     resizeObserver.disconnect();
+    root.removeEventListener('mousemove', onRootMouseMove);
+    root.removeEventListener('mouseleave', onRootMouseLeave);
     root.removeEventListener('wheel', onWheel);
+    window.removeEventListener('keydown', onWindowKeyDown);
+    window.removeEventListener('keyup', onWindowKeyUp);
+    window.removeEventListener('blur', onWindowBlur);
     root.remove();
   }
 
-  return { root, setState, snapshot, destroy };
+  return { root, setState, snapshot, clearHover, destroy };
 }

@@ -151,6 +151,7 @@ import {
 } from './filter-panel.js';
 import { store } from '../../state.js';
 import { createDiaryStrip } from './diary-strip.js';
+import { closeHoverPreview } from '../../lib/hover-preview.js';
 import { openTimelapseSettingsDialog } from './settings-dialog.js';
 
 /** Предел страниц серверного id-набора (2000 id на страницу, как у структур). */
@@ -408,6 +409,11 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       handleDiaryOpen(recordId, thoughtId);
     },
     targetLabel: (thoughtId) => resolveThoughtLabel(thoughtId),
+    // Волна 21: подсветка целей записи на наведении чипа — внешняя подсветка
+    // движка «как при наведении на мысль» (цель + видимые связи и соседи).
+    onHighlightChange: (targets) => {
+      engine?.setExternalHover(targets);
+    },
     onChange: () => {
       if (!destroyed) syncAttrs();
     },
@@ -781,14 +787,20 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       saved.linkFilter !== null ? 'true' : 'false',
     );
     view.setAttribute('data-timelapse-hide-inactive', saved.hideInactive ? 'true' : 'false');
-    // Волна 19: полоса дневниковых записей (настройка, видимость, чипы,
-    // переполнение, прокрутка, воспроизведение, состояние подписей).
+    // Волна 19, ревизия волны 21: полоса дневниковых записей (настройка,
+    // видимость, чипы, переполнение, панорама, плотный режим, окно рендера,
+    // наведение, анимация, воспроизведение, состояние подписей).
     const diary = diaryStrip.snapshot();
     view.setAttribute('data-timelapse-show-diary', saved.showDiary ? 'true' : 'false');
     view.setAttribute('data-timelapse-diary-visible', diary.visible ? 'true' : 'false');
     view.setAttribute('data-timelapse-diary-count', String(diary.count));
     view.setAttribute('data-timelapse-diary-overflow', diary.overflow ? 'true' : 'false');
     view.setAttribute('data-timelapse-diary-scroll', String(diary.scroll));
+    view.setAttribute('data-timelapse-diary-dense', diary.dense ? 'true' : 'false');
+    view.setAttribute('data-timelapse-diary-content-width', String(diary.contentWidth));
+    view.setAttribute('data-timelapse-diary-rendered', String(diary.rendered));
+    view.setAttribute('data-timelapse-diary-hover', diary.hover);
+    view.setAttribute('data-timelapse-diary-animating', diary.animating ? 'true' : 'false');
     view.setAttribute('data-timelapse-diary-playing', diary.playing ? 'true' : 'false');
     view.setAttribute('data-timelapse-diary-labels', diaryLabelsState);
     view.setAttribute(
@@ -978,6 +990,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       if (
         x.id !== y.id ||
         x.displayTitle !== y.displayTitle ||
+        x.fullTitle !== y.fullTitle ||
         x.periodText !== y.periodText ||
         x.validFromMs !== y.validFromMs ||
         x.validToMs !== y.validToMs ||
@@ -1458,6 +1471,11 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   async function takeScreenshot(): Promise<void> {
     if (!canTakeScreenshot() || exportBusy) return;
     exportBusy = true;
+    // Волна 21: перед снимком гасим транзиентные hover-слои — всплывашку и
+    // подсветку целей полосы записей и Ctrl-предпросмотр (в кадр не попадают).
+    diaryStrip.clearHover();
+    engine?.setExternalHover(null);
+    closeHoverPreview();
     syncStrip();
     syncAttrs();
     try {

@@ -74,6 +74,7 @@ import {
 
 import { div, el, fmtDate, renderHtml, span } from './dom.js';
 import { etn } from './etn.js';
+import { recordDisplayTitle } from './record-title.js';
 import { createDelayedOpen, CTRL_PREVIEW_OPEN_DELAY_MS } from './preview-open-delay.js';
 import { commentShell } from './ui/comment.js';
 import { openPopover, watchOutsideTap, type PopoverHandle } from './ui/popover.js';
@@ -236,6 +237,28 @@ export function markNeighborsPreview(
   trigger.dataset['hpDir'] = dir;
 }
 
+/**
+ * Ctrl-hover триггер дневниковой записи таймлапса (волна 21, ошибка
+ * d6c99732, требование b7227b2b — ревизия 27.12.2026): чип полосы дневниковых
+ * записей. Атрибуты `data-hp-*` ставятся через `setAttribute` (стандарт
+ * имён dataset рендерера): `data-hp-kind="diary-record"`, `data-hp-owner-id` —
+ * id записи, `data-hp-title` — полное имя (строка 2 всплывашки), `data-hp-period`
+ * — период строкой (`formatRecordPeriodMs`) для отката, пока тело не загружено.
+ * Резолвер — `etn.comments.get`, кэш тел на сеанс (см.
+ * `resolveDiaryRecordContent`).
+ */
+export function markDiaryRecordPreview(
+  trigger: HTMLElement,
+  recordId: string,
+  title: string,
+  period: string,
+): void {
+  trigger.setAttribute('data-hp-kind', 'diary-record');
+  trigger.setAttribute('data-hp-owner-id', recordId);
+  trigger.setAttribute('data-hp-title', title);
+  trigger.setAttribute('data-hp-period', period);
+}
+
 // ---------------------------------------------------------------------------
 // Built-in resolvers: permanent comment / chronology / attachments
 // ---------------------------------------------------------------------------
@@ -293,6 +316,79 @@ async function resolveCommentContent(trigger: HTMLElement): Promise<HoverPreview
   wireCommentLinksInDom(view);
   void resolveWikiLinksInDom(view, networkId);
   return { title: trigger.dataset['hpTitle'] ?? '—', body: commentPreviewBody(view) };
+}
+
+/**
+ * Кэш тел дневниковых записей на сеанс (волна 21, ошибка d6c99732):
+ * `etn.comments.get` по требованию при Ctrl+наведении на чип полосы; ключ —
+ * сеть + id записи. Ошибки не кэшируются; параллельные наведения на одну
+ * запись ждут один запрос.
+ */
+const diaryRecordBodies = new Map<string, Comment>();
+const diaryRecordInflight = new Map<string, Promise<Comment | null>>();
+
+function diaryRecordKey(networkId: string, recordId: string): string {
+  return `${networkId}\u0000${recordId}`;
+}
+
+async function fetchDiaryRecord(networkId: string, recordId: string): Promise<Comment | null> {
+  const key = diaryRecordKey(networkId, recordId);
+  const cached = diaryRecordBodies.get(key);
+  if (cached !== undefined) return cached;
+  const inflight = diaryRecordInflight.get(key);
+  if (inflight !== undefined) return inflight;
+  const pending = etn.comments
+    .get(networkId, recordId)
+    .then((comment) => {
+      diaryRecordBodies.set(key, comment);
+      return comment;
+    })
+    .catch(() => null)
+    .finally(() => {
+      diaryRecordInflight.delete(key);
+    });
+  diaryRecordInflight.set(key, pending);
+  return pending;
+}
+
+/**
+ * Ctrl+наведение на чип полосы дневниковых записей (волна 21, требование
+ * b7227b2b — ревизия 27.12.2026): шапка — имя записи; тело — строка периода
+ * (из `data-hp-period` чипа, его считает модель `formatRecordPeriodMs`) +
+ * отрендеренный `body_html` в оболочке `commentShell` (ссылки внутри —
+ * вложенные Ctrl-предпросмотры); пустое тело — попап с именем и периодом;
+ * длинное тело прокручивается штатной панелью (`min(420px, 60vh)`). Тело
+ * записи — `etn.comments.get` с кэшем на сеанс.
+ */
+async function resolveDiaryRecordContent(
+  trigger: HTMLElement,
+): Promise<HoverPreviewContent | null> {
+  const recordId = trigger.getAttribute('data-hp-owner-id');
+  const networkId = store.state.networkId;
+  if (recordId === null || recordId === '' || networkId === null) return null;
+  const comment = await fetchDiaryRecord(networkId, recordId);
+  if (comment === null) return null;
+  // Шапка Ctrl-предпросмотра — имя записи целиком (волна 21: полная строка
+  // имени из тела, без усечения ~100 символов, как во всплывашке наведения).
+  const ownName = recordDisplayTitle(
+    comment.title,
+    comment.body_md,
+    Number.POSITIVE_INFINITY,
+  ).trim();
+  const fallbackTitle = (trigger.getAttribute('data-hp-title') ?? '').trim();
+  const title =
+    ownName !== '' ? ownName : fallbackTitle !== '' ? fallbackTitle : t('diary.emptyTitle');
+  const periodText = trigger.getAttribute('data-hp-period') ?? '';
+  const body = div('hp-diary-record');
+  body.append(el('div', 'hp-diary-period', periodText));
+  if (comment.body_html.trim() !== '') {
+    const view = div('comment-view');
+    renderHtml(view, comment.body_html);
+    wireCommentLinksInDom(view);
+    void resolveWikiLinksInDom(view, networkId);
+    body.append(commentPreviewBody(view));
+  }
+  return { title, body };
 }
 
 /** One-line preview of a comment body — duplicated from `chrono-tab.ts`'s
@@ -399,6 +495,7 @@ async function resolveAttachmentsContent(trigger: HTMLElement): Promise<HoverPre
 registerHoverPreviewResolver('comment', resolveCommentContent);
 registerHoverPreviewResolver('chrono', resolveChronoContent);
 registerHoverPreviewResolver('attachments', resolveAttachmentsContent);
+registerHoverPreviewResolver('diary-record', resolveDiaryRecordContent);
 
 // ---------------------------------------------------------------------------
 // Stage 2/3: links inside rendered comment text (view mode).
@@ -1213,4 +1310,6 @@ export const hoverPreviewInternals = {
   fileNameFromUrl,
   looksLikeText,
   resolveCrossNetworkThoughtContent,
+  resolveDiaryRecordContent,
+  diaryRecordBodies,
 };

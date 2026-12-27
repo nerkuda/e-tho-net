@@ -114,37 +114,32 @@
   overflow: hidden;
 }
 
+/* Лента: два ряда, чипы позиционируются по рассчитанным координатам
+   (волна 21: ширина чипа динамическая — естественная или с капом 550/220;
+   панорама сдвигает `.diarystrip-rows` через transform). */
 .diarystrip-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
+  position: relative;
+  width: 100%;
+  height: 52px;
+  will-change: transform;
 }
 
 .diarystrip-row {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 4px;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
   height: 24px;
-  min-width: 0;
-  overflow: hidden;
 }
 
 .diarystrip-chip {
+  position: absolute;
+  top: 0;
   margin: 0;
-  max-width: 220px;
   height: 24px;
   box-sizing: border-box;
   background: var(--surface);
   border: 1px solid var(--border);
-}
-
-.diarystrip-chip .diarystrip-period {
-  flex: 0 0 auto;
-  white-space: nowrap;
-  color: var(--text-dim);
 }
 
 .diarystrip-chip .diarystrip-title {
@@ -153,6 +148,41 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Влёт чипов при смене периода на воспроизведении (волна 21): ~200 мс
+   ease-out справа-налево; prefers-reduced-motion — без анимации. */
+.diarystrip--enter .diarystrip-chip {
+  animation: diary-chip-enter 200ms ease-out both;
+}
+
+@keyframes diary-chip-enter {
+  from {
+    opacity: 0;
+    transform: translateX(160px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .diarystrip--enter .diarystrip-chip {
+    animation: none;
+  }
+}
+
+/* Всплывашка наведения на чип (волна 21, `openPopover`): строка 1 — период
+   (шапка попапа), строка 2 — полное имя; курсор мыши всплывашку не ловит. */
+.ui-popover.diarystrip-tip {
+  pointer-events: none;
+}
+
+.diarystrip-tip-name {
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* --- Холст движка таймлапса (волна 4, задача ff013396) ------------------- */

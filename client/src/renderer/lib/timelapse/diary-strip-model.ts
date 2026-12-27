@@ -58,6 +58,13 @@ export interface DiaryStripItem {
   id: string;
   /** Имя записи из подписи ('' — подставить `diary.emptyTitle`). */
   displayTitle: string;
+  /**
+   * Полное имя для всплывашки и Ctrl-предпросмотра (волна 21): `title`
+   * серверной подписи целиком, а если его нет — `displayTitle` (имя из тела,
+   * усечённое сервером до 100 символов с «…»); '' — подставить
+   * `diary.emptyTitle`.
+   */
+  fullTitle: string;
   /** Период записи строкой ленты «Дневника» (`formatRecordPeriod`). */
   periodText: string;
   /** Начало периода записи (UTC, мс). */
@@ -204,9 +211,12 @@ export function buildDiaryStripItems(input: BuildDiaryStripItemsInput): DiaryStr
     if (targets.length === 0) continue;
     const label = labels?.get(record.id) ?? null;
     const useTime = label?.use_time === true;
+    const displayTitle = label?.displayTitle ?? '';
+    const ownTitle = (label?.title ?? '').trim();
     items.push({
       id: record.id,
-      displayTitle: label?.displayTitle ?? '',
+      displayTitle,
+      fullTitle: ownTitle !== '' ? ownTitle : displayTitle,
       periodText: formatRecordPeriodMs(record.validFromMs, record.validToMs, useTime),
       validFromMs: record.validFromMs,
       validToMs: record.validToMs,
