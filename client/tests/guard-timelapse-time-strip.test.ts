@@ -1168,8 +1168,9 @@ const DIARY_MODEL_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'волна 19: меню целей исключает HOME',
-    pattern: /const nonHome = item\.targets\.filter\(\(target\) => !target\.isHome\);/,
-    reason: 'меню целей чипа строится без HOME; одна цель (включая единственную HOME) — сразу (волна 19)',
+    pattern: /const nonHome = menuRecordTargets\(item\.targets\);/,
+    reason:
+      'меню целей чипа строится без HOME через общий предикат menuRecordTargets (lib/record-targets.ts); одна цель (включая единственную HOME) — сразу (волна 19)',
   },
 ];
 
@@ -3041,7 +3042,7 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '6ff9a1244f0461e1';
+const SELF_SOURCE_SKELETON_HASH = '4f877555eba1b833';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: '6337efa6f0ff1076' },

@@ -27,7 +27,8 @@
  *
  * Клик по чипу: после исключения HOME одна цель (включая единственную HOME) —
  * переход сразу; две и более — меню из участвующих целей без HOME
- * (`diaryStripClickPlan`).
+ * (`diaryStripClickPlan`; HOME из меню исключает общий предикат
+ * `menuRecordTargets` модуля `lib/record-targets.ts`).
  *
  * Модуль проверяется юнит-таблицей `tests/lib-timelapse-diary-strip-model.test.ts`.
  */
@@ -35,6 +36,7 @@
 import type { TimelapseDiaryLabel, TimelapseHistory } from '@etn/shared';
 
 import { formatRecordPeriodMs } from '../date-period-dialog.js';
+import { menuRecordTargets } from '../record-targets.js';
 import {
   diaryActiveInPeriodRange,
   visibleThoughtIdsAt,
@@ -221,7 +223,7 @@ export function buildDiaryStripItems(input: BuildDiaryStripItemsInput): DiaryStr
  * целей нет — ничего.
  */
 export function diaryStripClickPlan(item: DiaryStripItem): DiaryStripClickPlan {
-  const nonHome = item.targets.filter((target) => !target.isHome);
+  const nonHome = menuRecordTargets(item.targets);
   if (nonHome.length >= 2) return { kind: 'menu', targets: nonHome };
   if (nonHome.length === 1) return { kind: 'navigate', target: nonHome[0]! };
   const home = item.targets.find((target) => target.isHome);
