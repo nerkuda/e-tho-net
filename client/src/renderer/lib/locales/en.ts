@@ -145,10 +145,12 @@ export const en = {
   'action.panel.jump.plex': 'Go to the central area',
   /** Action name "jump to the record feed" (Ctrl+Shift+L). */
   'action.panel.jump.feed': 'Go to the record feed',
-  /** Action name "jump to the map search" (Ctrl+Shift+F). */
-  'action.panel.jump.search': 'Go to the map search',
+  /** Action name "jump to the search" (Ctrl+Shift+F; map and timelapse, wave 22). */
+  'action.panel.jump.search': 'Go to search',
   /** Action name "free typing on the map" — a printable key starts a query (task 06c04fd7). */
   'action.map.freeInput': 'Start search with the typed character',
+  /** Action name "free typing on the timelapse" — a printable key starts a query (wave 22, bug 9270fbc6). */
+  'action.timelapse.freeInput': 'Start search with the typed character',
   /** Action name "jump to the filters" (Ctrl+Shift+O). */
   'action.panel.jump.filters': 'Go to the filters',
   /** Action name "go to the comment" (Ctrl+Shift+M, task fd1ed139). */

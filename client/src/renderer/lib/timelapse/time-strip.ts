@@ -228,6 +228,11 @@ export interface TimelapseSavedState {
   maxNameWidthPx: number;
   /** Показывать дневниковые записи (волна 19, задача bf964f1d); по умолчанию `false`. */
   showDiary: boolean;
+  /**
+   * Текст строки поиска экрана (волна 22, ошибка 9270fbc6): переживает
+   * перезапуск и смену сети; старые записи без поля читаются как пустая строка.
+   */
+  searchQuery: string;
 }
 
 /** Проверка значения масштаба. */
@@ -868,6 +873,7 @@ export function defaultTimelapseSavedState(): TimelapseSavedState {
     minNameWidthPx: TIMELAPSE_MIN_NAME_WIDTH_DEFAULT,
     maxNameWidthPx: TIMELAPSE_MAX_NAME_WIDTH_DEFAULT,
     showDiary: false,
+    searchQuery: '',
   };
 }
 
@@ -922,6 +928,8 @@ export function parseTimelapseSavedState(raw: unknown): TimelapseSavedState {
     maxNameWidthPx: clampMaxNameWidthPx(record.maxNameWidthPx),
     // Волна 19: старые сохранения без поля читаются как «выключено».
     showDiary: record.showDiary === true,
+    // Волна 22: старые сохранения без поля читаются как пустая строка.
+    searchQuery: typeof record.searchQuery === 'string' ? record.searchQuery : '',
   };
 }
 
@@ -941,6 +949,7 @@ export function serializeTimelapseSavedState(state: TimelapseSavedState): string
     minNameWidthPx: clampMinNameWidthPx(state.minNameWidthPx),
     maxNameWidthPx: clampMaxNameWidthPx(state.maxNameWidthPx),
     showDiary: state.showDiary === true,
+    searchQuery: state.searchQuery,
   });
 }
 
