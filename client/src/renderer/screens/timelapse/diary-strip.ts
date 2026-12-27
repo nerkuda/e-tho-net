@@ -84,7 +84,14 @@
 import { div, el, span } from '../../lib/dom.js';
 import { t } from '../../lib/i18n.js';
 import { menuAction, showMenuAt } from '../../lib/menu.js';
-import { markDiaryRecordPreview } from '../../lib/hover-preview.js';
+import { markDiaryRecordPreview, watchPointerMove } from '../../lib/hover-preview.js';
+import {
+  defineKeyContext,
+  predicateBinding,
+  pushKeyContext,
+  undefineKeyContext,
+  type KeyCommandHandler,
+} from '../../lib/keymap.js';
 import { createDelayedOpen } from '../../lib/preview-open-delay.js';
 import { openPopover, type PopoverHandle } from '../../lib/ui/popover.js';
 import { svgIcon } from '../../lib/ui/icon.js';
@@ -118,6 +125,9 @@ import {
 
 /** Число видимых рядов полосы (решение заказчика — 2 ряда). */
 export { DIARY_STRIP_ROWS };
+
+/** Счётчик идентификаторов контекста клавиатуры полосы (уникальность при пересоздании). */
+let diaryHoverContextSeq = 0;
 
 /** Высота чипа, px (как `.chron-chip`). */
 export const DIARY_STRIP_ROW_HEIGHT_PX = 24;
@@ -245,7 +255,9 @@ export function createDiaryStrip(options: DiaryStripOptions): DiaryStripHandle {
 
   // --- Наведение -----------------------------------------------------------
   let hoverState: DiaryStripHoverState = IDLE_DIARY_STRIP_HOVER;
-  /** Чип под курсором (по посл. mousemove) или null. */
+  /** Идентификатор контекста диспетчера для Ctrl-жеста на полосе. */
+  const hoverContextId = `timelapse-diary-hover-${(diaryHoverContextSeq += 1)}`;
+  /** Чип под курсором (по движению указателя) или null. */
   let hoveredId: string | null = null;
   let ctrlHeld = false;
   let cursorX = 0;
@@ -508,12 +520,20 @@ export function createDiaryStrip(options: DiaryStripOptions): DiaryStripHandle {
     return id !== null && id !== '' ? id : null;
   }
 
+  /**
+   * Движение указателя приходит из общего канала `watchPointerMove` движка
+   * предпросмотра (единственный document-level `mousemove`; собственный
+   * локальный слушатель в полосе запрещён сторожем `guard-row-reorder`).
+   * Реагируем только на движение над корнем полосы — как прежний root-listener.
+   */
   function onRootMouseMove(event: MouseEvent): void {
     if (destroyed) return;
+    const target = event.target;
+    if (!(target instanceof Node) || !root.contains(target)) return;
     cursorX = event.clientX;
     cursorY = event.clientY;
     if (playing || !visible) return;
-    const id = chipIdFromTarget(event.target);
+    const id = chipIdFromTarget(target);
     const ctrl = event.ctrlKey === true;
     if (id === hoveredId && ctrl === ctrlHeld) return;
     hoveredId = id;
@@ -528,19 +548,43 @@ export function createDiaryStrip(options: DiaryStripOptions): DiaryStripHandle {
     applyHover(diaryStripHoverSync(hoverState, null, playing, ctrlHeld));
   }
 
-  function onWindowKeyDown(event: KeyboardEvent): void {
-    if (destroyed || event.key !== 'Control' || ctrlHeld) return;
-    ctrlHeld = true;
-    if (playing || !visible) return;
-    applyHover(diaryStripHoverSync(hoverState, hoveredId, playing, true));
-  }
-
-  function onWindowKeyUp(event: KeyboardEvent): void {
-    if (destroyed || event.key !== 'Control' || !ctrlHeld) return;
-    ctrlHeld = false;
-    if (playing || !visible) return;
-    applyHover(diaryStripHoverSync(hoverState, hoveredId, playing, false));
-  }
+  /**
+   * Ctrl на чипе скрывает обычное наведение (идёт Ctrl-предпросмотр записи),
+   * отпускание возвращает его. Жест — привязки контекста диспетчера
+   * (`hoverPreview.show` — keydown, `hoverPreview.hide` — keyup): локальные
+   * window-слушатели запрещены сторожем `guard-keymap-single-point`. Возвращаем
+   * `false` — тот же жест слушают движок таймлапса и движок предпросмотра.
+   */
+  const onHoverModifierKey: KeyCommandHandler = (event) => {
+    if (destroyed || event.key !== 'Control') return false;
+    if (event.type === 'keydown') {
+      if (ctrlHeld) return false;
+      ctrlHeld = true;
+      if (playing || !visible) return false;
+      applyHover(diaryStripHoverSync(hoverState, hoveredId, playing, true));
+    } else {
+      if (!ctrlHeld) return false;
+      ctrlHeld = false;
+      if (playing || !visible) return false;
+      applyHover(diaryStripHoverSync(hoverState, hoveredId, playing, false));
+    }
+    return false;
+  };
+  const isHoverModifierEvent = (event: KeyboardEvent): boolean => event.key === 'Control';
+  defineKeyContext({
+    id: hoverContextId,
+    bindings: [
+      {
+        ...predicateBinding('hoverPreview.show', isHoverModifierEvent, onHoverModifierKey),
+        phase: 'capture',
+      },
+      {
+        ...predicateBinding('hoverPreview.hide', isHoverModifierEvent, onHoverModifierKey),
+        phase: 'capture',
+      },
+    ],
+  });
+  const releaseHoverContext = pushKeyContext(hoverContextId);
 
   function onWindowBlur(): void {
     if (destroyed) return;
@@ -656,11 +700,9 @@ export function createDiaryStrip(options: DiaryStripOptions): DiaryStripHandle {
   });
   resizeObserver.observe(windowEl);
 
-  root.addEventListener('mousemove', onRootMouseMove);
+  const unwatchPointerMove = watchPointerMove(onRootMouseMove);
   root.addEventListener('mouseleave', onRootMouseLeave);
   root.addEventListener('wheel', onWheel, { passive: false });
-  window.addEventListener('keydown', onWindowKeyDown);
-  window.addEventListener('keyup', onWindowKeyUp);
   window.addEventListener('blur', onWindowBlur);
 
   function setState(next: DiaryStripState): void {
@@ -751,11 +793,11 @@ export function createDiaryStrip(options: DiaryStripOptions): DiaryStripHandle {
     clearHover();
     cancelEnterAnimation();
     resizeObserver.disconnect();
-    root.removeEventListener('mousemove', onRootMouseMove);
+    releaseHoverContext();
+    undefineKeyContext(hoverContextId);
+    unwatchPointerMove();
     root.removeEventListener('mouseleave', onRootMouseLeave);
     root.removeEventListener('wheel', onWheel);
-    window.removeEventListener('keydown', onWindowKeyDown);
-    window.removeEventListener('keyup', onWindowKeyUp);
     window.removeEventListener('blur', onWindowBlur);
     root.remove();
   }

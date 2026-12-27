@@ -879,6 +879,8 @@ const openScheduler = createDelayedOpen<HTMLElement>((candidate) => {
 let openGeneration = 0;
 let mouseX = 0;
 let mouseY = 0;
+/** Подписчики движения указателя по документу — см. {@link watchPointerMove}. */
+const pointerMoveListeners = new Set<(event: MouseEvent) => void>();
 
 /**
  * Снимок «стража» открытия: поколение открытий и пара «сеть + вкладка» на
@@ -1153,6 +1155,20 @@ export function openHoverPreviewFor(trigger: HTMLElement): Promise<void> {
   return doOpen(trigger, depthFor(trigger));
 }
 
+/**
+ * Подписка на движение указателя по документу без собственного локального
+ * `mousemove`-слушателя (сторож `guard-row-reorder` разрешает движение мыши
+ * только общим hover-каналам). Сам документный `mousemove` уже ведёт движок
+ * предпросмотра ({@link initHoverPreview}); подписчик получает то же событие
+ * до разбора предпросмотра. Возвращает функцию отписки.
+ */
+export function watchPointerMove(listener: (event: MouseEvent) => void): () => void {
+  pointerMoveListeners.add(listener);
+  return () => {
+    pointerMoveListeners.delete(listener);
+  };
+}
+
 let initialized = false;
 
 /** Контекст клавиатуры движка предпросмотра (записи реестра `hoverPreview.*`). */
@@ -1178,6 +1194,7 @@ export function initHoverPreview(): void {
   document.addEventListener('mousemove', (event) => {
     mouseX = event.clientX;
     mouseY = event.clientY;
+    for (const listener of [...pointerMoveListeners]) listener(event);
     const target = event.target instanceof Element ? event.target : null;
     // Картинка под курсором при зажатом Ctrl принадлежит лупе: у облачка с
     // иконкой-вложением и постоянным комментарием превью комментария обязано
