@@ -28,11 +28,14 @@
  * **Прокрутка и виртуализация.** Строки укладываются лениво
  * (`measureText` + жадная раскладка по ширине ряда); рендерятся только
  * видимые строки + буфер (1 строка сверху, 1 снизу) — при сотнях записей
- * DOM остаётся маленьким, смена периода не перестраивает всю полосу. Колесо
- * над полосой прокручивает состав по рядам при переполнении; без
- * переполнения — ничего (ряд вне холста — зум колесом сюда не доходит).
- * Прокрутка сбрасывается к началу при смене периода показа и при старте
- * воспроизведения.
+ * DOM остаётся маленьким, смена периода не перестраивает всю полосу. Строки
+ * (`rowsEl`) и чипы внутри них обновляются keyed-сверкой `reconcileKeyed`
+ * (`lib/ui/keyed-list.ts`, задача 6952c619): неизменные строки и чипы
+ * сохраняют DOM-identity при прокрутке; смена раскладки/состава пересобирает
+ * только чипы затронутых рядов. Колесо над полосой прокручивает состав по
+ * рядам при переполнении; без переполнения — ничего (ряд вне холста — зум
+ * колесом сюда не доходит). Прокрутка сбрасывается к началу при смене периода
+ * показа и при старте воспроизведения.
  *
  * **Воспроизведение.** На воспроизведении полоса только показывается:
  * корень получает `.diarystrip--playing` (`pointer-events: none`), обработчики
@@ -53,6 +56,7 @@ import { div, el, span } from '../../lib/dom.js';
 import { t } from '../../lib/i18n.js';
 import { menuAction, showMenuAt } from '../../lib/menu.js';
 import { svgIcon } from '../../lib/ui/icon.js';
+import { reconcileKeyed, type KeyedRenderSpec } from '../../lib/ui/keyed-list.js';
 import {
   diaryStripClickPlan,
   type DiaryStripItem,
@@ -136,6 +140,22 @@ interface RowRange {
   end: number;
 }
 
+/** Отрендеренный ряд полосы — элемент keyed-сверки `rowsEl`. */
+interface RenderedRow {
+  /** Номер ряда в раскладке (стабильный ключ строки в окне). */
+  index: number;
+  start: number;
+  end: number;
+  /** Поколение состава/раскладки: смена пересобирает чипы ряда. */
+  generation: number;
+}
+
+/** Узлы чипа, которым обновляются подпись и период без пересоздания DOM. */
+interface ChipParts {
+  periodEl: HTMLElement;
+  titleEl: HTMLElement;
+}
+
 /**
  * Создать полосу дневниковых записей. Корень `root` экран вставляет в
  * `.timelapse-view` между областью холста и хостом полосы времени.
@@ -159,6 +179,11 @@ export function createDiaryStrip(options: DiaryStripOptions): DiaryStripHandle {
   let measuredUntil = 0;
   let scrollRow = 0;
   let lastWidth = 0;
+  /** Поколение состава/раскладки: растёт при смене items или ширины. */
+  let layoutGeneration = 0;
+  /** Текущий элемент чипа и его узлы подписи/периода (keyed-обновление). */
+  const chipItems = new WeakMap<HTMLElement, DiaryStripItem>();
+  const chipParts = new WeakMap<HTMLElement, ChipParts>();
 
   // Кэш ширины текста (курсорная мера): имена и периоды повторяются между
   // периодами, пересчёт строк после прокрутки/смены ширины дёшев.
@@ -260,12 +285,97 @@ export function createDiaryStrip(options: DiaryStripOptions): DiaryStripHandle {
     const titleEl = span(titleText, 'chip-title diarystrip-title');
     chip.title = titleText;
     chip.append(iconSlot, periodEl, titleEl);
+    chipItems.set(chip, item);
+    chipParts.set(chip, { periodEl, titleEl });
     chip.addEventListener('click', (event) => {
       event.stopPropagation();
-      handleChipActivate(item, chip);
+      const current = chipItems.get(chip);
+      if (current !== undefined) handleChipActivate(current, chip);
     });
     return chip;
   }
+
+  /** Обновить чип под новое значение записи, сохранив DOM-узел чипа. */
+  function updateChip(chipEl: HTMLElement, item: DiaryStripItem): void {
+    const titleText = chipTitleText(item);
+    chipItems.set(chipEl, item);
+    chipEl.setAttribute('data-diary-id', item.id);
+    chipEl.title = titleText;
+    const parts = chipParts.get(chipEl);
+    if (parts !== undefined) {
+      parts.periodEl.textContent = item.periodText;
+      parts.titleEl.textContent = titleText;
+    }
+  }
+
+  /** Дешёвое равенство записи чипа для keyed-сверки (без deepEqual). */
+  function sameChipItem(a: DiaryStripItem, b: DiaryStripItem): boolean {
+    if (a === b) return true;
+    if (
+      a.id !== b.id ||
+      a.displayTitle !== b.displayTitle ||
+      a.periodText !== b.periodText ||
+      a.validFromMs !== b.validFromMs ||
+      a.validToMs !== b.validToMs ||
+      a.useTime !== b.useTime ||
+      a.targets.length !== b.targets.length
+    ) {
+      return false;
+    }
+    for (let i = 0; i < a.targets.length; i += 1) {
+      const left = a.targets[i];
+      const right = b.targets[i];
+      if (
+        left === undefined ||
+        right === undefined ||
+        left.id !== right.id ||
+        left.isHome !== right.isHome
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  const chipSpec: KeyedRenderSpec<DiaryStripItem> = {
+    key: (item) => item.id,
+    build: buildChip,
+    update: updateChip,
+    equals: sameChipItem,
+  };
+
+  /** Записи ряда по его диапазону индексов. */
+  function rowItems(row: RenderedRow): DiaryStripItem[] {
+    const result: DiaryStripItem[] = [];
+    for (let i = row.start; i < row.end; i += 1) {
+      const item = items[i];
+      if (item !== undefined) result.push(item);
+    }
+    return result;
+  }
+
+  /** Синхронизировать чипы ряда с текущим составом (keyed по id записи). */
+  function syncRowChips(rowEl: HTMLElement, row: RenderedRow): void {
+    reconcileKeyed(rowEl, rowItems(row), chipSpec);
+  }
+
+  function buildRow(row: RenderedRow): HTMLElement {
+    const rowEl = div('diarystrip-row');
+    syncRowChips(rowEl, row);
+    return rowEl;
+  }
+
+  function updateRow(rowEl: HTMLElement, row: RenderedRow): void {
+    syncRowChips(rowEl, row);
+  }
+
+  const rowSpec: KeyedRenderSpec<RenderedRow> = {
+    key: (row) => String(row.index),
+    build: buildRow,
+    update: updateRow,
+    equals: (a, b) =>
+      a.generation === b.generation && a.start === b.start && a.end === b.end,
+  };
 
   function handleChipActivate(item: DiaryStripItem, anchor: HTMLElement): void {
     if (destroyed || playing || !visible) return;
@@ -295,15 +405,19 @@ export function createDiaryStrip(options: DiaryStripOptions): DiaryStripHandle {
 
   function renderWindow(): void {
     if (destroyed) return;
-    if (!visible) return;
+    if (!visible) {
+      reconcileKeyed(rowsEl, [], rowSpec);
+      rowsEl.style.transform = '';
+      return;
+    }
     syncFont();
     if (rowsWidth() <= 0) return;
     // Третий ряд — признак переполнения; затем видимые + буфер снизу.
     ensureRows(DIARY_STRIP_ROWS);
     ensureRows(scrollRow + DIARY_STRIP_ROWS - 1 + DIARY_STRIP_BUFFER_ROWS_AFTER);
     clampScroll();
-    rowsEl.replaceChildren();
     if (rows.length === 0) {
+      reconcileKeyed(rowsEl, [], rowSpec);
       rowsEl.style.transform = '';
       return;
     }
@@ -312,14 +426,17 @@ export function createDiaryStrip(options: DiaryStripOptions): DiaryStripHandle {
       rows.length - 1,
       scrollRow + DIARY_STRIP_ROWS - 1 + DIARY_STRIP_BUFFER_ROWS_AFTER,
     );
+    const rendered: RenderedRow[] = [];
     for (let r = firstRender; r <= lastRender; r += 1) {
       const range = rows[r]!;
-      const rowEl = div('diarystrip-row');
-      for (let i = range.start; i < range.end; i += 1) {
-        rowEl.append(buildChip(items[i]!));
-      }
-      rowsEl.append(rowEl);
+      rendered.push({
+        index: r,
+        start: range.start,
+        end: range.end,
+        generation: layoutGeneration,
+      });
     }
+    reconcileKeyed(rowsEl, rendered, rowSpec);
     rowsEl.style.transform = `translateY(-${(scrollRow - firstRender) * DIARY_STRIP_ROW_STRIDE_PX}px)`;
   }
 
@@ -358,6 +475,7 @@ export function createDiaryStrip(options: DiaryStripOptions): DiaryStripHandle {
   function relayout(): void {
     rows = [];
     measuredUntil = 0;
+    layoutGeneration += 1;
     renderWindow();
   }
 
@@ -391,13 +509,15 @@ export function createDiaryStrip(options: DiaryStripOptions): DiaryStripHandle {
       items = next.items;
       rows = [];
       measuredUntil = 0;
-      rowsEl.replaceChildren();
+      layoutGeneration += 1;
+      reconcileKeyed(rowsEl, [], rowSpec);
       return;
     }
     if (next.items !== items || !wasVisible) {
       items = next.items;
       rows = [];
       measuredUntil = 0;
+      layoutGeneration += 1;
       clampScroll();
     }
     syncFont();
