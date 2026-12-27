@@ -57,6 +57,7 @@ import {
 import { createBodyExpander, createBodyPresenter } from '../domain/transclusion-service.js';
 import { listTasks } from '../domain/task-service.js';
 import { buildTimelapseHistoryJson } from '../domain/timelapse-history-service.js';
+import { buildTimelapseDiaryJson } from '../domain/timelapse-diary-service.js';
 import { NetworkDb, registerQueryFunctions } from './network-db.js';
 import { applyConnectionPragmas } from './pragmas.js';
 
@@ -280,6 +281,11 @@ function execute(task: ReaderTask): ReaderTaskResponse {
       // 3ebe4827): читает `*_v` в контексте слоя задачи; сериализация в JSON —
       // здесь, в рабочем потоке, чтобы не занимать главный event loop.
       return { ok: true, result: { json: buildTimelapseHistoryJson(ndb) } };
+    case 'timelapse.diary':
+      // Дневниковые подписи таймлапса (волна 19, задача bf964f1d): читает
+      // `comments_v`/`comment_targets_v` в контексте слоя задачи; сериализация
+      // в JSON — здесь, в рабочем потоке.
+      return { ok: true, result: { json: buildTimelapseDiaryJson(ndb) } };
     default: {
       // Исчерпывающий разбор: новый op обязан появиться выше и в контракте.
       const never: never = task;

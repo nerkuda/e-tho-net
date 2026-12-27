@@ -29,6 +29,7 @@ const CACHE_USERS = new Set([
   'domain/view-result-cache.ts',
   'domain/thought-type-views-service.ts',
   'domain/timelapse-history-read.ts',
+  'domain/timelapse-diary-read.ts',
   'domain/write-wrapper.ts',
   'domain/heavy-write.ts',
 ]);
@@ -139,7 +140,7 @@ describe('guard: кэш результатов отборов — единая �
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '2f3795fc7f26f4d2';
+const SELF_SOURCE_SKELETON_HASH = '0a05b235c06516c3';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'модуль кэша не импортируют в обход разрешённых точек', hash: 'a099778bfd6a6b63' },
   { name: 'обёртка записи инвалидирует кэш после коммита, изменившего данные', hash: '17f560369a7ef1bf' },

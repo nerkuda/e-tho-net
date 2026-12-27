@@ -36,6 +36,7 @@ import type {
   ReaderThoughtsQueryResult,
   ReaderThoughtsQueryIdsResult,
   ReaderTimelapseHistoryResult,
+  ReaderTimelapseDiaryResult,
 } from '../contracts.js';
 import type { NetworkDb } from '../db/network-db.js';
 import { getReaderPool, type ReaderPool } from '../db/reader-pool.js';
@@ -72,6 +73,7 @@ import {
 import { createBodyExpander, createBodyPresenter } from './transclusion-service.js';
 import { listTasks, type TaskListOptions } from './task-service.js';
 import { buildTimelapseHistoryJson } from './timelapse-history-service.js';
+import { buildTimelapseDiaryJson } from './timelapse-diary-service.js';
 import type { TokenIssue } from './thought-type-view-tokens.js';
 import type {
   Comment,
@@ -463,5 +465,21 @@ export async function timelapseHistoryJsonAsync(ndb: NetworkDb): Promise<string>
   if (pool === null || context === null) return buildTimelapseHistoryJson(ndb);
   const task: ReaderTask = { context, op: 'timelapse.history', payload: {} };
   const result = (await pool.run(task)) as ReaderTimelapseHistoryResult;
+  return result.json;
+}
+
+/**
+ * Дневниковые подписи таймлапса (GET /networks/:id/timelapse-diary, волна 19,
+ * задача bf964f1d) в виде готовой JSON-строки массива `TimelapseDiaryLabel[]`.
+ * Тяжёлое чтение (тысячи записей и первые строки тел): SQL и сериализация
+ * уходят в reader-пул; в главном потоке — синхронный фолбэк (`:memory:`/нет
+ * пула), возвращающий тот же JSON.
+ */
+export async function timelapseDiaryJsonAsync(ndb: NetworkDb): Promise<string> {
+  const pool = getReaderPool();
+  const context = contextFor(ndb, pool);
+  if (pool === null || context === null) return buildTimelapseDiaryJson(ndb);
+  const task: ReaderTask = { context, op: 'timelapse.diary', payload: {} };
+  const result = (await pool.run(task)) as ReaderTimelapseDiaryResult;
   return result.json;
 }

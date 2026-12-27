@@ -5879,6 +5879,22 @@ export interface ReaderTimelapseHistoryResult {
   json: string;
 }
 
+/**
+ * Payload `timelapse.diary` — пустой: дневниковые подписи таймлапса строятся
+ * по всему соединению и контексту слоя задачи (волна 19, задача bf964f1d;
+ * эндпоинт `GET /networks/:id/timelapse-diary`).
+ */
+export type ReaderTimelapseDiaryPayload = Record<string, never>;
+
+/**
+ * Результат `timelapse.diary` — готовая JSON-строка массива
+ * `TimelapseDiaryLabel[]`. Сериализация идёт в рабочем потоке, чтобы не
+ * занимать главный event loop на тысячах записей.
+ */
+export interface ReaderTimelapseDiaryResult {
+  json: string;
+}
+
 /** Одна задача reader-пула (op + payload, общий контекст). */
 export type ReaderTask =
   | ({ context: ReaderTaskContext } & (
@@ -5898,6 +5914,7 @@ export type ReaderTask =
       | { op: 'comments.previewBatch'; payload: ReaderCommentsPreviewPayload }
       | { op: 'tasks.list'; payload: ReaderTasksListPayload }
       | { op: 'timelapse.history'; payload: ReaderTimelapseHistoryPayload }
+      | { op: 'timelapse.diary'; payload: ReaderTimelapseDiaryPayload }
     ))
   | { context: ReaderDbPingContext; op: 'db.ping'; payload: ReaderDbPingPayload };
 
@@ -7276,6 +7293,20 @@ export const RestTaskPatch = defineContract(
  */
 export const RestTimelapseHistory = defineContract(
   'rest:timelapse-history.get',
+  z.object({ network_id: NetworkId }),
+  {
+    network_id: { from: { kind: 'param', name: 'networkId' } },
+  },
+);
+
+/**
+ * GET /networks/:networkId/timelapse-diary — дневниковые подписи таймлапса
+ * (0.18.1, волна 19, задача bf964f1d; требование b7227b2b «Полоса
+ * дневниковых записей таймлапса»): параметров, кроме сети, нет; слой берётся
+ * из контекста сессии запроса.
+ */
+export const RestTimelapseDiary = defineContract(
+  'rest:timelapse-diary.get',
   z.object({ network_id: NetworkId }),
   {
     network_id: { from: { kind: 'param', name: 'networkId' } },

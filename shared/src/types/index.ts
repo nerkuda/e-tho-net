@@ -28,6 +28,7 @@ export * from './task.js';
 export * from './day-links.js';
 export * from './calendar-markers.js';
 export * from './timelapse-history.js';
+export * from './timelapse-diary.js';
 export * from './timelapse.js';
 export * from './realtime.js';
 export * from './lock.js';

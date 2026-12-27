@@ -278,6 +278,33 @@ export function storeTimelapseHistory(key: string, generation: string, json: str
   storeEntry('timelapse', key, generation, json, Buffer.byteLength(json, 'utf8'));
 }
 
+/**
+ * Ключ кэша дневниковых подписей таймлапса (волна 19, задача bf964f1d): сеть,
+ * слой, соединение — та же изоляция, что у снимка истории (свой namespace
+ * `timelapse-diary`, квота вида `timelapse` общая).
+ */
+export function buildTimelapseDiaryCacheKey(input: TimelapseHistoryCacheKeyInput): string {
+  const payload = {
+    version: 1,
+    kind: 'timelapse-diary',
+    network_id: input.networkId,
+    layer_id: input.layerId,
+    connection_id: input.instanceId,
+  };
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+}
+
+/** Взять JSON дневниковых подписей из кэша (`null` — промах или смена поколения). */
+export function lookupTimelapseDiary(key: string, generation: string): string | null {
+  const entry = lookupEntry(key, generation, 'timelapse');
+  return entry === null ? null : (entry.result as string);
+}
+
+/** Положить JSON дневниковых подписей в кэш (размер — по готовой строке). */
+export function storeTimelapseDiary(key: string, generation: string, json: string): void {
+  storeEntry('timelapse', key, generation, json, Buffer.byteLength(json, 'utf8'));
+}
+
 /** Общая часть поиска: проверка поколения/вида, LRU-освежение и счётчики. */
 function lookupEntry(key: string, generation: string, kind: CacheEntryKind): CacheEntry | null {
   const entry = entries.get(key);
