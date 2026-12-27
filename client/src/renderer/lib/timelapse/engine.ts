@@ -163,6 +163,7 @@ import {
   HOVER_HIGHLIGHT_DELAY_MS,
   IDLE_HOVER_HIGHLIGHT,
   LINK_HIGHLIGHT_EXTRA_WIDTH_PX,
+  linkArrowAlpha,
   HIGHLIGHT_BORDER_DETAIL_EXTRA,
   HIGHLIGHT_BORDER_WIDTH,
   TIMELAPSE_ALPHA_MIN,
@@ -262,6 +263,8 @@ const LINK_LABEL_OFFSET_PX = 12;
 const LINK_ARROW_LENGTH_PX = 10;
 const LINK_ARROW_HALF_WIDTH_PX = 4.5;
 const LINK_ARROW_MIN_VISIBLE_PX = 4;
+/** Альфа стрелки ниже этого порога — стрелка не рисуется вовсе (волна 18). */
+const LINK_ARROW_MIN_ALPHA = 0;
 
 /** Задержка различения одиночного и двойного клика по облачку, мс (как у карты). */
 const NODE_DOUBLE_CLICK_MS = 220;
@@ -690,6 +693,8 @@ export interface TimelapseProbeSnapshot {
   selectionActive: boolean;
   /** Сколько уникальных надписей сверху нарисовано за последний кадр (волна 16). */
   namesDrawn: number;
+  /** Сколько стрелок направления реально нарисовано за последний кадр (волна 18). */
+  arrowsDrawn: number;
   /** Мысль под курсором на паузе — ей имя сверху разрешено всегда (волна 16). */
   hoveredNodeId: string | null;
   icons: TimelapseProbeIconStats;
@@ -1205,6 +1210,8 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let frameOriginY = 0;
   let frameScale = 0;
   let drawnNodesLastFrame = 0;
+  /** Стрелок направления реально нарисовано за последний кадр (волна 18, ошибка 37f1b0c7). */
+  let arrowsDrawnLastFrame = 0;
   /** Видимых мыслей кадра в поле зрения (волна 14): считается раз за кадр. */
   let nodesInViewLastFrame: number | null = null;
   /** Настройка «Минимальный размер мысли для отображения текста», CSS px (волна 16). */
@@ -2351,14 +2358,37 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     return { halfWidth: node.cloudWidth / 2, halfHeight: node.cloudHeight / 2, radius: 0 };
   }
 
-  /** Стрелка одной связи заданным цветом (волна 10; волна 12 — подсветка цветом --warn). */
+  /**
+   * Экранный масштаб стрелки: та же защита от нечисла/нуля, что у геометрии
+   * (`arrowHeadGeometry`) и ширины облачка на экране.
+   */
+  function arrowScale(scaleNow: number): number {
+    return Number.isFinite(scaleNow) && scaleNow > 1e-6 ? scaleNow : 1;
+  }
+
+  /**
+   * Альфа стрелки связи на текущем масштабе (волна 18, ошибка 37f1b0c7):
+   * минимум детальности облачков-концов по их экранным ширинам. Одна функция
+   * `linkArrowAlpha` для обычных связей, подсветки `--warn` и экспорта
+   * (канвас движка кладётся в кадр ролика как есть).
+   */
+  function arrowAlphaFor(link: TimelapseGraphLink, scaleNow: number): number {
+    const scale = arrowScale(scaleNow);
+    return linkArrowAlpha(link.sNode.cloudWidth * scale, link.tNode.cloudWidth * scale);
+  }
+
+  /**
+   * Стрелка одной связи заданным цветом (волна 10; волна 12 — подсветка цветом
+   * --warn; волна 18 — альфа по детальности концов: нулевая не рисуется вовсе).
+   */
   function drawLinkArrow(
     link: TimelapseGraphLink,
     ctx: CanvasRenderingContext2D,
     scaleNow: number,
     color: string,
+    alpha: number,
   ): void {
-    const scale = Number.isFinite(scaleNow) && scaleNow > 1e-6 ? scaleNow : 1;
+    const scale = arrowScale(scaleNow);
     const s = link.sNode;
     const t = link.tNode;
     const sx = s.x ?? Number.NaN;
@@ -2368,6 +2398,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     if (!Number.isFinite(sx) || !Number.isFinite(sy) || !Number.isFinite(tx) || !Number.isFinite(ty)) {
       return;
     }
+    if (!(alpha > LINK_ARROW_MIN_ALPHA)) return;
     const arrow = arrowHeadGeometry(
       sx,
       sy,
@@ -2379,6 +2410,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     );
     if (arrow === null) return;
     ctx.save();
+    ctx.globalAlpha = alpha;
     ctx.beginPath();
     ctx.moveTo(arrow.tipX, arrow.tipY);
     ctx.lineTo(arrow.leftX, arrow.leftY);
@@ -2387,15 +2419,20 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     ctx.fillStyle = color;
     ctx.fill();
     ctx.restore();
+    arrowsDrawnLastFrame += 1;
   }
 
-  /** Стрелки направления связей (волна 10): от источника к цели, в обоих режимах. */
+  /**
+   * Стрелки направления связей (волна 10): от источника к цели, в обоих
+   * режимах; волна 18 — альфа по детальности концов связи, на дальнем плане
+   * стрелок нет.
+   */
   function paintLinkArrows(ctx: CanvasRenderingContext2D, scaleNow: number): void {
     const now = demoNow();
     for (const link of links) {
       if (!link.visible) continue;
       if (isDemoActive(link.sNode, now) || isDemoActive(link.tNode, now)) continue;
-      drawLinkArrow(link, ctx, scaleNow, link.color);
+      drawLinkArrow(link, ctx, scaleNow, link.color, arrowAlphaFor(link, scaleNow));
     }
   }
 
@@ -3492,6 +3529,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       selectionActive,
       namesDrawn: namesDrawnLastFrame,
       hoveredNodeId,
+      arrowsDrawn: arrowsDrawnLastFrame,
       icons: {
         total: rasters.size,
         ready: rastersReady,
@@ -3874,7 +3912,9 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     hlLinks: TimelapseGraphLink[],
   ): void {
     for (const link of hlLinks) paintHighlightLine(link, ctx, scaleNow);
-    for (const link of hlLinks) drawLinkArrow(link, ctx, scaleNow, warnCss);
+    for (const link of hlLinks) {
+      drawLinkArrow(link, ctx, scaleNow, warnCss, arrowAlphaFor(link, scaleNow));
+    }
   }
 
   // --- Цикл кадров (часы воспроизведения, замеры) ---------------------------
@@ -4220,6 +4260,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         drawnNodesLastFrame = 0;
         namesDrawnLastFrame = 0;
         namesDrawnIds.clear();
+        arrowsDrawnLastFrame = 0;
         // Раскладка имён считается после тика симуляции (см.
         // `ensureNameLayoutFrame`): onRenderFramePre вызывается до
         // tickFrame(), который сдвигает узлы и только потом рисует их.

@@ -123,12 +123,21 @@
  *     DOM-эллипсов/имён/слоя облачков в CSS нет (ревизия 24.12.2026).
  *  9. Ключ `timelapse.engine.unavailable` есть во всех трёх словарях (`ru`,
  *     `en`, `zh`), ключей `timelapse.budget.*` нет (ревизия 24.12.2026).
+ * 10. Волна 18 (ошибка 37f1b0c7): стрелки направлений связей зависят от
+ *     масштаба — чистая `linkArrowAlpha` (`LINK_ARROW_CHECKS` в `layout.ts`:
+ *     минимум `cloudDetailFactor` концов, пороги 48/112 px облачка) и её
+ *     проводка (`linkArrowWiringViolations`: `arrowAlphaFor` по ширинам
+ *     концов, альфа в обычном пути и подсветке `--warn`, гейт нулевой альфы,
+ *     `globalAlpha`, счётчик `arrowsDrawnLastFrame`, поле `probe.arrowsDrawn`,
+ *     сброс кадра, прежние размеры 10 px, экспорт кладёт канвас движка как
+ *     есть и не рисует стрелки отдельно).
  *
  * **Самопроверка (стандарт f36a5207, раздел «Самопроверка сторожа»).** Логика
  * сторожа — извлечённые чистые функции (`moduleBoundaryViolations`,
  * `requirementCheckViolations`, `engineClassViolations`,
  * `localeKeyViolations`, `assertionCountViolations`, `caseLineViolations`,
- * `positiveCheckViolations`). Таблица `SELF_CHECK_CASES` содержит кейсы
+ * `positiveCheckViolations`, `cloudNameWiringViolations`,
+ * `linkArrowWiringViolations`). Таблица `SELF_CHECK_CASES` содержит кейсы
  * «должно краснить» и «должно быть чисто» на каждую ветку каждой функции — по
  * одному ассерту на кейс; кейсы и линия имён `SELF_CHECK_BASELINE` сверяются
  * двусторонне (`caseLineViolations`), три стороны сверки разведены по
@@ -139,12 +148,13 @@
  * `EXPECTED_ENGINE_CLASSES`, `ENGINE_WIRING_CHECKS`, `SCREEN_WIRING_CHECKS`,
  * `ICON_SOURCE_CHECKS`, `REMINDER_SELECTOR_CHECKS`,
  * `BUDGET_CONSTANT_CHECKS`, `CSS_CHECKS`, `HIDE_INACTIVE_CHECKS`,
- * `CLOUD_NAME_LAYOUT_CHECKS`, `BUDGET_LOCALE_FILES`,
+ * `CLOUD_NAME_LAYOUT_CHECKS`, `LINK_ARROW_CHECKS`, `BUDGET_LOCALE_FILES`,
  * `BUDGET_LOCALE_KEYS`, `SELF_CHECK_CASES`, `SELF_CHECK_BASELINE`,
  * `GUARD_POSITIVE_CHECKS`, `GUARD_POSITIVE_BASELINE`) есть кейс «линия пуста —
  * красный» или проверка непустоты; `assertNonEmptyLines` проверяет непустоту
- * всех линий отдельно. У записей `HIDE_INACTIVE_CHECKS` и
- * `CLOUD_NAME_LAYOUT_CHECKS` — адресные кейсы самопроверки на каждую запись
+ * всех линий отдельно. У записей `HIDE_INACTIVE_CHECKS`,
+ * `CLOUD_NAME_LAYOUT_CHECKS` и `LINK_ARROW_CHECKS` — адресные кейсы
+ * самопроверки на каждую запись
  * (пропажа конструкции в фикстуре красит кейс записи). Позитивы-мета `GUARD_POSITIVE_CHECKS` (таблица
  * `GUARD_POSITIVE_BASELINE`) удерживают счётчик, цикл самопроверки, каждый
  * логический `it` и якорную сверку в первом и последнем `it`; снятие любого
@@ -1100,6 +1110,36 @@ const CLOUD_NAME_LAYOUT_CHECKS: readonly RequirementCheck[] = [
   },
 ];
 
+/**
+ * Волна 18 (ошибка 37f1b0c7): стрелки направлений связей зависят от масштаба —
+ * чистая `linkArrowAlpha` в `lib/timelapse/layout.ts` (минимум детальности
+ * облачков-концов: оба ≥ 112 px — полная, 48–112 px — плавное
+ * smoothstep-затухание, любой ≤ 48 px — ноль) и её пороги — те же пороги
+ * детальности облачка (48/112 px), своих настроек у стрелок нет.
+ */
+const LINK_ARROW_CHECKS: readonly RequirementCheck[] = [
+  {
+    name: 'волна 18: альфа стрелки linkArrowAlpha по экранным ширинам концов',
+    pattern:
+      /export function linkArrowAlpha\(sourceScreenWidthPx: number, targetScreenWidthPx: number\): number \{/,
+    reason:
+      'альфа стрелки направления связи — чистая функция двух экранных ширин концов, общая для экрана, подсветки, экспорта и probe (волна 18, ошибка 37f1b0c7)',
+  },
+  {
+    name: 'волна 18: альфа стрелки — минимум cloudDetailFactor источника и цели',
+    pattern:
+      /return Math\.min\(cloudDetailFactor\(sourceScreenWidthPx\), cloudDetailFactor\(targetScreenWidthPx\)\);/,
+    reason:
+      'альфа стрелки равна минимуму детальности концов: полная при обоих ≥ 112 px, плавное затухание 48–112 px, ноль при любом ≤ 48 px (волна 18, ошибка 37f1b0c7)',
+  },
+  {
+    name: 'волна 18: пороги детальности облачка 48/112 px — пороги стрелки',
+    pattern: /export const CLOUD_MINI_MAX_PX = 48;[\s\S]*?export const CLOUD_FULL_MIN_PX = 112;/,
+    reason:
+      'пороги стрелки 48 и 112 px наследуются от профиля детальности облачка — отдельных настроек у стрелок нет (волна 18)',
+  },
+];
+
 const SCREEN_WIRING_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'createTimelapseEngine',
@@ -1563,6 +1603,23 @@ const CLOUD_NAME_SETDATA =
 /** setData: смена данных сбрасывает стабилизацию имён (первый кадр — точная раскладка, ревизия 12). */
 const CLOUD_NAME_SETDATA_RESET =
   /setData\(nextIndex, opts\) \{[\s\S]*?nameLayoutState = null;\s*exportNameLayoutState = null;[\s\S]*?if \(graph === null \|\| !ready\) return;/;
+/** setPosition: ручная смена даты сбрасывает стабилизацию экранных имён (ревизия 12). */
+const CLOUD_NAME_SETPOSITION_RESET =
+  /setPosition\(ms\) \{\s*if \(destroyed \|\| index === null\) return;\s*positionMs = ms;[\s\S]*?nameLayoutState = null;\s*if \(graph === null \|\| !ready\) return;/;
+/** clear: очистка сбрасывает стабилизацию экранных и экспортных имён (ревизия 12). */
+const CLOUD_NAME_CLEAR_RESET =
+  /clear\(\) \{\s*if \(destroyed\) return;[\s\S]*?nameLayoutState = null;\s*exportNameLayoutState = null;\s*nameLayoutLastFrame = new Map\(\);/;
+/** beginExportRecording: первый кадр ролика — точная раскладка экспортных имён (ревизия 12). */
+const CLOUD_NAME_BEGIN_EXPORT_RESET =
+  /beginExportRecording\(\) \{\s*exportNameLayoutState = null;\s*\}/;
+/** export-recorder: начало записи вызывает beginExportRecording движка (ревизия 12). */
+const CLOUD_NAME_RECORDER_BEGIN =
+  /options\.engine\.beginExportRecording\?\.\(\);\s*const first = options\.engine\.exportSnapshot\(\);/;
+/** Фикстура export-recorder.ts волны 16: начало записи зовёт beginExportRecording движка. */
+const CLOUD_NAME_GOOD_RECORDER = [
+  'options.engine.beginExportRecording?.();',
+  'const first = options.engine.exportSnapshot();',
+].join('\n');
 /** Счётчик namesDrawn — уникальные мысли за кадр. */
 const CLOUD_NAME_UNIQUE_COUNTER =
   /if \(!namesDrawnIds\.has\(node\.id\)\) \{\s*namesDrawnIds\.add\(node\.id\);\s*namesDrawnLastFrame \+= 1;\s*\}/;
@@ -1577,10 +1634,16 @@ const CLOUD_NAME_UNIQUE_COUNTER =
  * вызовов drawCloudName; раскладка в onRenderFramePre; graph2ScreenCoords в
  * проходе счёта; проход без предиката; счёт не найден; ключ кэша; кандидаты
  * экспорта; раскладка экспорта; placement экспорта; probe без полей; probe без
- * записи раскладки; setData без настроек; namesDrawn без уникальности; чисто.
+ * записи раскладки; setData без настроек; setData без сброса; setPosition без
+ * сброса; clear без сброса; beginExportRecording без сброса; recorder без вызова
+ * beginExportRecording; namesDrawn без уникальности; чисто.
  */
-function cloudNameWiringViolations(engineText: string): string[] {
+function cloudNameWiringViolations(
+  engineText: string,
+  recorderText: string = CLOUD_NAME_GOOD_RECORDER,
+): string[] {
   const code = stripCodeComments(engineText);
+  const recorderCode = stripCodeComments(recorderText);
   const problems: string[] = [];
   if (!/stabilizeCloudNameLayout\(/.test(code)) {
     problems.push(
@@ -1666,6 +1729,24 @@ function cloudNameWiringViolations(engineText: string): string[] {
       'setData не сбрасывает стабилизацию раскладки имён при смене данных (ревизия 12)',
     );
   }
+  if (!CLOUD_NAME_SETPOSITION_RESET.test(code)) {
+    problems.push(
+      'setPosition не сбрасывает nameLayoutState — ручная смена даты начинает с неточного кадра (ревизия 12)',
+    );
+  }
+  if (!CLOUD_NAME_CLEAR_RESET.test(code)) {
+    problems.push('clear не сбрасывает nameLayoutState/exportNameLayoutState (ревизия 12)');
+  }
+  if (!CLOUD_NAME_BEGIN_EXPORT_RESET.test(code)) {
+    problems.push(
+      'beginExportRecording не сбрасывает exportNameLayoutState — первый кадр ролика не точный (ревизия 12)',
+    );
+  }
+  if (!CLOUD_NAME_RECORDER_BEGIN.test(recorderCode)) {
+    problems.push(
+      'export-recorder: startTimelapseRecording не вызывает engine.beginExportRecording — раскладка имён ролика не начинается с чистого листа (ревизия 12)',
+    );
+  }
   if (!CLOUD_NAME_UNIQUE_COUNTER.test(code)) {
     problems.push('namesDrawn не считает уникальные мысли за кадр');
   }
@@ -1687,6 +1768,97 @@ function cloudNameWiringViolations(engineText: string): string[] {
     demoInViewPos < demoWidthPos
   ) {
     problems.push('демо-мысль: ширина имени не по cloudWidth × zoom (ревизия 7)');
+  }
+  return problems;
+}
+
+/** Альфа стрелки связи на масштабе — helper движка по экранным ширинам концов (волна 18). */
+const LINK_ARROW_ALPHA_FN =
+  /function arrowAlphaFor\(link: TimelapseGraphLink, scaleNow: number\): number \{\s*const scale = arrowScale\(scaleNow\);\s*return linkArrowAlpha\(link\.sNode\.cloudWidth \* scale, link\.tNode\.cloudWidth \* scale\);\s*\}/;
+/** Обычный путь: стрелка с альфой по детальности концов (волна 18). */
+const LINK_ARROW_ORDINARY_CALL =
+  /drawLinkArrow\(link, ctx, scaleNow, link\.color, arrowAlphaFor\(link, scaleNow\)\);/;
+/** Подсветка --warn: та же альфа по детальности концов (волна 18). */
+const LINK_ARROW_HIGHLIGHT_CALL =
+  /drawLinkArrow\(link, ctx, scaleNow, warnCss, arrowAlphaFor\(link, scaleNow\)\);/;
+/** Нулевая альфа — стрелка не рисуется вовсе (не прозрачный треугольник, волна 18). */
+const LINK_ARROW_ZERO_GATE = /if \(!\(alpha > LINK_ARROW_MIN_ALPHA\)\) return;/;
+/** Альфа применяется к заполнению стрелки под save/restore (волна 18). */
+const LINK_ARROW_PAINT_ALPHA = /ctx\.save\(\);\s*ctx\.globalAlpha = alpha;\s*ctx\.beginPath\(\);/;
+/** Счётчик нарисованных стрелок растёт на каждом фактическом fill (волна 18). */
+const LINK_ARROW_FILL_COUNT = /ctx\.fill\(\);\s*ctx\.restore\(\);\s*arrowsDrawnLastFrame \+= 1;/;
+/** probe(): число нарисованных стрелок за последний кадр (волна 18). */
+const LINK_ARROW_PROBE_FIELD = /arrowsDrawn: arrowsDrawnLastFrame,/;
+/** Сброс счётчика стрелок в onRenderFramePre (волна 18). */
+const LINK_ARROW_FRAME_RESET =
+  /onRenderFramePre\(\(ctx, scaleNow\) => \{[\s\S]*?arrowsDrawnLastFrame = 0;[\s\S]*?nameLayoutFrameComputed = false;/;
+/** Размеры стрелки — прежние экранные 10 px (волна 10/18). */
+const LINK_ARROW_SIZE_CONSTANTS =
+  /const LINK_ARROW_LENGTH_PX = 10;\s*const LINK_ARROW_HALF_WIDTH_PX = 4\.5;\s*const LINK_ARROW_MIN_VISIBLE_PX = 4;/;
+/** Экспорт: снимок берёт канвас движка, на котором afterRender уже нарисовал стрелки. */
+const LINK_ARROW_EXPORT_CANVAS =
+  /graphCanvas: canvasEl instanceof HTMLCanvasElement \? canvasEl : null,/;
+/** Ролик: композитор кладёт канвас движка в кадр как есть (вместе со стрелками). */
+const LINK_ARROW_EXPORT_DRAW = /ctx\.drawImage\(snapshot\.graphCanvas, 0, 0, cssWidth, cssHeight\);/;
+/** Экспортные модули не рисуют стрелки отдельно: альфа — общий drawLinkArrow канваса. */
+const LINK_ARROW_EXPORT_DUPLICATE = /arrowHeadGeometry\(|drawLinkArrow\(|linkArrowAlpha\(|LINK_ARROW_/;
+
+/**
+ * Нарушения проводки стрелок направления связей (волна 18, ошибка 37f1b0c7):
+ * альфа — одна `linkArrowAlpha` по экранным ширинам концов в обычном пути,
+ * подсветке --warn и экспорте (экспорт кладёт канвас движка со стрелками как
+ * есть), нулевая альфа не рисует стрелку, размер прежний 10 px, `probe()`
+ * отдаёт число нарисованных стрелок за кадр. Ветки: нет linkArrowAlpha; helper
+ * альфы не по ширинам концов; обычный путь без альфы; подсветка без альфы; нет
+ * гейта нулевой альфы; альфа не применяется к fill; счётчик не растёт; нет
+ * поля probe; нет сброса кадра; размеры стрелки изменены; экспорт не берёт
+ * канвас; ролик не кладёт канвас; экспорт рисует стрелки отдельно; чисто.
+ */
+function linkArrowWiringViolations(engineText: string, exportText: string): string[] {
+  const code = stripCodeComments(engineText);
+  const exportCode = stripCodeComments(exportText);
+  const problems: string[] = [];
+  if (!/linkArrowAlpha\(/.test(code)) {
+    problems.push(
+      'engine.ts не применяет linkArrowAlpha — альфа стрелок не зависит от детальности концов',
+    );
+  } else if (!LINK_ARROW_ALPHA_FN.test(code)) {
+    problems.push('arrowAlphaFor: альфа стрелки не по экранным ширинам концов (cloudWidth × масштаб)');
+  }
+  if (!LINK_ARROW_ORDINARY_CALL.test(code)) {
+    problems.push('обычный путь paintLinkArrows: drawLinkArrow без альфы по детальности концов (волна 18)');
+  }
+  if (!LINK_ARROW_HIGHLIGHT_CALL.test(code)) {
+    problems.push('подсветка --warn: drawLinkArrow без альфы по детальности концов (волна 18)');
+  }
+  if (!LINK_ARROW_ZERO_GATE.test(code)) {
+    problems.push('drawLinkArrow: нет гейта нулевой альфы — стрелка рисуется прозрачным треугольником');
+  }
+  if (!LINK_ARROW_PAINT_ALPHA.test(code)) {
+    problems.push('drawLinkArrow: альфа не применяется к заполнению стрелки (globalAlpha под save/restore)');
+  }
+  if (!LINK_ARROW_FILL_COUNT.test(code)) {
+    problems.push('drawLinkArrow: счётчик arrowsDrawnLastFrame не растёт на фактическом fill');
+  }
+  if (!LINK_ARROW_PROBE_FIELD.test(code)) {
+    problems.push('probe(): нет поля arrowsDrawn — число нарисованных стрелок за кадр');
+  }
+  if (!LINK_ARROW_FRAME_RESET.test(code)) {
+    problems.push('onRenderFramePre: счётчик стрелок arrowsDrawnLastFrame не сбрасывается на кадр');
+  }
+  if (!LINK_ARROW_SIZE_CONSTANTS.test(code)) {
+    problems.push('размеры стрелки изменены: экранные 10 px (полуширина 4.5, минимум видимой линии 4)');
+  }
+  if (!LINK_ARROW_EXPORT_CANVAS.test(code)) {
+    problems.push('exportSnapshot: снимок/ролик не берёт канвас движка со стрелками (graphCanvas)');
+  }
+  if (!LINK_ARROW_EXPORT_DRAW.test(exportCode)) {
+    problems.push('drawRecordingFrame: в кадр ролика не кладётся канвас движка snapshot.graphCanvas');
+  }
+  if (LINK_ARROW_EXPORT_DUPLICATE.test(exportCode)) {
+    problems.push(
+      'экспорт рисует стрелки отдельно — альфа обязана идти общим drawLinkArrow канваса движка',
+    );
   }
   return problems;
 }
@@ -1819,6 +1991,7 @@ function assertNonEmptyLines(): void {
   assert.ok(CSS_CHECKS.length > 0, 'линия CSS_CHECKS пуста');
   assert.ok(HIDE_INACTIVE_CHECKS.length > 0, 'линия HIDE_INACTIVE_CHECKS пуста');
   assert.ok(CLOUD_NAME_LAYOUT_CHECKS.length > 0, 'линия CLOUD_NAME_LAYOUT_CHECKS пуста');
+  assert.ok(LINK_ARROW_CHECKS.length > 0, 'линия LINK_ARROW_CHECKS пуста');
   assert.ok(BUDGET_LOCALE_FILES.length > 0, 'линия BUDGET_LOCALE_FILES пуста');
   assert.ok(BUDGET_LOCALE_KEYS.length > 0, 'линия BUDGET_LOCALE_KEYS пуста');
   assert.ok(SELF_CHECK_CASES.length > 0, 'таблица SELF_CHECK_CASES пуста');
@@ -1985,6 +2158,21 @@ const CLOUD_NAME_GOOD_ENGINE = [
   '    );',
   '  }',
   '}',
+  'setPosition(ms) {',
+  '  if (destroyed || index === null) return;',
+  '  positionMs = ms;',
+  '  nameLayoutState = null;',
+  '  if (graph === null || !ready) return;',
+  '}',
+  'clear() {',
+  '  if (destroyed) return;',
+  '  nameLayoutState = null;',
+  '  exportNameLayoutState = null;',
+  '  nameLayoutLastFrame = new Map();',
+  '}',
+  'beginExportRecording() {',
+  '  exportNameLayoutState = null;',
+  '}',
 ].join('\n');
 
 /** Фикстура проекции волны 13: три записи `HIDE_INACTIVE_CHECKS` в нужной форме. */
@@ -2127,6 +2315,52 @@ const CLOUD_NAME_GOOD_LAYOUT = [
   '  viewHeight: number,',
   '): boolean {',
 ].join('\n');
+
+/** Фикстура `LINK_ARROW_CHECKS` (волна 18): `linkArrowAlpha` и пороги 48/112 px. */
+const LINK_ARROW_GOOD_LAYOUT = [
+  'export const CLOUD_MINI_MAX_PX = 48;',
+  'export const CLOUD_FULL_MIN_PX = 112;',
+  'export function linkArrowAlpha(sourceScreenWidthPx: number, targetScreenWidthPx: number): number {',
+  '  return Math.min(cloudDetailFactor(sourceScreenWidthPx), cloudDetailFactor(targetScreenWidthPx));',
+  '}',
+].join('\n');
+
+/** Фикстура проводки стрелок (волна 18): альфа в обоих путях, гейт, счётчик, probe, экспорт. */
+const LINK_ARROW_GOOD_ENGINE = [
+  'const LINK_ARROW_LENGTH_PX = 10;',
+  'const LINK_ARROW_HALF_WIDTH_PX = 4.5;',
+  'const LINK_ARROW_MIN_VISIBLE_PX = 4;',
+  'function arrowScale(scaleNow: number): number { return scaleNow; }',
+  'function arrowAlphaFor(link: TimelapseGraphLink, scaleNow: number): number {',
+  '  const scale = arrowScale(scaleNow);',
+  '  return linkArrowAlpha(link.sNode.cloudWidth * scale, link.tNode.cloudWidth * scale);',
+  '}',
+  'function drawLinkArrow(link, ctx, scaleNow, color, alpha) {',
+  '  if (!(alpha > LINK_ARROW_MIN_ALPHA)) return;',
+  '  const arrow = arrowHeadGeometry(sx, sy, tx, ty, s, t, scaleNow);',
+  '  ctx.save();',
+  '  ctx.globalAlpha = alpha;',
+  '  ctx.beginPath();',
+  '  ctx.fill();',
+  '  ctx.restore();',
+  '  arrowsDrawnLastFrame += 1;',
+  '}',
+  'function paintLinkArrows(ctx, scaleNow) {',
+  '  drawLinkArrow(link, ctx, scaleNow, link.color, arrowAlphaFor(link, scaleNow));',
+  '}',
+  'function paintHighlightLinks(ctx, scaleNow, hlLinks) {',
+  '  drawLinkArrow(link, ctx, scaleNow, warnCss, arrowAlphaFor(link, scaleNow));',
+  '}',
+  'onRenderFramePre((ctx, scaleNow) => {',
+  '  arrowsDrawnLastFrame = 0;',
+  '  nameLayoutFrameComputed = false;',
+  '});',
+  'const probe = () => ({ arrowsDrawn: arrowsDrawnLastFrame, hoveredNodeId });',
+  'const snap = () => ({ graphCanvas: canvasEl instanceof HTMLCanvasElement ? canvasEl : null, });',
+].join('\n');
+
+/** Фикстура экспорта (волна 18): композитор кладёт канвас движка в кадр ролика. */
+const LINK_ARROW_GOOD_EXPORT = 'ctx.drawImage(snapshot.graphCanvas, 0, 0, cssWidth, cssHeight);';
 
 /** Фикстура `followDemoCamera` (волна 12) для кейса раннего `return;`. */
 const FOLLOW_DEMO_GOOD_ENGINE = [
@@ -2488,7 +2722,7 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
       assert.deepEqual(
         positiveCheckViolations(
           GUARD_POSITIVE_CHECKS.filter((c) => c.name === 'позитив вызова: проводка движка cloudNameWiringViolations'),
-          'cloudNameWiringViolations' + '(engine)',
+          'cloudNameWiringViolations' + '(engine, exportRecorder)',
         ),
         [],
       ),
@@ -3259,6 +3493,62 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
       ),
   },
   {
+    name: 'cloudNameWiringViolations: setPosition без сброса имён — красный',
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(
+          CLOUD_NAME_GOOD_ENGINE.replace(
+            '  positionMs = ms;\n  nameLayoutState = null;\n  if (graph === null || !ready) return;',
+            '  positionMs = ms;\n  if (graph === null || !ready) return;',
+          ),
+        ),
+        [
+          'setPosition не сбрасывает nameLayoutState — ручная смена даты начинает с неточного кадра (ревизия 12)',
+        ],
+      ),
+  },
+  {
+    name: 'cloudNameWiringViolations: clear без сброса имён — красный',
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(
+          CLOUD_NAME_GOOD_ENGINE.replace(
+            '  nameLayoutState = null;\n  exportNameLayoutState = null;\n  nameLayoutLastFrame = new Map();',
+            '  nameLayoutLastFrame = new Map();',
+          ),
+        ),
+        ['clear не сбрасывает nameLayoutState/exportNameLayoutState (ревизия 12)'],
+      ),
+  },
+  {
+    name: 'cloudNameWiringViolations: beginExportRecording без сброса раскладки ролика — красный',
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(
+          CLOUD_NAME_GOOD_ENGINE.replace(
+            'beginExportRecording() {\n  exportNameLayoutState = null;\n}',
+            'beginExportRecording() {\n}',
+          ),
+        ),
+        [
+          'beginExportRecording не сбрасывает exportNameLayoutState — первый кадр ролика не точный (ревизия 12)',
+        ],
+      ),
+  },
+  {
+    name: 'cloudNameWiringViolations: recorder без вызова beginExportRecording — красный',
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(
+          CLOUD_NAME_GOOD_ENGINE,
+          CLOUD_NAME_GOOD_RECORDER.replace('options.engine.beginExportRecording?.();\n', ''),
+        ),
+        [
+          'export-recorder: startTimelapseRecording не вызывает engine.beginExportRecording — раскладка имён ролика не начинается с чистого листа (ревизия 12)',
+        ],
+      ),
+  },
+  {
     name: 'cloudNameWiringViolations: namesDrawn без уникальности — красный',
     run: () =>
       assert.deepEqual(
@@ -3283,7 +3573,238 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
   },
   {
     name: 'cloudNameWiringViolations: проводка волны 16 цела — чисто',
-    run: () => assert.deepEqual(cloudNameWiringViolations(CLOUD_NAME_GOOD_ENGINE), []),
+    run: () =>
+      assert.deepEqual(
+        cloudNameWiringViolations(CLOUD_NAME_GOOD_ENGINE, CLOUD_NAME_GOOD_RECORDER),
+        [],
+      ),
+  },
+  // --- Волна 18: LINK_ARROW_CHECKS (чистая альфа стрелки) ---
+  {
+    name: 'LINK_ARROW_CHECKS: функция linkArrowAlpha пропала — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          LINK_ARROW_GOOD_LAYOUT.replace('export function linkArrowAlpha', 'export function arrowAlpha'),
+          LINK_ARROW_CHECKS,
+          'LINK_ARROW_CHECKS',
+        ),
+        expectedRecordViolation(
+          LINK_ARROW_CHECKS,
+          'волна 18: альфа стрелки linkArrowAlpha по экранным ширинам концов',
+        ),
+      ),
+  },
+  {
+    name: 'LINK_ARROW_CHECKS: минимум cloudDetailFactor пропал — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          LINK_ARROW_GOOD_LAYOUT.replace(
+            '  return Math.min(cloudDetailFactor(sourceScreenWidthPx), cloudDetailFactor(targetScreenWidthPx));\n',
+            '  return 1;\n',
+          ),
+          LINK_ARROW_CHECKS,
+          'LINK_ARROW_CHECKS',
+        ),
+        expectedRecordViolation(
+          LINK_ARROW_CHECKS,
+          'волна 18: альфа стрелки — минимум cloudDetailFactor источника и цели',
+        ),
+      ),
+  },
+  {
+    name: 'LINK_ARROW_CHECKS: пороги 48/112 px изменены — красный',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          LINK_ARROW_GOOD_LAYOUT.replace(
+            'export const CLOUD_MINI_MAX_PX = 48;',
+            'export const CLOUD_MINI_MAX_PX = 40;',
+          ),
+          LINK_ARROW_CHECKS,
+          'LINK_ARROW_CHECKS',
+        ),
+        expectedRecordViolation(
+          LINK_ARROW_CHECKS,
+          'волна 18: пороги детальности облачка 48/112 px — пороги стрелки',
+        ),
+      ),
+  },
+  {
+    name: 'LINK_ARROW_CHECKS: все записи на месте — чисто',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(LINK_ARROW_GOOD_LAYOUT, LINK_ARROW_CHECKS, 'LINK_ARROW_CHECKS'),
+        [],
+      ),
+  },
+  // --- Волна 18: linkArrowWiringViolations (проводка стрелок в движке и экспорте) ---
+  {
+    name: 'linkArrowWiringViolations: linkArrowAlpha не применяется — красный',
+    run: () =>
+      assert.deepEqual(
+        linkArrowWiringViolations(
+          LINK_ARROW_GOOD_ENGINE.replace(
+            'return linkArrowAlpha(link.sNode.cloudWidth * scale, link.tNode.cloudWidth * scale);',
+            'return 1;',
+          ),
+          LINK_ARROW_GOOD_EXPORT,
+        ),
+        ['engine.ts не применяет linkArrowAlpha — альфа стрелок не зависит от детальности концов'],
+      ),
+  },
+  {
+    name: 'linkArrowWiringViolations: альфа не по ширинам концов — красный',
+    run: () =>
+      assert.deepEqual(
+        linkArrowWiringViolations(
+          LINK_ARROW_GOOD_ENGINE.replace(
+            'return linkArrowAlpha(link.sNode.cloudWidth * scale, link.tNode.cloudWidth * scale);',
+            'return linkArrowAlpha(1, 1);',
+          ),
+          LINK_ARROW_GOOD_EXPORT,
+        ),
+        ['arrowAlphaFor: альфа стрелки не по экранным ширинам концов (cloudWidth × масштаб)'],
+      ),
+  },
+  {
+    name: 'linkArrowWiringViolations: обычный путь без альфы — красный',
+    run: () =>
+      assert.deepEqual(
+        linkArrowWiringViolations(
+          LINK_ARROW_GOOD_ENGINE.replace(
+            'drawLinkArrow(link, ctx, scaleNow, link.color, arrowAlphaFor(link, scaleNow));',
+            'drawLinkArrow(link, ctx, scaleNow, link.color, 1);',
+          ),
+          LINK_ARROW_GOOD_EXPORT,
+        ),
+        ['обычный путь paintLinkArrows: drawLinkArrow без альфы по детальности концов (волна 18)'],
+      ),
+  },
+  {
+    name: 'linkArrowWiringViolations: подсветка без альфы — красный',
+    run: () =>
+      assert.deepEqual(
+        linkArrowWiringViolations(
+          LINK_ARROW_GOOD_ENGINE.replace(
+            'drawLinkArrow(link, ctx, scaleNow, warnCss, arrowAlphaFor(link, scaleNow));',
+            'drawLinkArrow(link, ctx, scaleNow, warnCss, 1);',
+          ),
+          LINK_ARROW_GOOD_EXPORT,
+        ),
+        ['подсветка --warn: drawLinkArrow без альфы по детальности концов (волна 18)'],
+      ),
+  },
+  {
+    name: 'linkArrowWiringViolations: гейт нулевой альфы снят — красный',
+    run: () =>
+      assert.deepEqual(
+        linkArrowWiringViolations(
+          LINK_ARROW_GOOD_ENGINE.replace('  if (!(alpha > LINK_ARROW_MIN_ALPHA)) return;\n', ''),
+          LINK_ARROW_GOOD_EXPORT,
+        ),
+        ['drawLinkArrow: нет гейта нулевой альфы — стрелка рисуется прозрачным треугольником'],
+      ),
+  },
+  {
+    name: 'linkArrowWiringViolations: альфа не применяется к fill — красный',
+    run: () =>
+      assert.deepEqual(
+        linkArrowWiringViolations(
+          LINK_ARROW_GOOD_ENGINE.replace('  ctx.globalAlpha = alpha;\n', '  ctx.globalAlpha = 1;\n'),
+          LINK_ARROW_GOOD_EXPORT,
+        ),
+        ['drawLinkArrow: альфа не применяется к заполнению стрелки (globalAlpha под save/restore)'],
+      ),
+  },
+  {
+    name: 'linkArrowWiringViolations: счётчик стрелок не растёт — красный',
+    run: () =>
+      assert.deepEqual(
+        linkArrowWiringViolations(
+          LINK_ARROW_GOOD_ENGINE.replace('  arrowsDrawnLastFrame += 1;\n', ''),
+          LINK_ARROW_GOOD_EXPORT,
+        ),
+        ['drawLinkArrow: счётчик arrowsDrawnLastFrame не растёт на фактическом fill'],
+      ),
+  },
+  {
+    name: 'linkArrowWiringViolations: probe без arrowsDrawn — красный',
+    run: () =>
+      assert.deepEqual(
+        linkArrowWiringViolations(
+          LINK_ARROW_GOOD_ENGINE.replace('arrowsDrawn: arrowsDrawnLastFrame,', 'arrowsDrawn: 0,'),
+          LINK_ARROW_GOOD_EXPORT,
+        ),
+        ['probe(): нет поля arrowsDrawn — число нарисованных стрелок за кадр'],
+      ),
+  },
+  {
+    name: 'linkArrowWiringViolations: сброс кадра снят — красный',
+    run: () =>
+      assert.deepEqual(
+        linkArrowWiringViolations(
+          LINK_ARROW_GOOD_ENGINE.replace('  arrowsDrawnLastFrame = 0;\n', ''),
+          LINK_ARROW_GOOD_EXPORT,
+        ),
+        ['onRenderFramePre: счётчик стрелок arrowsDrawnLastFrame не сбрасывается на кадр'],
+      ),
+  },
+  {
+    name: 'linkArrowWiringViolations: размеры стрелки изменены — красный',
+    run: () =>
+      assert.deepEqual(
+        linkArrowWiringViolations(
+          LINK_ARROW_GOOD_ENGINE.replace(
+            'const LINK_ARROW_LENGTH_PX = 10;',
+            'const LINK_ARROW_LENGTH_PX = 12;',
+          ),
+          LINK_ARROW_GOOD_EXPORT,
+        ),
+        ['размеры стрелки изменены: экранные 10 px (полуширина 4.5, минимум видимой линии 4)'],
+      ),
+  },
+  {
+    name: 'linkArrowWiringViolations: экспорт без канваса движка — красный',
+    run: () =>
+      assert.deepEqual(
+        linkArrowWiringViolations(
+          LINK_ARROW_GOOD_ENGINE.replace(
+            'graphCanvas: canvasEl instanceof HTMLCanvasElement ? canvasEl : null,',
+            'graphCanvas: null,',
+          ),
+          LINK_ARROW_GOOD_EXPORT,
+        ),
+        ['exportSnapshot: снимок/ролик не берёт канвас движка со стрелками (graphCanvas)'],
+      ),
+  },
+  {
+    name: 'linkArrowWiringViolations: ролик без канваса движка — красный',
+    run: () =>
+      assert.deepEqual(
+        linkArrowWiringViolations(LINK_ARROW_GOOD_ENGINE, 'ctx.fillRect(0, 0, 1, 1);'),
+        ['drawRecordingFrame: в кадр ролика не кладётся канвас движка snapshot.graphCanvas'],
+      ),
+  },
+  {
+    name: 'linkArrowWiringViolations: экспорт рисует стрелки отдельно — красный',
+    run: () =>
+      assert.deepEqual(
+        linkArrowWiringViolations(
+          LINK_ARROW_GOOD_ENGINE,
+          'arrowHeadGeometry(); ctx.drawImage(snapshot.graphCanvas, 0, 0, cssWidth, cssHeight);',
+        ),
+        ['экспорт рисует стрелки отдельно — альфа обязана идти общим drawLinkArrow канваса движка'],
+      ),
+  },
+  {
+    name: 'linkArrowWiringViolations: проводка стрелок цела — чисто',
+    run: () =>
+      assert.deepEqual(
+        linkArrowWiringViolations(LINK_ARROW_GOOD_ENGINE, LINK_ARROW_GOOD_EXPORT),
+        [],
+      ),
   },
 ];
 
@@ -3381,9 +3902,31 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'cloudNameWiringViolations: probe без поузловых полей — красный',
   'cloudNameWiringViolations: setData без настроек имён — красный',
   'cloudNameWiringViolations: setData без сброса стабилизации — красный',
+  'cloudNameWiringViolations: setPosition без сброса имён — красный',
+  'cloudNameWiringViolations: clear без сброса имён — красный',
+  'cloudNameWiringViolations: beginExportRecording без сброса раскладки ролика — красный',
+  'cloudNameWiringViolations: recorder без вызова beginExportRecording — красный',
   'cloudNameWiringViolations: namesDrawn без уникальности — красный',
   'cloudNameWiringViolations: демо-имя не по ширине облачка — красный',
   'cloudNameWiringViolations: проводка волны 16 цела — чисто',
+  'LINK_ARROW_CHECKS: функция linkArrowAlpha пропала — красный',
+  'LINK_ARROW_CHECKS: минимум cloudDetailFactor пропал — красный',
+  'LINK_ARROW_CHECKS: пороги 48/112 px изменены — красный',
+  'LINK_ARROW_CHECKS: все записи на месте — чисто',
+  'linkArrowWiringViolations: linkArrowAlpha не применяется — красный',
+  'linkArrowWiringViolations: альфа не по ширинам концов — красный',
+  'linkArrowWiringViolations: обычный путь без альфы — красный',
+  'linkArrowWiringViolations: подсветка без альфы — красный',
+  'linkArrowWiringViolations: гейт нулевой альфы снят — красный',
+  'linkArrowWiringViolations: альфа не применяется к fill — красный',
+  'linkArrowWiringViolations: счётчик стрелок не растёт — красный',
+  'linkArrowWiringViolations: probe без arrowsDrawn — красный',
+  'linkArrowWiringViolations: сброс кадра снят — красный',
+  'linkArrowWiringViolations: размеры стрелки изменены — красный',
+  'linkArrowWiringViolations: экспорт без канваса движка — красный',
+  'linkArrowWiringViolations: ролик без канваса движка — красный',
+  'linkArrowWiringViolations: экспорт рисует стрелки отдельно — красный',
+  'linkArrowWiringViolations: проводка стрелок цела — чисто',
 ];
 
 /**
@@ -3427,7 +3970,7 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
   {
     name: 'линии включения: assertNonEmptyLines проверяет все линии',
     pattern:
-      /function assertNonEmptyLines\(\): void \{[\s\S]*?WAVE4_MODULE_FILES\.length > 0[\s\S]*?PURE_MODULES\.length > 0[\s\S]*?EXPECTED_ENGINE_CLASSES\.length > 0[\s\S]*?ENGINE_WIRING_CHECKS\.length > 0[\s\S]*?SCREEN_WIRING_CHECKS\.length > 0[\s\S]*?ICON_SOURCE_CHECKS\.length > 0[\s\S]*?REMINDER_SELECTOR_CHECKS\.length > 0[\s\S]*?BUDGET_CONSTANT_CHECKS\.length > 0[\s\S]*?CSS_CHECKS\.length > 0[\s\S]*?HIDE_INACTIVE_CHECKS\.length > 0[\s\S]*?CLOUD_NAME_LAYOUT_CHECKS\.length > 0[\s\S]*?BUDGET_LOCALE_FILES\.length > 0[\s\S]*?BUDGET_LOCALE_KEYS\.length > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0/,
+      /function assertNonEmptyLines\(\): void \{[\s\S]*?WAVE4_MODULE_FILES\.length > 0[\s\S]*?PURE_MODULES\.length > 0[\s\S]*?EXPECTED_ENGINE_CLASSES\.length > 0[\s\S]*?ENGINE_WIRING_CHECKS\.length > 0[\s\S]*?SCREEN_WIRING_CHECKS\.length > 0[\s\S]*?ICON_SOURCE_CHECKS\.length > 0[\s\S]*?REMINDER_SELECTOR_CHECKS\.length > 0[\s\S]*?BUDGET_CONSTANT_CHECKS\.length > 0[\s\S]*?CSS_CHECKS\.length > 0[\s\S]*?HIDE_INACTIVE_CHECKS\.length > 0[\s\S]*?CLOUD_NAME_LAYOUT_CHECKS\.length > 0[\s\S]*?LINK_ARROW_CHECKS\.length > 0[\s\S]*?BUDGET_LOCALE_FILES\.length > 0[\s\S]*?BUDGET_LOCALE_KEYS\.length > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0/,
     reason: 'проверка непустоты линий включения ослаблена или снята',
   },
   {
@@ -3485,8 +4028,24 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
   },
   {
     name: 'позитив вызова: проводка движка cloudNameWiringViolations',
-    pattern: /cloudNameWiringViolations\(engine\)/,
+    pattern: /cloudNameWiringViolations\(engine, exportRecorder\)/,
     reason: 'реальный вызов проверок проводки движка снят из it (блокер GE04)',
+  },
+  {
+    name: 'позитив вызова: шаблоны сбросов имён setPosition/clear/beginExportRecording спрашиваются',
+    pattern:
+      /CLOUD_NAME_SETPOSITION_RESET\.test\(code\)[\s\S]*?CLOUD_NAME_CLEAR_RESET\.test\(code\)[\s\S]*?CLOUD_NAME_BEGIN_EXPORT_RESET\.test\(code\)[\s\S]*?CLOUD_NAME_RECORDER_BEGIN\.test\(recorderCode\)/,
+    reason: 'шаблоны сбросов имён (ревизия 12) перестали спрашиваться в cloudNameWiringViolations',
+  },
+  {
+    name: 'позитив вызова: requirementCheckViolations(layout, LINK_ARROW_CHECKS, …)',
+    pattern: /requirementCheckViolations\(layout, LINK_ARROW_CHECKS, 'LINK_ARROW_CHECKS'\)/,
+    reason: 'реальный вызов проверок альфы стрелок (волна 18) снят из it',
+  },
+  {
+    name: 'позитив вызова: проводка стрелок linkArrowWiringViolations',
+    pattern: /linkArrowWiringViolations\(engine, /,
+    reason: 'реальный вызов проверок проводки стрелок (волна 18) снят из it',
   },
   {
     name: 'позитив вызова: финальный кадр покоя связывает условие и requestRedraw();',
@@ -3514,6 +4073,9 @@ const GUARD_POSITIVE_BASELINE: readonly string[] = [
   'якорь: линия имён кейсов самопроверки удерживается',
   'позитив вызова: requirementCheckViolations(layout, CLOUD_NAME_LAYOUT_CHECKS, …)',
   'позитив вызова: проводка движка cloudNameWiringViolations',
+  'позитив вызова: шаблоны сбросов имён setPosition/clear/beginExportRecording спрашиваются',
+  'позитив вызова: requirementCheckViolations(layout, LINK_ARROW_CHECKS, …)',
+  'позитив вызова: проводка стрелок linkArrowWiringViolations',
   'позитив вызова: финальный кадр покоя связывает условие и requestRedraw();',
 ];
 
@@ -3578,6 +4140,11 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
       requirementCheckViolations(layout, CLOUD_NAME_LAYOUT_CHECKS, 'CLOUD_NAME_LAYOUT_CHECKS'),
       [],
     );
+    assert.deepEqual(
+      requirementCheckViolations(layout, LINK_ARROW_CHECKS, 'LINK_ARROW_CHECKS'),
+      [],
+      'волна 18: альфа стрелок направлений связей (linkArrowAlpha) нарушена',
+    );
   });
 
   it('движок force-graph и экран связаны с проекцией, часами, камерой, живым режимом и кликами', () => {
@@ -3593,10 +4160,27 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
       requirementCheckViolations(screen, SCREEN_WIRING_CHECKS, 'SCREEN_WIRING_CHECKS'),
       [],
     );
+    const exportCanvas = directRead('lib/timelapse/export-canvas.ts');
+    const exportRecorder = directRead('lib/timelapse/export-recorder.ts');
+    assert.equal(
+      source('lib/timelapse/export-canvas.ts'),
+      exportCanvas,
+      'общее чтение export-canvas.ts разошлось с прямым',
+    );
+    assert.equal(
+      source('lib/timelapse/export-recorder.ts'),
+      exportRecorder,
+      'общее чтение export-recorder.ts разошлось с прямым',
+    );
     assert.deepEqual(
-      cloudNameWiringViolations(engine),
+      cloudNameWiringViolations(engine, exportRecorder),
       [],
       'волна 14: проводка подавления надписей сверху мини-облачков нарушена',
+    );
+    assert.deepEqual(
+      linkArrowWiringViolations(engine, `${exportCanvas}\n${exportRecorder}`),
+      [],
+      'волна 18: проводка стрелок направлений связей нарушена',
     );
     const engineCode = stripCodeComments(engine);
     const screenCode = stripCodeComments(screen);
@@ -3760,11 +4344,11 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '2699f153a0fc22b3';
+const SELF_SOURCE_SKELETON_HASH = '348d50c1268f3b3e';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
-  { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '5f5be349d15d861c' },
-  { name: 'движок force-graph и экран связаны с проекцией, часами, камерой, живым режимом и кликами', hash: 'a83bc545d66ff291' },
+  { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '5c662e23579f8fd6' },
+  { name: 'движок force-graph и экран связаны с проекцией, часами, камерой, живым режимом и кликами', hash: '630d091c787bb829' },
   { name: 'иконки, уведомление о недоступности движка, метрики и стили на месте', hash: '7715e78441c52b6e' },
   { name: 'ключ уведомления о недоступности движка есть во всех трёх словарях, ключей бюджета нет', hash: '992079c1d89877e8' },
   { name: 'самопроверка логики сторожа', hash: '291cbbfa1b97f813' },
