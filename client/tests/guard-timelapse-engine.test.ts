@@ -303,14 +303,15 @@ const FOLLOW_DEMO_CAMERA_PATTERN =
  * e696e23f): подсветка связи — только цвет `--warn` и стрелка, толщина линии
  * как у обычной связи (`linkWidthPx(link) / scale`, без добавки). Имя и
  * причина общие для записи и кейсов самопроверки: пропажа записи или возврат
- * утолщения (константой или литералом) краснят кейс.
+ * утолщения (константой, литералом или в присваивании `ctx.lineWidth`) краснят
+ * кейс.
  */
 const HIGHLIGHT_LINE_NAME =
   'волна 20: линия подсветки — цвет --warn, толщина как у обычной связи, непрозрачность 1';
 const HIGHLIGHT_LINE_REASON =
   'подсветка связи — только цвет --warn и стрелка; толщина линии как у обычной связи (без утолщения, волна 20, e696e23f), непрозрачность 1';
 const HIGHLIGHT_LINE_PATTERN =
-  /const lineWidth = linkWidthPx\(link\) \/ scale;[\s\S]*?ctx\.strokeStyle = warnCss;[\s\S]*?ctx\.globalAlpha = 1;/;
+  /const lineWidth = linkWidthPx\(link\) \/ scale;[\s\S]*?ctx\.strokeStyle = warnCss;[\s\S]*?ctx\.lineWidth = lineWidth;[\s\S]*?ctx\.globalAlpha = 1;/;
 
 /** Вызовы адаптера движка force-graph (`lib/timelapse/engine.ts`). */
 const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
@@ -3278,6 +3279,21 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
       ),
   },
   {
+    name: 'подсветка связи: присваивание ширины с добавкой — красный (волна 20)',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          HIGHLIGHT_LINE_GOOD_ENGINE.replace(
+            'ctx.lineWidth = lineWidth;',
+            'ctx.lineWidth = lineWidth + 2;',
+          ),
+          ENGINE_WIRING_CHECKS.filter((check) => check.name === HIGHLIGHT_LINE_NAME),
+          'HIGHLIGHT_LINE',
+        ),
+        [`${HIGHLIGHT_LINE_NAME}: ${HIGHLIGHT_LINE_REASON}`],
+      ),
+  },
+  {
     name: 'подсветка связи: толщина как у обычной линии — чисто (волна 20)',
     run: () =>
       assert.deepEqual(
@@ -3935,6 +3951,7 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'камера: ранний return в followDemoCamera — красный (волна 12)',
   'камера: followDemoCamera без раннего return — чисто (волна 12)',
   'подсветка связи: толщина с добавкой — красный (волна 20)',
+  'подсветка связи: присваивание ширины с добавкой — красный (волна 20)',
   'подсветка связи: толщина как у обычной линии — чисто (волна 20)',
   'cloudNameWiringViolations: probe без записи раскладки — красный',
   'cloudNameWiringViolations: без stabilize — красный',
@@ -4398,7 +4415,7 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '84b302bde79adf16';
+const SELF_SOURCE_SKELETON_HASH = '58b2bc9f3a583138';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '5c662e23579f8fd6' },
