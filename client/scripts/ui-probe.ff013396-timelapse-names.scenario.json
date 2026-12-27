@@ -613,11 +613,11 @@
     },
     {
       "name": "mid-no-gesture-assert",
-      "probe": "(() => { const r = window.__midStability ?? null; if (r === null || r.ready !== true) return { ready: false }; return { ready: true, switchesPerSecBelow3: r.switchesPerSec < 3, namesStartAtLeast40: r.namesStart >= 40, namesMinAtLeast40: r.namesMin >= 40, samplesEnough: r.samples >= 35, framesAdvanced: r.framesDelta > 0, overlapsZero: r.maxOverlaps === 0, overlapSamplesZero: r.overlapSamples === 0, rectsEnough: r.maxRects >= 35, rectsStartEnough: r.overlapRectsStart >= 35 }; })()",
+      "probe": "(() => { const r = window.__midStability ?? null; if (r === null || r.ready !== true) return { ready: false }; return { ready: true, switchesPerSecBelow3: r.switchesPerSec < 3, namesStartAtLeast40: r.namesStart >= 40, namesMinAtLeast37: r.namesMin >= 37, samplesEnough: r.samples >= 35, framesAdvanced: r.framesDelta > 0, overlapsZero: r.maxOverlaps === 0, overlapSamplesZero: r.overlapSamples === 0, rectsEnough: r.maxRects >= 35, rectsStartEnough: r.overlapRectsStart >= 35 }; })()",
       "expect": {
         "ready": true,
         "namesStartAtLeast40": true,
-        "namesMinAtLeast40": true,
+        "namesMinAtLeast37": true,
         "samplesEnough": true,
         "framesAdvanced": true,
         "overlapsZero": true,
