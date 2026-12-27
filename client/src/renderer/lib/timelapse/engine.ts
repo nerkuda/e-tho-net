@@ -343,6 +343,11 @@ export interface EngineMetrics {
 /** Рукоятка движка таймлапса. */
 export interface TimelapseEngineHandle {
   readonly available: boolean;
+  /**
+   * Корень холста (`.timelapse-canvas`): фокус-стоп панели `screen.timelapse`
+   * (волна 23, ошибка 909ebbf3) — `tabIndex=0`, первый фокус панели.
+   */
+  readonly root: HTMLElement;
   /** Заменить индекс/кадр истории (загрузка, отбор, масштаб, живое обновление). */
   setData(
     index: TimelapseIndex,
@@ -1151,6 +1156,10 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   const openedAtMs = options.openedAtMs ?? nowMs();
 
   const root = div('timelapse-canvas');
+  // Фокус-стоп холста (волна 23, ошибка 909ebbf3, требование a78dabe1):
+  // панель `screen.timelapse` входит в холст как в фокус-стоп (`tabIndex=0`);
+  // курсорный набор как на карте в объём не входит (решение заказчика).
+  root.tabIndex = 0;
   root.dataset['timelapseEngine'] = 'force-graph';
   const graphHost = div('timelapse-graph');
   const linkLabel = span('', 'timelapse-link-label hidden');
@@ -4395,6 +4404,8 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     get available(): boolean {
       return available;
     },
+
+    root,
 
     setData(nextIndex, opts) {
       if (destroyed) return;

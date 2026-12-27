@@ -1192,6 +1192,8 @@ export const ru = {
   'shortcutEditor.group.chronicle': 'Дневник',
   /** Группа «События» (задача d08bb4b0). */
   'shortcutEditor.group.activity': 'События',
+  /** Группа «Таймлапс» (волна 23, ошибка 909ebbf3). */
+  'shortcutEditor.group.timelapse': 'Таймлапс',
   /** Группа команд редактора мысли (требование 1a4dbd86, задача d4286655). */
   'shortcutEditor.group.editor': 'Команды редактора',
   /** Подписи строк вкладок: «Вкладка N»; реестр и палитра остаются на «контейнере». */
@@ -3218,6 +3220,10 @@ export const ru = {
   'panel.publicationsReader': 'Чтение публикации',
   'panel.activity': 'Активность',
   'panel.filters': 'Отборы',
+  // Панели частей вида «Таймлапс» (волна 23, ошибка 909ebbf3).
+  'panel.timelapse.toolbar': 'Панель инструментов таймлапса',
+  'panel.timelapse.diary': 'Лента дневниковых записей',
+  'panel.timelapse.timeline': 'Полоса времени',
   // Вид «Таймлапс» (задача f94af44b, волна 1 ТП aa432b2b; волна 3 — задача
   // 17938f0d: полоса времени, настройки, поиск, «Старт»/«Стоп»).
   'timelapse.stub.title': 'Таймлапс сети',
@@ -3295,6 +3301,14 @@ export const ru = {
   'timelapse.export.recordStartFailed': 'Не удалось начать запись ролика',
   'timelapse.export.recordFailed': 'Не удалось записать ролик',
   'action.timelapse.play': 'Старт/Стоп таймлапса',
+  'action.timelapse.jumpStart': 'Перейти к началу диапазона',
+  'action.timelapse.jumpEnd': 'Перейти к концу диапазона',
+  'action.timelapse.recordToggle': 'Переключить запись ролика',
+  'action.timelapse.screenshot': 'Сделать скриншот таймлапса',
+  'action.timelapse.settings': 'Открыть настройки таймлапса',
+  'action.timelapse.fitNetwork': 'Вписать сеть в холст',
+  'action.timelapse.toggleHideInactive': 'Скрывать или показать неактуальные мысли',
+  'action.timelapse.toggleShowDiary': 'Показывать или скрыть дневниковые записи',
 
   // ------------------------------------------------------------------------
   // Литералы экранов, панелей и меню (задача 3c9f23dc)

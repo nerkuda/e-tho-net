@@ -93,7 +93,7 @@ import { iconButton, uiButton } from '../../lib/ui/button.js';
 import { emptyState, errorState, loadingState } from '../../lib/ui/empty-state.js';
 import { fieldInput } from '../../lib/ui/field.js';
 import { svgIcon } from '../../lib/ui/icon.js';
-import { declarePanel } from '../../lib/ui/panel-nav.js';
+import { declarePanel, registerFilterPanelsControl } from '../../lib/ui/panel-nav.js';
 import { menuAction } from '../../lib/menu.js';
 import {
   saveBinaryResultFailure,
@@ -222,6 +222,24 @@ interface TimelapseScreenHandle {
   focusSearch(): boolean;
   /** Свободный ввод (волна 22): заменить запрос нажатым символом. */
   typeIntoSearch(text: string): boolean;
+  /** Волна 23: перемотка к границе диапазона (`timelapse.jumpStart`/`jumpEnd`). */
+  canJumpEdge(): boolean;
+  jumpToEdge(edge: 'start' | 'end'): boolean;
+  /** Волна 23: переключатель записи ролика (`timelapse.recordToggle`). */
+  canToggleRecord(): boolean;
+  toggleRecord(): boolean;
+  /** Волна 23: скриншот (`timelapse.screenshot`). */
+  canScreenshot(): boolean;
+  screenshot(): boolean;
+  /** Волна 23: настройки таймлапса (`timelapse.settings`). */
+  settingsAvailable(): boolean;
+  openSettings(): boolean;
+  /** Волна 23: «Вписать сеть» (`timelapse.fitNetwork`). */
+  canFit(): boolean;
+  fitNetwork(): boolean;
+  /** Волна 23: тогглы настроек (`timelapse.toggleHideInactive`/`toggleShowDiary`). */
+  toggleHideInactive(): boolean;
+  toggleShowDiary(): boolean;
   teardown(): void;
 }
 
@@ -298,6 +316,69 @@ export function focusTimelapseSearch(): boolean {
  */
 export function typeIntoTimelapseSearch(text: string): boolean {
   return activeScreen?.typeIntoSearch(text) ?? false;
+}
+
+/**
+ * Доступна ли перемотка к границе диапазона (волна 23, ошибка 909ebbf3):
+ * история загружена и диапазон есть — те же условия, что у кнопок полосы.
+ */
+export function timelapseJumpAvailable(): boolean {
+  return activeScreen?.canJumpEdge() ?? false;
+}
+
+/** Перемотка к началу/концу диапазона — делегаты `timelapse.jumpStart`/`jumpEnd`. */
+export function jumpTimelapseToEdge(edge: 'start' | 'end'): boolean {
+  return activeScreen?.jumpToEdge(edge) ?? false;
+}
+
+/** Доступен ли переключатель записи ролика — `timelapse.recordToggle`. */
+export function timelapseRecordAvailable(): boolean {
+  return activeScreen?.canToggleRecord() ?? false;
+}
+
+/** Переключатель записи ролика — делегат `timelapse.recordToggle`. */
+export function toggleTimelapseRecord(): boolean {
+  return activeScreen?.toggleRecord() ?? false;
+}
+
+/** Доступен ли скриншот — `timelapse.screenshot`. */
+export function timelapseScreenshotAvailable(): boolean {
+  return activeScreen?.canScreenshot() ?? false;
+}
+
+/** Скриншот таймлапса — делегат `timelapse.screenshot`. */
+export function takeTimelapseScreenshot(): boolean {
+  return activeScreen?.screenshot() ?? false;
+}
+
+/** Доступны ли настройки таймлапса — `timelapse.settings`. */
+export function timelapseSettingsAvailable(): boolean {
+  return activeScreen?.settingsAvailable() ?? false;
+}
+
+/** Диалог «Настройки таймлапса» — делегат `timelapse.settings`. */
+export function openTimelapseSettings(): boolean {
+  return activeScreen?.openSettings() ?? false;
+}
+
+/** Доступно ли «Вписать сеть» — `timelapse.fitNetwork`. */
+export function timelapseFitAvailable(): boolean {
+  return activeScreen?.canFit() ?? false;
+}
+
+/** «Вписать сеть» — делегат `timelapse.fitNetwork`. */
+export function fitTimelapseNetwork(): boolean {
+  return activeScreen?.fitNetwork() ?? false;
+}
+
+/** Тоггл «Скрывать неактуальные мысли» — делегат `timelapse.toggleHideInactive`. */
+export function toggleTimelapseHideInactive(): boolean {
+  return activeScreen?.toggleHideInactive() ?? false;
+}
+
+/** Тоггл «Показывать дневниковые записи» — делегат `timelapse.toggleShowDiary`. */
+export function toggleTimelapseShowDiary(): boolean {
+  return activeScreen?.toggleShowDiary() ?? false;
 }
 
 /** Хуки сценария скриншота — тестовые подмены боевых зависимостей экрана. */
@@ -422,7 +503,8 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
 
   const canvasArea = div('timelapse-canvas-area');
   // Центральная область вида — заглушка/подсказка (волна 3) и холст движка
-  // (волна 4); корень панели `screen.timelapse` (`guard-screen-panels`).
+  // (волна 4); корень панели `screen.timelapse` (`guard-screen-panels`) —
+  // сама область `canvasArea` (волна 23), заглушка `canvasRoot` — потомок.
   const canvasRoot = div('canvas-empty');
   // Единственное уведомление в области движка — не удалось запустить
   // (ревизия 24.12.2026 по приёмке заказчика; движок Canvas 2D): о
@@ -667,14 +749,6 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   };
   searchInput.addEventListener('input', onSearchInput);
 
-  // Экранная панель F6-обхода (`screen.timelapse`).
-  const screenPanel = declarePanel({
-    id: 'screen.timelapse',
-    labelKey: 'panel.timelapse',
-    root: canvasRoot,
-    caretContainerId: null,
-  });
-
   // Панель условий отбора (волна 7): тот же каркас и классы, что у «Структур
   // мыслей» (`st-filter` + `fp-panel`/`fp-splitter`, слева, ширина 300 px и
   // перетаскивание 230–420). Холст движка лежит абсолютом на всю область и
@@ -700,6 +774,65 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       syncFilterToggle();
       syncAttrs();
     },
+  });
+
+  // Панели F6 вида «Таймлапс» (волна 23, ошибка 909ebbf3, требование
+  // a78dabe1): плоский список, порядок объявления = порядок обхода F6 —
+  // тулбар → холст → фильтры → лента дневниковых записей → полоса времени.
+  const toolbarPanel = declarePanel({
+    id: 'screen.timelapse.toolbar',
+    labelKey: 'panel.timelapse.toolbar',
+    root: toolbar,
+    caretContainerId: null,
+    firstFocusable: () => searchInput,
+  });
+  // Холст — центральная панель вида: корень — видимая обёртка области холста
+  // (`canvasArea`), заглушка `canvasRoot` остаётся потомком и скрывается
+  // классом `.hidden`; вход — фокус-стоп движка (`tabIndex=0`, `.timelapse-canvas`).
+  const screenPanel = declarePanel({
+    id: 'screen.timelapse',
+    labelKey: 'panel.timelapse',
+    root: canvasArea,
+    caretContainerId: null,
+    firstFocusable: () => engine?.root ?? null,
+  });
+  // Панель отборов — по образцу «Структур мыслей»: подпись `panel.filters`,
+  // скрытие по `fp-hidden` каркаса; скрытая из обхода выпадает.
+  const filtersPanel = declarePanel({
+    id: 'screen.timelapse.filters',
+    labelKey: 'panel.filters',
+    root: filterPanel.root,
+    caretContainerId: null,
+    isHidden: () => canvasArea.classList.contains('fp-hidden'),
+  });
+  // Лента дневниковых записей: корень — корень ленты, скрытая (опция
+  // выключена, нет записей или история не готова) выпадает из обхода; вход —
+  // первый чип (нативная кнопка).
+  const diaryPanel = declarePanel({
+    id: 'screen.timelapse.diary',
+    labelKey: 'panel.timelapse.diary',
+    root: diaryStrip.root,
+    caretContainerId: null,
+    isHidden: () => diaryStrip.root.hidden,
+    firstFocusable: () => diaryStrip.root.querySelector<HTMLElement>('.diarystrip-chip'),
+  });
+  // Полоса времени: корень — корень полосы, вход — ползунок.
+  const timelinePanel = declarePanel({
+    id: 'screen.timelapse.timeline',
+    labelKey: 'panel.timelapse.timeline',
+    root: strip.root,
+    caretContainerId: null,
+    firstFocusable: () => strip.slider,
+  });
+  // Ctrl+Shift+O — прыжок в панель отборов (волна 23): скрытую панель каркас
+  // показывает, вход исполняет `jumpToPanel` (эквивалент F6+Enter).
+  const releaseFiltersControl = registerFilterPanelsControl({
+    isAvailable: () => store.state.activeView === 'timelapse',
+    show: () => {
+      filterFrame?.setHidden(false);
+      return true;
+    },
+    panelId: () => 'screen.timelapse.filters',
   });
 
   // --- Синхронизация DOM ---------------------------------------------------
@@ -1745,26 +1878,82 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     syncAttrs();
   }
 
-  function openSettings(): void {
+  /** Текущие настройки экрана одним снимком — вход диалога и тогглов (волна 23). */
+  function currentSettings(): TimelapseSettings {
+    return {
+      scale,
+      speedDaysPerSec: saved.speedDaysPerSec,
+      quality: saved.quality,
+      linkFilter: saved.linkFilter,
+      period: saved.period,
+      hideInactive: saved.hideInactive,
+      showDiary: saved.showDiary,
+      minNameWidthPx: saved.minNameWidthPx,
+      maxNameWidthPx: saved.maxNameWidthPx,
+    };
+  }
+
+  function openSettings(): boolean {
     const networkId = store.state.networkId;
-    if (networkId === null) return;
+    if (networkId === null) return false;
     openTimelapseSettingsDialog({
       networkId,
-      settings: {
-        scale,
-        speedDaysPerSec: saved.speedDaysPerSec,
-        quality: saved.quality,
-        linkFilter: saved.linkFilter,
-        period: saved.period,
-        hideInactive: saved.hideInactive,
-        showDiary: saved.showDiary,
-        minNameWidthPx: saved.minNameWidthPx,
-        maxNameWidthPx: saved.maxNameWidthPx,
-      },
+      settings: currentSettings(),
       onApply: (next) => {
         applySettings(next);
       },
     });
+    return true;
+  }
+
+  /** Перемотка к границе диапазона — делегат команд `timelapse.jumpStart`/`jumpEnd`. */
+  function jumpEdge(edge: 'start' | 'end'): boolean {
+    if (!canExport()) return false;
+    strip.jumpToEdge(edge);
+    return true;
+  }
+
+  /** Переключатель записи ролика — делегат команды `timelapse.recordToggle`. */
+  function toggleRecord(): boolean {
+    if (!canArmRecord()) return false;
+    handleRecordToggle(!(recordingSession !== null || recordArmed));
+    return true;
+  }
+
+  /** Скриншот — делегат команды `timelapse.screenshot` (тот же путь, что кнопка). */
+  function screenshotCommand(): boolean {
+    if (!canTakeScreenshot()) return false;
+    void takeScreenshot();
+    return true;
+  }
+
+  /** «Вписать сеть» — делегат команды `timelapse.fitNetwork` (как кнопка). */
+  function fitNetworkCommand(): boolean {
+    if (!canFitNetwork() || engine === null) return false;
+    engine.fitNetwork();
+    return true;
+  }
+
+  /**
+   * Тоггл «Скрывать неактуальные мысли» (волна 23, `Ctrl+Alt+H`): инверсия
+   * настройки тем же путём, что диалог настроек (`applySettings`: пересчёт
+   * диапазона, движок, `persistState('now')`).
+   */
+  function toggleHideInactive(): boolean {
+    if (destroyed || store.state.networkId === null) return false;
+    applySettings({ ...currentSettings(), hideInactive: !saved.hideInactive });
+    return true;
+  }
+
+  /**
+   * Тоггл «Показывать дневниковые записи» (волна 23, `Ctrl+Alt+D`): инверсия
+   * настройки тем же путём, что диалог настроек (включая `ensureDiaryLabels`
+   * для включения опции).
+   */
+  function toggleShowDiary(): boolean {
+    if (destroyed || store.state.networkId === null) return false;
+    applySettings({ ...currentSettings(), showDiary: !saved.showDiary });
+    return true;
   }
 
   function applySettings(next: TimelapseSettings): void {
@@ -2142,6 +2331,18 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     stopPlayback: stopPlaybackInternal,
     focusSearch,
     typeIntoSearch,
+    canJumpEdge: canExport,
+    jumpToEdge: jumpEdge,
+    canToggleRecord: canArmRecord,
+    toggleRecord,
+    canScreenshot: canTakeScreenshot,
+    screenshot: screenshotCommand,
+    settingsAvailable: () => store.state.networkId !== null,
+    openSettings,
+    canFit: canFitNetwork,
+    fitNetwork: fitNetworkCommand,
+    toggleHideInactive,
+    toggleShowDiary,
     teardown: () => {
       if (destroyed) return;
       flushPersist();
@@ -2184,7 +2385,12 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       filterFrame = null;
       filterPanel?.destroy();
       filterPanel = null;
+      releaseFiltersControl();
+      toolbarPanel.remove();
       screenPanel.remove();
+      filtersPanel.remove();
+      diaryPanel.remove();
+      timelinePanel.remove();
       view.remove();
       if (activeScreen === handle) activeScreen = null;
     },

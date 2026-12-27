@@ -1182,6 +1182,8 @@ export const en = {
   'shortcutEditor.group.chronicle': 'Diary',
   /** Events group (task d08bb4b0). */
   'shortcutEditor.group.activity': 'Events',
+  /** Timelapse group (wave 23, issue 909ebbf3). */
+  'shortcutEditor.group.timelapse': 'Timelapse',
   /** Group «editor commands» (требование 1a4dbd86, задача d4286655). */
   'shortcutEditor.group.editor': 'Editor commands',
   /** Подписи строк вкладок: «Tab N»; реестр и палитра остаются на «контейнере». */
@@ -3158,6 +3160,10 @@ export const en = {
   'panel.publicationsReader': 'Publication reading',
   'panel.activity': 'Activity',
   'panel.filters': 'Filters',
+  // Timelapse view parts (wave 23, issue 909ebbf3).
+  'panel.timelapse.toolbar': 'Timelapse toolbar',
+  'panel.timelapse.diary': 'Diary entries strip',
+  'panel.timelapse.timeline': 'Time strip',
   // «Timelapse» view (task f94af44b, wave 1 of techn. project aa432b2b; wave 3 —
   // task 17938f0d: time strip, settings, search, Start/Stop).
   'timelapse.stub.title': 'Network timelapse',
@@ -3235,6 +3241,14 @@ export const en = {
   'timelapse.export.recordStartFailed': 'Could not start video recording',
   'timelapse.export.recordFailed': 'Could not record the video',
   'action.timelapse.play': 'Timelapse start/stop',
+  'action.timelapse.jumpStart': 'Jump to range start',
+  'action.timelapse.jumpEnd': 'Jump to range end',
+  'action.timelapse.recordToggle': 'Toggle video recording',
+  'action.timelapse.screenshot': 'Take timelapse screenshot',
+  'action.timelapse.settings': 'Open timelapse settings',
+  'action.timelapse.fitNetwork': 'Fit network to canvas',
+  'action.timelapse.toggleHideInactive': 'Hide or show inactive thoughts',
+  'action.timelapse.toggleShowDiary': 'Show or hide diary entries',
 
   // ------------------------------------------------------------------------
   // Литералы экранов, панелей и меню (задача 3c9f23dc)
