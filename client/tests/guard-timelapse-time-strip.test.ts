@@ -2624,7 +2624,7 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
   {
     name: 'линии включения: assertNonEmptyLines проверяет все линии',
     pattern:
-      /function assertNonEmptyLines\(\): void \{[\s\S]*?EXPECTED_STRIP_CLASSES\.length > 0[\s\S]*?EXPECTED_SETTINGS_CLASSES\.length > 0[\s\S]*?HIDDEN_TOGGLE_CLASSES\.length > 0[\s\S]*?TIMELAPSE_REQUIREMENT_CONSTANTS\.length > 0[\s\S]*?TIMELAPSE_LOCALE_FILES\.length > 0[\s\S]*?TIMELAPSE_REQUIRED_LOCALE_KEYS\.length > 0[\s\S]*?TIMELAPSE_ABSENT_LOCALE_KEYS\.length > 0[\s\S]*?SCREEN_WIRING_CHECKS\.length > 0[\s\S]*?SETTINGS_FACADE_CHECKS\.length > 0[\s\S]*?SETTINGS_CSS_CHECKS\.length > 0[\s\S]*?SINGLE_ROW_CHECKS\.length > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0/,
+      /function assertNonEmptyLines\(\): void \{[\s\S]*?EXPECTED_STRIP_CLASSES\.length > 0[\s\S]*?EXPECTED_SETTINGS_CLASSES\.length > 0[\s\S]*?HIDDEN_TOGGLE_CLASSES\.length > 0[\s\S]*?TIMELAPSE_REQUIREMENT_CONSTANTS\.length > 0[\s\S]*?TIMELAPSE_LOCALE_FILES\.length > 0[\s\S]*?TIMELAPSE_REQUIRED_LOCALE_KEYS\.length > 0[\s\S]*?TIMELAPSE_ABSENT_LOCALE_KEYS\.length > 0[\s\S]*?TIMELAPSE_PLURAL_FORMS\.length > 0[\s\S]*?SCREEN_WIRING_CHECKS\.length > 0[\s\S]*?SETTINGS_FACADE_CHECKS\.length > 0[\s\S]*?SETTINGS_CSS_CHECKS\.length > 0[\s\S]*?FILTER_PANEL_CHECKS\.length > 0[\s\S]*?SINGLE_ROW_CHECKS\.length > 0[\s\S]*?EXPECTED_DIARY_CLASSES\.length > 0[\s\S]*?DIARY_SCREEN_CHECKS\.length > 0[\s\S]*?DIARY_MODULE_CHECKS\.length > 0[\s\S]*?DIARY_CSS_CHECKS\.length > 0[\s\S]*?DIARY_MODEL_CHECKS\.length > 0[\s\S]*?DIARY_STATE_CHECKS\.length > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0/,
     reason: 'проверка непустоты линий включения ослаблена или снята',
   },
   {
@@ -3042,7 +3042,7 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '4f877555eba1b833';
+const SELF_SOURCE_SKELETON_HASH = '607849c9ae30e853';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: '6337efa6f0ff1076' },
