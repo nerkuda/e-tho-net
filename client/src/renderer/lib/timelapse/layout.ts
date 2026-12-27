@@ -628,30 +628,12 @@ export const CLOUD_NAME_LAYOUT_DEBOUNCE_MS = 150;
 
 /**
  * Запас стабильности для включения подавленного имени, CSS px (волна 16,
- * ревизия 12): ранее подавленное (или новое) имя включается только тогда,
- * когда его прямоугольник не пересекает уже размещённые с запасом `marginPx`.
- * Показанное имя держится в прежнем месте, пока перекрытие с прямоугольником
- * более приоритетного имени не глубже допуска `CLOUD_NAME_LAYOUT_TOLERANCE_PX`;
- * в покое и на жесте допуск снимается (точная раскладка без перекрытий).
+ * ревизия 12): ранее подавленное (или новое) имя включается, только если его
+ * прямоугольник, расширенный на этот запас со всех сторон, строго не пересекает
+ * уже размещённые имена. Запас не участвует в проверке перекрытий: размещённые
+ * прямоугольники всегда без запаса, перекрытий нет по построению.
  */
-export const CLOUD_NAME_LAYOUT_MARGIN_PX = 2;
-
-/**
- * Допуск перекрытия при удержании ранее размещённого имени, CSS px (волна 16,
- * ревизия 12): имя держится в прежнем месте, пока прямоугольник не наезжает
- * на имя высшего приоритета глубже допуска. Допуск гасит дрожание раскладки
- * от малых сдвигов узлов; точная раскладка и включение подавленных имён
- * остаются без перекрытий (допуск 0).
- */
-export const CLOUD_NAME_LAYOUT_TOLERANCE_PX = 13;
-
-/** Перекрытие прямоугольников глубже допуска по обеим осям (CSS px). */
-function cloudNameRectsConflict(a: CloudNameRect, b: CloudNameRect, tolerancePx: number): boolean {
-  const tolerance = Number.isFinite(tolerancePx) && tolerancePx > 0 ? tolerancePx : 0;
-  const overlapX = Math.min(a.left + a.width, b.left + b.width) - Math.max(a.left, b.left);
-  const overlapY = Math.min(a.top + a.height, b.top + b.height) - Math.max(a.top, b.top);
-  return overlapX > tolerance && overlapY > tolerance;
-}
+export const CLOUD_NAME_LAYOUT_MARGIN_PX = 12;
 
 /**
  * Снимок геометрии кандидатов кадра (волна 16, ревизия 12): плоский массив
@@ -691,8 +673,6 @@ export interface CloudNameStabilizeInput extends CloudNameLayoutInput {
   previous: ReadonlyMap<string, CloudNameLayoutEntry> | null;
   /** Запас включения подавленного имени, CSS px; по умолчанию `CLOUD_NAME_LAYOUT_MARGIN_PX`. */
   marginPx?: number;
-  /** Допуск перекрытия при удержании показанного имени, CSS px; по умолчанию `CLOUD_NAME_LAYOUT_TOLERANCE_PX`. */
-  tolerancePx?: number;
 }
 
 /** Прямоугольник с отступом-запасом со всех сторон (CSS px). */
@@ -706,55 +686,58 @@ function cloudNameRectWithMargin(rect: CloudNameRect, marginPx: number): CloudNa
   };
 }
 
+/** Нормализованные параметры раскладки имени (высота, зазор, порог ширины). */
+function cloudNameLayoutParams(input: CloudNameLayoutInput): {
+  nameHeight: number;
+  gapPx: number;
+  minWidth: number;
+} {
+  return {
+    nameHeight:
+      Number.isFinite(input.nameHeight) && input.nameHeight > 0
+        ? input.nameHeight
+        : CLOUD_NAME_HEIGHT_PX,
+    gapPx: Number.isFinite(input.gapPx) && input.gapPx >= 0 ? input.gapPx : CLOUD_NAME_GAP_PX,
+    minWidth: Number.isFinite(input.minNameWidthPx) && input.minNameWidthPx > 0 ? input.minNameWidthPx : 0,
+  };
+}
+
 /**
  * Стабильная раскладка имён по предыдущему пересчёту (волна 16, ревизия 12):
- * адаптерная гистерезисная надстройка над точной `layoutCloudNames`, которая
+ * чистая гистерезисная надстройка над точной `layoutCloudNames`, которая
  * остаётся детерминированной и точной для экспорта и при первом пересчёте.
  *
- * Правила:
- *  - «всегда с именем» и не прошедшие правила (размер, неактивность, режим)
- *    берутся из точной раскладки без изменений;
- *  - прочие кандидаты рассматриваются по убыванию веса (`cloudNameOrder`);
- *  - ранее показанное имя сохраняет своё место (`above`/`below`), пока его
- *    прямоугольник не конфликтует (перекрытие глубже `tolerancePx` по обеим
- *    осям) с уже размещёнными именами высшего приоритета; при конфликте
- *    пробуется другое место со строгим пересечением, иначе `collision`;
- *  - ранее подавленное (или новое) имя включается только с запасом `marginPx`
- *    от уже размещённых имён (сначала `above`, затем `below`, строгое
- *    пересечение расширенного прямоугольника);
- *  - допуск `tolerancePx` действует только на удержание показанных имён (по
- *    умолчанию `CLOUD_NAME_LAYOUT_TOLERANCE_PX`, 0 — строгие перекрытия);
- *  - внутренний `allowFresh` (из адаптера) запрещает включение новых имён в
- *    движении без жеста: они остаются `collision`, не занимая места.
+ * Конструкция (арбитраж 27.12.2026, ревизия 12):
+ *  - перекрытий нет никогда: единственный предикат конфликта — строгое
+ *    пересечение прямоугольников `cloudNameRectsOverlap` (касание сторон —
+ *    не пересечение); допуска на перекрытие нет ни в удержании, ни во
+ *    включении, ни в покое, ни в движении;
+ *  - один проход по весу (`cloudNameOrder`): «всегда с именем» первыми, их
+ *    прямоугольники заняты (перекрытия внутри «всегда» допустимы); далее все
+ *    прочие кандидаты в порядке точной раскладки, без деления на «ранее
+ *    показанные» и «новые»; при конфликте уступает более лёгкий;
+ *  - гистерезис — только асимметрией запаса: ранее показанное имя сохраняет
+ *    прежнюю сторону (`above`/`below`), если его прямоугольник строго не
+ *    пересекает уже размещённые; иначе пробует другую сторону (строгое
+ *    пересечение); иначе `collision`. Ранее подавленное или новое имя
+ *    включается, только если его прямоугольник, расширенный на запас
+ *    `marginPx` со всех сторон, строго не пересекает уже размещённые;
+ *    размещённый прямоугольник всегда берётся без запаса;
+ *  - не прошедшие правила (размер, неактивность, режим, видимость) берутся
+ *    из точной раскладки без изменений;
+ *  - `previous = null` возвращает точную раскладку.
  */
 export function stabilizeCloudNameLayout(
   input: CloudNameStabilizeInput,
 ): Map<string, CloudNameLayoutEntry> {
-  return runCloudNameStabilization(input, null);
-}
-
-/** Внутренняя стабилизация с разрешением включения новых имён (null — все). */
-function runCloudNameStabilization(
-  input: CloudNameStabilizeInput,
-  allowFresh: ReadonlySet<string> | null,
-): Map<string, CloudNameLayoutEntry> {
   const exact = layoutCloudNames(input);
   const previous = input.previous;
   if (previous === null || input.cloudMode !== 'clouds') return exact;
-  const nameHeight =
-    Number.isFinite(input.nameHeight) && input.nameHeight > 0
-      ? input.nameHeight
-      : CLOUD_NAME_HEIGHT_PX;
-  const gapPx =
-    Number.isFinite(input.gapPx) && input.gapPx >= 0 ? input.gapPx : CLOUD_NAME_GAP_PX;
+  const { nameHeight, gapPx } = cloudNameLayoutParams(input);
   const marginPx =
     input.marginPx !== undefined && Number.isFinite(input.marginPx) && input.marginPx >= 0
       ? input.marginPx
       : CLOUD_NAME_LAYOUT_MARGIN_PX;
-  const tolerancePx =
-    input.tolerancePx !== undefined && Number.isFinite(input.tolerancePx) && input.tolerancePx >= 0
-      ? input.tolerancePx
-      : CLOUD_NAME_LAYOUT_TOLERANCE_PX;
 
   const result = new Map<string, CloudNameLayoutEntry>();
   for (const c of input.candidates) {
@@ -783,60 +766,41 @@ function runCloudNameStabilization(
   }
 
   colliding.sort(cloudNameOrder);
-  const prevPlacementOf = (c: CloudNameCandidate): 'above' | 'below' | null => {
+  for (const c of colliding) {
     const prev = previous.get(c.id);
-    return prev !== undefined && prev.shown && (prev.placement === 'above' || prev.placement === 'below')
-      ? prev.placement
-      : null;
-  };
-  // Два прохода (ревизия 12): сначала удерживаются ранее показанные имена,
-  // затем включаются ранее подавленные. Новый кандидат не отбирает место у
-  // уже показанного (даже более низкого приоритета): он включается только с
-  // запасом свободного места от всех размещённых. Это исключает «мигание»
-  // пары «новый включился — старый выпал — новый включился».
-  const kept = colliding.filter((c) => prevPlacementOf(c) !== null);
-  const fresh = colliding.filter((c) => prevPlacementOf(c) === null);
-  for (const c of kept) {
-    const prevPlacement = prevPlacementOf(c);
-    if (prevPlacement === null) continue;
+    const prevPlacement =
+      prev !== undefined &&
+      prev.shown &&
+      (prev.placement === 'above' || prev.placement === 'below')
+        ? prev.placement
+        : null;
     let placement: 'above' | 'below' | null = null;
     let rect: CloudNameRect | null = null;
-    const keptRect = cloudNameRect(c, prevPlacement, nameHeight, gapPx);
-    if (!occupied.some((other) => cloudNameRectsConflict(other, keptRect, tolerancePx))) {
-      placement = prevPlacement;
-      rect = keptRect;
+    if (prevPlacement !== null) {
+      const keptRect = cloudNameRect(c, prevPlacement, nameHeight, gapPx);
+      if (!occupied.some((other) => cloudNameRectsOverlap(other, keptRect))) {
+        placement = prevPlacement;
+        rect = keptRect;
+      } else {
+        const alternative = prevPlacement === 'above' ? 'below' : 'above';
+        const candidateRect = cloudNameRect(c, alternative, nameHeight, gapPx);
+        if (!occupied.some((other) => cloudNameRectsOverlap(other, candidateRect))) {
+          placement = alternative;
+          rect = candidateRect;
+        }
+      }
     } else {
-      const alternative = prevPlacement === 'above' ? 'below' : 'above';
-      const candidateRect = cloudNameRect(c, alternative, nameHeight, gapPx);
-      if (!occupied.some((other) => cloudNameRectsOverlap(other, candidateRect))) {
-        placement = alternative;
-        rect = candidateRect;
+      for (const p of ['above', 'below'] as const) {
+        const candidateRect = cloudNameRect(c, p, nameHeight, gapPx);
+        const withMargin = cloudNameRectWithMargin(candidateRect, marginPx);
+        if (!occupied.some((other) => cloudNameRectsOverlap(other, withMargin))) {
+          placement = p;
+          rect = candidateRect;
+          break;
+        }
       }
     }
     if (placement !== null && rect !== null) {
-      occupied.push(rect);
-      result.set(c.id, { shown: true, placement, reason: null });
-    } else {
-      result.set(c.id, { shown: false, placement: 'none', reason: 'collision' });
-    }
-  }
-  for (const c of fresh) {
-    let placement: 'above' | 'below' | null = null;
-    let rect: CloudNameRect | null = null;
-    for (const p of ['above', 'below'] as const) {
-      const candidateRect = cloudNameRect(c, p, nameHeight, gapPx);
-      const withMargin = cloudNameRectWithMargin(candidateRect, marginPx);
-      if (!occupied.some((other) => cloudNameRectsOverlap(other, withMargin))) {
-        placement = p;
-        rect = candidateRect;
-        break;
-      }
-    }
-    if (placement !== null && rect !== null) {
-      if (allowFresh !== null && !allowFresh.has(c.id)) {
-        result.set(c.id, { shown: false, placement: 'none', reason: 'collision' });
-        continue;
-      }
       occupied.push(rect);
       result.set(c.id, { shown: true, placement, reason: null });
     } else {
@@ -844,6 +808,57 @@ function runCloudNameStabilization(
     }
   }
   return result;
+}
+
+/**
+ * Действует ли ещё предыдущая раскладка на текущих кандидатах (ревизия 12):
+ * каждая показанная запись соответствует пригодному кандидату, «всегда»
+ * стоит сверху, а среди размещённых имён нет ни одной пары со строгим
+ * пересечением (кроме пар «всегда»–«всегда»). Проверяется на каждом кадре
+ * дебаунса, чтобы движение узлов между пересчётами не оставляло видимых
+ * перекрытий.
+ */
+function cloudNameLayoutStillValid(
+  layout: ReadonlyMap<string, CloudNameLayoutEntry>,
+  input: CloudNameLayoutInput,
+): boolean {
+  const { nameHeight, gapPx, minWidth } = cloudNameLayoutParams(input);
+  if (input.cloudMode !== 'clouds') {
+    for (const entry of layout.values()) {
+      if (entry.shown) return false;
+    }
+    return true;
+  }
+  const byId = new Map<string, CloudNameCandidate>();
+  for (const c of input.candidates) byId.set(c.id, c);
+  const placed: Array<{ rect: CloudNameRect; always: boolean }> = [];
+  for (const [id, entry] of layout) {
+    if (!entry.shown) continue;
+    const c = byId.get(id);
+    if (c === undefined) return false;
+    if (!c.inView || !c.hasTitle || !(c.nameWidth > 0)) return false;
+    if (!Number.isFinite(c.detail) || c.detail >= 0.99) return false;
+    const isAlways = cloudNameAlways(c, input.selectionActive);
+    if (!isAlways && c.inactive) return false;
+    if (!isAlways && !(c.screenWidth >= minWidth)) return false;
+    if (isAlways) {
+      if (entry.placement !== 'above') return false;
+      placed.push({ rect: cloudNameRect(c, 'above', nameHeight, gapPx), always: true });
+    } else {
+      const placement = entry.placement;
+      if (placement !== 'above' && placement !== 'below') return false;
+      placed.push({ rect: cloudNameRect(c, placement, nameHeight, gapPx), always: false });
+    }
+  }
+  for (let i = 0; i < placed.length; i += 1) {
+    const a = placed[i]!;
+    for (let j = i + 1; j < placed.length; j += 1) {
+      const b = placed[j]!;
+      if (a.always && b.always) continue;
+      if (cloudNameRectsOverlap(a.rect, b.rect)) return false;
+    }
+  }
+  return true;
 }
 
 /** Контекст кадра для адаптера стабильной раскладки имён (волна 16, ревизия 12). */
@@ -866,14 +881,14 @@ export interface CloudNameLayoutAdapterContext {
 
 /** Состояние адаптера стабильной раскладки имён между кадрами (волна 16, ревизия 12). */
 export interface CloudNameLayoutAdapterState {
-  /** Раскладка последнего пересчёта (стабилизированная). */
+  /** Раскладка последнего пересчёта (стабилизированная или точная). */
   readonly layout: Map<string, CloudNameLayoutEntry>;
   /** Момент последнего пересчёта, мс (монотонное время кадра). */
   readonly updatedAtMs: number;
-  /** Снимок геометрии кандидатов предыдущего вызова адаптера. */
+  /** Снимок геометрии кандидатов предыдущего пересчёта. */
   readonly geometry: Float32Array;
-  /** Последний пересчёт применял допуск перекрытия (раскладка ещё движется). */
-  readonly overlapToleranceActive: boolean;
+  /** Последний пересчёт применял гистерезис (нужен финальный точный кадр покоя). */
+  readonly hysteresisActive: boolean;
   readonly cameraX: number;
   readonly cameraY: number;
   readonly scale: number;
@@ -886,19 +901,49 @@ export interface CloudNameLayoutAdapterState {
   readonly maxNameWidthPx: number;
 }
 
+/** Собрать состояние адаптера стабильной раскладки имён. */
+function makeCloudNameLayoutAdapterState(
+  layout: Map<string, CloudNameLayoutEntry>,
+  geometry: Float32Array,
+  hysteresisActive: boolean,
+  updatedAtMs: number,
+  context: CloudNameLayoutAdapterContext,
+  input: CloudNameLayoutInput,
+): CloudNameLayoutAdapterState {
+  return {
+    layout,
+    updatedAtMs,
+    geometry,
+    hysteresisActive,
+    cameraX: context.cameraX,
+    cameraY: context.cameraY,
+    scale: context.scale,
+    hoveredId: context.hoveredId,
+    openId: context.openId,
+    dragActive: context.dragActive,
+    cloudMode: input.cloudMode,
+    minNameWidthPx: input.minNameWidthPx,
+    selectionActive: input.selectionActive,
+    maxNameWidthPx: context.maxNameWidthPx,
+  };
+}
+
 /**
  * Кадр адаптера стабильной раскладки имён (волна 16, ревизия 12): дебаунс
  * 150 мс без жеста, немедленный пересчёт при жесте (драг, колесо/изменение
  * камеры, наведение) и смене состояния раскладки (настройки, отбор, открытая
- * мысль, режим облачков); при пересчёте — гистерезис `stabilizeCloudNameLayout`
- * по предыдущей раскладке. Чистая функция: время и контекст передаёт вызывающий.
- * Пока пересчёт не положен, возвращается ровно предыдущее состояние (та же
- * раскладка), чтобы кадр не менял имена без причины. В движении без жеста
- * (сдвиг геометрии больше `CLOUD_NAME_LAYOUT_MOTION_EPS_PX`) действует допуск
- * перекрытия `CLOUD_NAME_LAYOUT_TOLERANCE_PX` и новые имена не включаются;
- * в покое и на жесте допуск 0 и подавленные включаются с запасом. Флаг
- * `overlapToleranceActive` сообщает движку, что после окна дебаунса нужен
- * финальный кадр покоя (перерисовка снимает допуск).
+ * мысль, режим облачков). При пересчёте — гистерезис
+ * `stabilizeCloudNameLayout` по предыдущей раскладке (один проход по весу,
+ * гистерезис только запасом, без допуска перекрытия). Чистая функция: время и
+ * контекст передаёт вызывающий.
+ *
+ * Внутри окна дебаунса без жеста возвращается ровно предыдущее состояние, пока
+ * предыдущая раскладка остаётся неперекрывающейся на текущей геометрии; если
+ * узлы сдвинулись и дали строгое пересечение показанных имён, раскладка
+ * пересчитывается немедленно. В покое (сдвиг геометрии не больше
+ * `CLOUD_NAME_LAYOUT_MOTION_EPS_PX` после окна дебаунса) выдаётся точная
+ * `layoutCloudNames` без гистерезиса. Флаг `hysteresisActive` сообщает
+ * движку, что после окна дебаунса нужен финальный точный кадр покоя.
  */
 export function advanceCloudNameLayout(
   previous: CloudNameLayoutAdapterState | null,
@@ -908,23 +953,14 @@ export function advanceCloudNameLayout(
 ): CloudNameLayoutAdapterState {
   const geometry = cloudNameGeometry(input.candidates);
   if (previous === null) {
-    const layout = stabilizeCloudNameLayout({ ...input, previous: null });
-    return {
-      layout,
-      updatedAtMs: nowMs,
+    return makeCloudNameLayoutAdapterState(
+      layoutCloudNames(input),
       geometry,
-      overlapToleranceActive: false,
-      cameraX: context.cameraX,
-      cameraY: context.cameraY,
-      scale: context.scale,
-      hoveredId: context.hoveredId,
-      openId: context.openId,
-      dragActive: context.dragActive,
-      cloudMode: input.cloudMode,
-      minNameWidthPx: input.minNameWidthPx,
-      selectionActive: input.selectionActive,
-      maxNameWidthPx: context.maxNameWidthPx,
-    };
+      false,
+      nowMs,
+      context,
+      input,
+    );
   }
   const gesture = context.dragActive;
   const immediate =
@@ -944,39 +980,45 @@ export function advanceCloudNameLayout(
     nowMs >= previous.updatedAtMs &&
     nowMs - previous.updatedAtMs < CLOUD_NAME_LAYOUT_DEBOUNCE_MS
   ) {
-    return previous;
-  }
-  const moving = cloudNameGeometryShift(previous.geometry, geometry) > CLOUD_NAME_LAYOUT_MOTION_EPS_PX;
-  const tolerancePx = immediate || !moving ? 0 : CLOUD_NAME_LAYOUT_TOLERANCE_PX;
-  // Пока раскладка движется без жеста, новые имена не включаются: подавленные
-  // включаются только с запасом после остановки (или сразу на жесте); это
-  // убирает мигание на границе кадра и в плотных скоплениях.
-  const holdFresh = !immediate && moving;
-  const layout = runCloudNameStabilization(
-    {
+    if (cloudNameLayoutStillValid(previous.layout, input)) return previous;
+    const layout = stabilizeCloudNameLayout({
       ...input,
       previous: previous.layout,
       marginPx: CLOUD_NAME_LAYOUT_MARGIN_PX,
-      tolerancePx,
-    },
-    holdFresh ? new Set<string>() : null,
-  );
-  return {
+    });
+    return makeCloudNameLayoutAdapterState(
+      layout,
+      geometry,
+      input.cloudMode === 'clouds',
+      nowMs,
+      context,
+      input,
+    );
+  }
+  const moving = cloudNameGeometryShift(previous.geometry, geometry) > CLOUD_NAME_LAYOUT_MOTION_EPS_PX;
+  if (!immediate && !moving) {
+    return makeCloudNameLayoutAdapterState(
+      layoutCloudNames(input),
+      geometry,
+      false,
+      nowMs,
+      context,
+      input,
+    );
+  }
+  const layout = stabilizeCloudNameLayout({
+    ...input,
+    previous: previous.layout,
+    marginPx: CLOUD_NAME_LAYOUT_MARGIN_PX,
+  });
+  return makeCloudNameLayoutAdapterState(
     layout,
-    updatedAtMs: nowMs,
     geometry,
-    overlapToleranceActive: tolerancePx > 0,
-    cameraX: context.cameraX,
-    cameraY: context.cameraY,
-    scale: context.scale,
-    hoveredId: context.hoveredId,
-    openId: context.openId,
-    dragActive: context.dragActive,
-    cloudMode: input.cloudMode,
-    minNameWidthPx: input.minNameWidthPx,
-    selectionActive: input.selectionActive,
-    maxNameWidthPx: context.maxNameWidthPx,
-  };
+    input.cloudMode === 'clouds',
+    nowMs,
+    context,
+    input,
+  );
 }
 
 export function cloudSilhouetteInView(

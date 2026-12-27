@@ -59,6 +59,9 @@ export function startTimelapseRecording(
   if (typeof MediaRecorder === 'undefined') return null;
   const format = chooseRecordingFormat((mime) => MediaRecorder.isTypeSupported(mime));
   if (format === null) return null;
+  // Волна 16, ревизия 12: стабилизация имён ролика начинается с чистого листа —
+  // первый кадр записи считается точной раскладкой.
+  options.engine.beginExportRecording?.();
   const first = options.engine.exportSnapshot();
   if (first === null) return null;
   const size = videoFrameSize(first.cssWidth, first.cssHeight, options.quality);

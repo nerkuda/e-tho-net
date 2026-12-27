@@ -195,7 +195,8 @@ import {
   hoverHighlightHover,
   advanceCloudNameLayout,
   CLOUD_NAME_LAYOUT_DEBOUNCE_MS,
-  layoutCloudNames,
+  CLOUD_NAME_LAYOUT_MARGIN_PX,
+  stabilizeCloudNameLayout,
   playbackReheatScale,
   playbackSettleScale,
   pointRadius,
@@ -392,6 +393,11 @@ export interface TimelapseEngineHandle {
    * облачка с геометрией/цветами/иконкой/именем. `null` — движок не готов.
    */
   exportSnapshot(): ExportFrameSnapshot | null;
+  /**
+   * Сбросить стабилизацию имён экспорта (волна 16, ревизия 12): первый кадр
+   * новой записи ролика считается точной раскладкой `layoutCloudNames`.
+   */
+  beginExportRecording?(): void;
   /** Уничтожить движок и освободить DOM/canvas. */
   destroy(): void;
 }
@@ -1194,6 +1200,10 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let viewScale = 1;
   let zoomTx = 0;
   let zoomTy = 0;
+  /** Геометрия последнего кадра отрисовки — по ней считается раскладка и снимок probe. */
+  let frameOriginX = 0;
+  let frameOriginY = 0;
+  let frameScale = 0;
   let drawnNodesLastFrame = 0;
   /** Видимых мыслей кадра в поле зрения (волна 14): считается раз за кадр. */
   let nodesInViewLastFrame: number | null = null;
@@ -1207,10 +1217,18 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let nameLayoutLastFrame: Map<string, CloudNameLayoutEntry> = new Map();
   /**
    * Адаптер стабильной раскладки имён (волна 16, ревизия 12): дебаунс 150 мс
-   * без жеста и гистерезис по предыдущему пересчёту (`advanceCloudNameLayout`
-   * в `layout.ts`); `null` — раскладка ещё не считалась.
+   * без жеста, гистерезис по предыдущему пересчёту (`advanceCloudNameLayout`
+   * в `layout.ts`); `null` — раскладка сброшена или ещё не считалась.
    */
   let nameLayoutState: CloudNameLayoutAdapterState | null = null;
+  /** Раскладка имён текущего кадра ещё не посчитана (первый paint после тика). */
+  let nameLayoutFrameComputed = false;
+  /**
+   * Раскладка имён предыдущего кадра ролика (волна 16, ревизия 12): та же
+   * стабилизация `stabilizeCloudNameLayout`, что на экране; `null` — первый
+   * кадр записи (точная раскладка).
+   */
+  let exportNameLayoutState: Map<string, CloudNameLayoutEntry> | null = null;
   /** Уникальные мысли, у которых надпись сверху нарисована в последнем кадре (волна 14). */
   let namesDrawnLastFrame = 0;
   const namesDrawnIds = new Set<string>();
@@ -1702,9 +1720,12 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     }
     ctx.save();
     ctx.font = `400 ${CLOUD_NAME_FONT_PX}px ${tokens.fontFamily}`;
+    // Ширина прямоугольника имени — по полной подписи с отсечкой настройкой
+    // (та же формула, что у пробы и внешних проверок): усечённый текст рисуется
+    // уже и не выходит за прямоугольник; для коротких названий ширина та же.
+    const fullWidth = Math.ceil(ctx.measureText(node.title).width);
     const text = truncateToWidth(ctx, node.title, maxNameWidthPx);
-    const width =
-      text === '' ? 0 : Math.min(maxNameWidthPx, Math.ceil(ctx.measureText(text).width));
+    const width = text === '' ? 0 : Math.min(maxNameWidthPx, fullWidth);
     ctx.restore();
     node.textCache.nameKey = key;
     node.textCache.nameText = text;
@@ -2121,6 +2142,67 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       ctx.stroke();
     }
     ctx.restore();
+  }
+
+  /**
+   * Раскладка имён кадра по фактическим позициям после тика симуляции
+   * (волна 16, ревизия 12): force-graph вызывает onRenderFramePre до
+   * tickFrame(), который двигает узлы и затем рисует их; раскладка в pre
+   * отставала от нарисованных позиций на кадр. Считаем её один раз за кадр
+   * при первом paint узла (или в afterRender, если узлов нет).
+   */
+  function ensureNameLayoutFrame(ctx: CanvasRenderingContext2D, scaleNow: number): void {
+    if (nameLayoutFrameComputed) return;
+    nameLayoutFrameComputed = true;
+    if (graph === null) return;
+    // Экранный сдвиг камеры (zoom transform) для отсечки внеэкранных
+    // облачков (З.6): force-graph рисует все visible-узлы без собственной
+    // отсечки; берём трансляцию один раз на кадр.
+    const origin = graph.graph2ScreenCoords(0, 0);
+    zoomTx = origin.x;
+    zoomTy = origin.y;
+    frameOriginX = origin.x;
+    frameOriginY = origin.y;
+    frameScale = scaleNow;
+    nameLayoutState = advanceCloudNameLayout(
+      nameLayoutState,
+      {
+        candidates: buildNameCandidates(
+          ctx,
+          zoomTx,
+          zoomTy,
+          scaleNow,
+          viewWidth,
+          viewHeight,
+          frameNow,
+          hoveredNodeId,
+        ),
+        minNameWidthPx,
+        selectionActive,
+        cloudMode,
+        nameHeight: CLOUD_NAME_HEIGHT_PX,
+        gapPx: CLOUD_NAME_GAP_PX,
+      },
+      {
+        cameraX: zoomTx,
+        cameraY: zoomTy,
+        scale: scaleNow,
+        hoveredId: hoveredNodeId,
+        openId: currentThoughtId,
+        dragActive: dragBoost,
+        maxNameWidthPx,
+      },
+      frameNow,
+    );
+    nameLayoutLastFrame = nameLayoutState.layout;
+    nodesInViewLastFrame = countCloudsInView(
+      zoomTx,
+      zoomTy,
+      scaleNow,
+      viewWidth,
+      viewHeight,
+      frameNow,
+    );
   }
 
   function paintNodeObject(
@@ -3066,15 +3148,19 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   /** Облачка для композитора ролика: геометрия/цвета/иконка/имя (задача de752e56). */
   function buildExportClouds(): ExportCloudSnapshot[] {
     const clouds: ExportCloudSnapshot[] = [];
-    if (graph === null || !ready || cloudMode !== 'clouds') return clouds;
+    if (graph === null || !ready || cloudMode !== 'clouds') {
+      exportNameLayoutState = null;
+      return clouds;
+    }
     const measurer = measureContext();
     const width = viewWidth > 0 ? viewWidth : root.clientWidth;
     const height = viewHeight > 0 ? viewHeight : root.clientHeight;
     const at = demoNow();
-    // Волна 16: раскладка имён ролика — та же чистая `layoutCloudNames`, что на
-    // экране: `hovered=false` (курсора в ролике нет), настройки и признак
-    // отбора — как на экране; порог — экранный CSS px, поэтому имена
-    // появляются в те же моменты при любом качестве записи.
+    // Волна 16, ревизия 12: раскладка имён ролика — та же стабилизация
+    // `stabilizeCloudNameLayout`, что на экране, по предыдущему кадру ролика:
+    // `hovered=false` (курсора в ролике нет), настройки и признак отбора — как
+    // на экране, первый кадр записи — точная раскладка; порог — экранный CSS
+    // px, поэтому имена появляются в те же моменты при любом качестве записи.
     const exportCandidates: CloudNameCandidate[] = [];
     const exportNameWidths = new Map<string, number>();
     if (measurer !== null) {
@@ -3106,14 +3192,17 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         });
       }
     }
-    const exportNameLayout = layoutCloudNames({
+    const exportNameLayout = stabilizeCloudNameLayout({
       candidates: exportCandidates,
       minNameWidthPx,
       selectionActive,
       cloudMode: 'clouds',
       nameHeight: CLOUD_NAME_HEIGHT_PX,
       gapPx: CLOUD_NAME_GAP_PX,
+      previous: exportNameLayoutState,
+      marginPx: CLOUD_NAME_LAYOUT_MARGIN_PX,
     });
+    exportNameLayoutState = exportNameLayout;
     for (const node of nodes) {
       if (!node.visible) continue;
       if (isDemoActive(node, at)) continue;
@@ -3270,23 +3359,45 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   /** Снимок состояния движка для стенда (только чтение). */
   function probe(): TimelapseProbeSnapshot | null {
     if (destroyed || graph === null || !ready) return null;
-    const demoAt = nowMs();
+    // Снимок согласован с последним нарисованным кадром: координаты, масштаб
+    // и время демо-слоя — те же, по которым считалась раскладка имён кадра;
+    // так probe() между кадрами (transform камеры уже сдвинут, а кадр ещё не
+    // нарисован) не смешивает новую геометрию со старой раскладкой.
+    const demoAt = frameNow > 0 ? frameNow : nowMs();
+    const frameGeometry =
+      frameScale > 0
+        ? { originX: frameOriginX, originY: frameOriginY, scale: frameScale }
+        : undefined;
     const visibleNodes: TimelapseProbeNode[] = [];
     for (const node of nodes) {
       if (!node.visible) continue;
       const x = node.x ?? Number.NaN;
       const y = node.y ?? Number.NaN;
       if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-      const pt = graph.graph2ScreenCoords(x, y);
-      const width = node.cloudWidth * viewScale;
-      const height = node.cloudHeight * viewScale;
+      let screenX: number;
+      let screenY: number;
+      let width: number;
+      let height: number;
+      if (frameGeometry !== undefined) {
+        screenX = x * frameGeometry.scale + frameGeometry.originX;
+        screenY = y * frameGeometry.scale + frameGeometry.originY;
+        width = node.cloudWidth * frameGeometry.scale;
+        height = node.cloudHeight * frameGeometry.scale;
+      } else {
+        const pt = graph.graph2ScreenCoords(x, y);
+        screenX = pt.x;
+        screenY = pt.y;
+        width = node.cloudWidth * viewScale;
+        height = node.cloudHeight * viewScale;
+      }
       const fill = cloudFillMetrics(width, height);
       const inactive = node.state !== NODE_ACTIVE;
       // Волна 16: диагностика имени — результат той же раскладки кадра
       // (`nameLayoutLastFrame`, чистая `layoutCloudNames`), что рисует экран и
       // экспорт; `probe()` не пересчитывает правила заново. Демо-мысль — по её
       // экранной геометрии (`demoVisualAt`).
-      const visual = node.demo !== null ? demoVisualAt(node, demoAt) : null;
+      const visual =
+        node.demo !== null ? demoVisualAt(node, demoAt, frameGeometry) : null;
       const inView =
         visual !== null
           ? cloudSilhouetteInView(
@@ -3297,7 +3408,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
               viewWidth,
               viewHeight,
             )
-          : cloudSilhouetteInView(pt.x, pt.y, width, height, viewWidth, viewHeight);
+          : cloudSilhouetteInView(screenX, screenY, width, height, viewWidth, viewHeight);
       const nameEntry = nameLayoutLastFrame.get(node.id);
       const nameShown = nameEntry?.shown === true;
       const namePlacement: CloudNamePlacement = nameEntry?.placement ?? 'none';
@@ -3307,10 +3418,10 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         title: node.title,
         x,
         y,
-        screenX: Math.round(pt.x * 100) / 100,
-        screenY: Math.round(pt.y * 100) / 100,
-        width: Math.round(width * 100) / 100,
-        height: Math.round(height * 100) / 100,
+        screenX,
+        screenY,
+        width,
+        height,
         degree: node.degree,
         highlighted: node.highlighted,
         detail: Math.round(cloudDetailFactor(width) * 100) / 100,
@@ -3333,7 +3444,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     let demoFlowCount = 0;
     for (const node of nodes) {
       if (!node.visible || node.demo === null) continue;
-      const visual = demoVisualAt(node, demoAt);
+      const visual = demoVisualAt(node, demoAt, frameGeometry);
       if (visual === null) continue;
       if (visual.phase === 'hold') demoHoldCount += 1;
       else demoFlowCount += 1;
@@ -3457,7 +3568,11 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
    * интерполяция экранных координат от слота к готовой точке графа и размера к
    * масштабному размеру облачка. `null` — демо-слой завершён/не активен.
    */
-  function demoVisualAt(node: TimelapseNode, at: number): DemoVisual | null {
+  function demoVisualAt(
+    node: TimelapseNode,
+    at: number,
+    geometry?: { originX: number; originY: number; scale: number },
+  ): DemoVisual | null {
     const demo = node.demo;
     if (demo === null) return null;
     const phase = demoPhaseAt(demo.startAt, demo.holdMs, demo.flightMs, at);
@@ -3485,20 +3600,30 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     const x = node.x ?? Number.NaN;
     const y = node.y ?? Number.NaN;
     if (graph !== null && Number.isFinite(x) && Number.isFinite(y)) {
-      const start = graph.screen2GraphCoords(demo.slotX, demo.slotY);
+      const start =
+        geometry !== undefined
+          ? {
+              x: (demo.slotX - geometry.originX) / geometry.scale,
+              y: (demo.slotY - geometry.originY) / geometry.scale,
+            }
+          : graph.screen2GraphCoords(demo.slotX, demo.slotY);
       const wx = demoLerp(start.x, x, t);
       const wy = demoLerp(start.y, y, t);
-      const pt = graph.graph2ScreenCoords(wx, wy);
+      const pt =
+        geometry !== undefined
+          ? { x: wx * geometry.scale + geometry.originX, y: wy * geometry.scale + geometry.originY }
+          : graph.graph2ScreenCoords(wx, wy);
       screenX = pt.x;
       screenY = pt.y;
     }
+    const visualScale = geometry !== undefined ? geometry.scale : viewScale;
     return {
       phase: 'flow',
       progress: phase.progress,
       screenX,
       screenY,
-      width: demoLerp(demo.width, node.cloudWidth * viewScale, t),
-      height: demoLerp(demo.height, node.cloudHeight * viewScale, t),
+      width: demoLerp(demo.width, node.cloudWidth * visualScale, t),
+      height: demoLerp(demo.height, node.cloudHeight * visualScale, t),
     };
   }
 
@@ -3827,13 +3952,12 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     // перерисовки каждый кадр; по завершении мысль рисуется обычно.
     if (updateDemoStates(now)) requestRedraw();
 
-    // Волна 16, ревизия 12: если последний пересчёт имён шёл с допуском
-    // перекрытия, а кадры движка прекратились (симуляция остыла), один
-    // принудительный кадр после окна дебаунса снимает допуск и убирает
-    // накопленные перекрытия в покое.
+    // Волна 16, ревизия 12: если последний пересчёт имён был гистерезисным, а
+    // кадры движка прекратились (симуляция остыла), один принудительный кадр
+    // после окна дебаунса выдаёт финальную точную раскладку без гистерезиса.
     if (
       nameLayoutState !== null &&
-      nameLayoutState.overlapToleranceActive &&
+      nameLayoutState.hysteresisActive &&
       now >= nameLayoutState.updatedAtMs &&
       now - nameLayoutState.updatedAtMs >= CLOUD_NAME_LAYOUT_DEBOUNCE_MS
     ) {
@@ -3858,6 +3982,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
    */
   function afterRender(ctx: CanvasRenderingContext2D, scaleNow: number): void {
     viewScale = scaleNow;
+    ensureNameLayoutFrame(ctx, scaleNow);
     const now = demoNow();
     if (cloudMode !== 'none') {
       paintLinkArrows(ctx, scaleNow);
@@ -4032,6 +4157,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       .nodeVisibility(NODE_VISIBILITY)
       .linkVisibility(LINK_VISIBILITY)
       .nodeCanvasObject((node, ctx, scaleNow) => {
+        ensureNameLayoutFrame(ctx, scaleNow);
         paintNodeObject(node, ctx, scaleNow, node.id === hoveredNodeId);
       })
       .nodeCanvasObjectMode(() => 'replace')
@@ -4092,61 +4218,12 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         viewScale = scaleNow;
         frameNow = nowMs();
         drawnNodesLastFrame = 0;
-        // Экранный сдвиг камеры (zoom transform) для отсечки внеэкранных
-        // облачков (З.6): force-graph рисует все visible-узлы без собственной
-        // отсечки; берём трансляцию один раз на кадр.
-        if (graph !== null) {
-          const origin = graph.graph2ScreenCoords(0, 0);
-          zoomTx = origin.x;
-          zoomTy = origin.y;
-        }
-        // Волна 16: раскладка имён — один проход до обхода узлов. Адаптер
-        // `advanceCloudNameLayout` (ревизия 12) держит дебаунс 150 мс без жеста,
-        // немедленный пересчёт на жесте (драг, колесо/камера, наведение) и
-        // гистерезис по предыдущей раскладке; чистая `layoutCloudNames` остаётся
-        // точной для экспорта и первого пересчёта. Счётчик нарисованных надписей
-        // сбрасывается на кадр.
-        nameLayoutState = advanceCloudNameLayout(
-          nameLayoutState,
-          {
-            candidates: buildNameCandidates(
-              ctx,
-              zoomTx,
-              zoomTy,
-              scaleNow,
-              viewWidth,
-              viewHeight,
-              frameNow,
-              hoveredNodeId,
-            ),
-            minNameWidthPx,
-            selectionActive,
-            cloudMode,
-            nameHeight: CLOUD_NAME_HEIGHT_PX,
-            gapPx: CLOUD_NAME_GAP_PX,
-          },
-          {
-            cameraX: zoomTx,
-            cameraY: zoomTy,
-            scale: scaleNow,
-            hoveredId: hoveredNodeId,
-            openId: currentThoughtId,
-            dragActive: dragBoost,
-            maxNameWidthPx,
-          },
-          frameNow,
-        );
-        nameLayoutLastFrame = nameLayoutState.layout;
-        nodesInViewLastFrame = countCloudsInView(
-          zoomTx,
-          zoomTy,
-          scaleNow,
-          viewWidth,
-          viewHeight,
-          frameNow,
-        );
         namesDrawnLastFrame = 0;
         namesDrawnIds.clear();
+        // Раскладка имён считается после тика симуляции (см.
+        // `ensureNameLayoutFrame`): onRenderFramePre вызывается до
+        // tickFrame(), который сдвигает узлы и только потом рисует их.
+        nameLayoutFrameComputed = false;
       })
       .onRenderFramePost((ctx, scaleNow) => {
         afterRender(ctx, scaleNow);
@@ -4258,6 +4335,10 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       minNameWidthPx = clampMinNameWidthPx(opts.minNameWidthPx ?? minNameWidthPx);
       maxNameWidthPx = clampMaxNameWidthPx(opts.maxNameWidthPx ?? maxNameWidthPx);
       selectionActive = opts.selectionActive === true;
+      // Волна 16, ревизия 12: смена данных (дата, отбор, настройки) сбрасывает
+      // состояние стабилизации имён — первый кадр после смены точный.
+      nameLayoutState = null;
+      exportNameLayoutState = null;
 
       // Укладка сохраняется, пока прежние мысли идут тем же префиксом
       // индексов (смена масштаба, живое добавление в конец снимка).
@@ -4287,6 +4368,9 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     setPosition(ms) {
       if (destroyed || index === null) return;
       positionMs = ms;
+      // Ручная смена даты (волна 16, ревизия 12): первый кадр — точная
+      // раскладка имён, без гистерезиса прошлой даты.
+      nameLayoutState = null;
       if (graph === null || !ready) return;
       landAllDemo();
       clearHoverHighlight();
@@ -4476,6 +4560,9 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       frame = null;
       range = null;
       structureMode = 'reset';
+      nameLayoutState = null;
+      exportNameLayoutState = null;
+      nameLayoutLastFrame = new Map();
       landAllDemo();
       hoveredLinkId = null;
       clearHoverHighlight();
@@ -4522,6 +4609,11 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         dotColor: tokens.canvasDot,
         clouds: buildExportClouds(),
       };
+    },
+
+    beginExportRecording() {
+      // Волна 16, ревизия 12: первый кадр ролика — точная раскладка имён.
+      exportNameLayoutState = null;
     },
 
     destroy() {
