@@ -2422,6 +2422,46 @@ const HIGHLIGHT_LINE_GOOD_ENGINE = [
   'ctx.globalAlpha = 1;',
 ].join('\n');
 
+/**
+ * Фикстура внешней подсветки целей полосы дневниковых записей (волна 21,
+ * ошибка d6c99732): метод setExternalHover, объединение в collectHoverHighlight
+ * и сброс на setData/startPlayback/clear. Каждый из трёх шаблонов
+ * ENGINE_WIRING_CHECKS проверяется на ней адресно: снятие любой записи линии
+ * или ослабление шаблона краснят свой кейс самопроверки.
+ */
+const EXTERNAL_HOVER_GOOD_ENGINE = [
+  '  const handle = {',
+  '    setData(nextIndex, opts) {',
+  '      if (destroyed) return;',
+  '      externalHover = null;',
+  '    },',
+  '    startPlayback() {',
+  '      externalHover = null;',
+  '    },',
+  '    clear() {',
+  '      externalHover = null;',
+  '    },',
+  '  };',
+  '  function collectHoverHighlight(at) {',
+  '    if (externalHover !== null) {',
+  '      for (const id of externalHover) {',
+  '        const center = nodeById.get(id);',
+  '        if (center === undefined || !center.visible || isDemoActive(center, at)) continue;',
+  '        centers.add(center);',
+  '      }',
+  '    }',
+  '  }',
+  '  const externalHandle = {',
+  '    setExternalHover(targets) {',
+  '      if (destroyed) return;',
+  '      const next = playing ? null : externalHoverNext(externalHover, targets);',
+  '      if (next === externalHover) return;',
+  '      externalHover = next;',
+  '      requestRedraw();',
+  '    },',
+  '  };',
+].join('\n');
+
 /** Фикстура `followDemoCamera` (волна 12) для кейса раннего `return;`. */
 const FOLLOW_DEMO_GOOD_ENGINE = [
   '  function followDemoCamera(dtMs = 0): void {',
@@ -3340,6 +3380,85 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
         [],
       ),
   },
+  // --- Внешняя подсветка целей полосы дневниковых записей (волна 21, d6c99732) ---
+  {
+    name: 'внешняя подсветка: setExternalHover без снятия на воспроизведении — красный (волна 21)',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          EXTERNAL_HOVER_GOOD_ENGINE.replace(
+            'const next = playing ? null : externalHoverNext(externalHover, targets);',
+            'const next = targets;',
+          ),
+          ENGINE_WIRING_CHECKS.filter((check) => check.name === EXTERNAL_HOVER_NAME),
+          'EXTERNAL_HOVER',
+        ),
+        [`${EXTERNAL_HOVER_NAME}: ${EXTERNAL_HOVER_REASON}`],
+      ),
+  },
+  {
+    name: 'внешняя подсветка: setExternalHover в форме волны 21 — чисто (волна 21)',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          EXTERNAL_HOVER_GOOD_ENGINE,
+          ENGINE_WIRING_CHECKS.filter((check) => check.name === EXTERNAL_HOVER_NAME),
+          'EXTERNAL_HOVER',
+        ),
+        [],
+      ),
+  },
+  {
+    name: 'внешняя подсветка: collectHoverHighlight без объединения целей — красный (волна 21)',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          EXTERNAL_HOVER_GOOD_ENGINE.replace('centers.add(center);', 'centers.delete(center);'),
+          ENGINE_WIRING_CHECKS.filter((check) => check.name === EXTERNAL_HOVER_UNION_NAME),
+          'EXTERNAL_HOVER_UNION',
+        ),
+        [`${EXTERNAL_HOVER_UNION_NAME}: ${EXTERNAL_HOVER_UNION_REASON}`],
+      ),
+  },
+  {
+    name: 'внешняя подсветка: объединение в collectHoverHighlight — чисто (волна 21)',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          EXTERNAL_HOVER_GOOD_ENGINE,
+          ENGINE_WIRING_CHECKS.filter((check) => check.name === EXTERNAL_HOVER_UNION_NAME),
+          'EXTERNAL_HOVER_UNION',
+        ),
+        [],
+      ),
+  },
+  {
+    name: 'внешняя подсветка: сброс в clear снят — красный (волна 21)',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          EXTERNAL_HOVER_GOOD_ENGINE.replace(
+            '    clear() {\n      externalHover = null;\n    },',
+            '    clear() {\n    },',
+          ),
+          ENGINE_WIRING_CHECKS.filter((check) => check.name === EXTERNAL_HOVER_RESET_NAME),
+          'EXTERNAL_HOVER_RESET',
+        ),
+        [`${EXTERNAL_HOVER_RESET_NAME}: ${EXTERNAL_HOVER_RESET_REASON}`],
+      ),
+  },
+  {
+    name: 'внешняя подсветка: сброс на setData/startPlayback/clear — чисто (волна 21)',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          EXTERNAL_HOVER_GOOD_ENGINE,
+          ENGINE_WIRING_CHECKS.filter((check) => check.name === EXTERNAL_HOVER_RESET_NAME),
+          'EXTERNAL_HOVER_RESET',
+        ),
+        [],
+      ),
+  },
   // --- Проводка раскладки имён волны 16: раскладка, гейт, экспорт, probe, setData ---
   {
     name: 'cloudNameWiringViolations: probe без записи раскладки — красный',
@@ -3988,6 +4107,12 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'подсветка связи: толщина с добавкой — красный (волна 20)',
   'подсветка связи: присваивание ширины с добавкой — красный (волна 20)',
   'подсветка связи: толщина как у обычной линии — чисто (волна 20)',
+  'внешняя подсветка: setExternalHover без снятия на воспроизведении — красный (волна 21)',
+  'внешняя подсветка: setExternalHover в форме волны 21 — чисто (волна 21)',
+  'внешняя подсветка: collectHoverHighlight без объединения целей — красный (волна 21)',
+  'внешняя подсветка: объединение в collectHoverHighlight — чисто (волна 21)',
+  'внешняя подсветка: сброс в clear снят — красный (волна 21)',
+  'внешняя подсветка: сброс на setData/startPlayback/clear — чисто (волна 21)',
   'cloudNameWiringViolations: probe без записи раскладки — красный',
   'cloudNameWiringViolations: без stabilize — красный',
   'cloudNameWiringViolations: отменённые решения волны 14 вернулись — красный',
@@ -4450,7 +4575,7 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '9adc9d84488daa2b';
+const SELF_SOURCE_SKELETON_HASH = '67dbcd1c42b56001';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '5c662e23579f8fd6' },
