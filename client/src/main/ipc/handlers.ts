@@ -336,6 +336,10 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
     'networks.timelapseHistory',
     bind((id: string, layerId?: string) => requireRest(deps).timelapseHistory(id, layerId)),
   );
+  handlers.set(
+    'networks.timelapseDiary',
+    bind((id: string, layerId?: string) => requireRest(deps).timelapseDiary(id, layerId)),
+  );
 
   // --- tabs (Q2, 07-client-electron.md §3.6) --------------------------------
   handlers.set(

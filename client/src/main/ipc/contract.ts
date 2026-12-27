@@ -199,6 +199,7 @@ import type {
   NetworkPropertyWithCounters,
   RunThoughtTypeViewResult,
   ThoughtTypeViewsResult,
+  TimelapseDiaryLabel,
   TimelapseHistory,
 } from '@etn/shared';
 
@@ -856,6 +857,13 @@ export interface EtnApi {
      * в котором открыт вид: ключ условного кэша ETag/304 (задача 17938f0d).
      */
     timelapseHistory(id: string, layerId?: string): Promise<TimelapseHistory>;
+    /**
+     * `GET /networks/{id}/timelapse-diary` — подписи дневниковых записей
+     * таймлапса (0.18.1, волна 19, задача bf964f1d; требование b7227b2b).
+     * `layerId` — слой сессии, в котором открыт вид: ключ условного кэша
+     * ETag/304, как у `timelapseHistory`.
+     */
+    timelapseDiary(id: string, layerId?: string): Promise<TimelapseDiaryLabel[]>;
   };
   thoughts: {
     /** `atLayerId` (опционально) — открыть мысль в конкретном слое, не переключая сессию. */

@@ -70,6 +70,7 @@ import {
   type SystemUpdateProgress,
   type SystemUpdateStatus,
   type ThoughtTypeViewsResult,
+  type TimelapseDiaryLabel,
   type TimelapseHistory,
   type TypeOwnerType,
   type UpdateJob,
@@ -119,6 +120,19 @@ const TIMELAPSE_HISTORY_CACHE_LIMIT = 4;
 interface TimelapseHistoryCacheEntry {
   etag: string;
   snapshot: TimelapseHistory;
+}
+
+/**
+ * Предел числа наборов дневниковых подписей таймлапса в условном кэше
+ * ETag/304 (0.18.1, волна 19, задача bf964f1d) — тот же принцип, что у снимка
+ * истории: кэш не растёт вместе с числом слоёв и сетей.
+ */
+const TIMELAPSE_DIARY_CACHE_LIMIT = 4;
+
+/** Запись условного кэша подписей: ETag ответа и список подписей. */
+interface TimelapseDiaryCacheEntry {
+  etag: string;
+  labels: TimelapseDiaryLabel[];
 }
 
 /**
@@ -442,6 +456,13 @@ export class RestClient {
    * 200 с новым снимком, а не ложный 304.
    */
   private readonly timelapseHistoryCache = new Map<string, TimelapseHistoryCacheEntry>();
+
+  /**
+   * Условный кэш дневниковых подписей таймлапса (0.18.1, волна 19, задача
+   * bf964f1d): ETag ответа `GET /networks/{id}/timelapse-diary` и список
+   * подписей. Ключ — отпечаток API-ключа, сеть и слой (как у истории).
+   */
+  private readonly timelapseDiaryCache = new Map<string, TimelapseDiaryCacheEntry>();
 
   /**
    * Сервер не знает полей `count`/`cursor` запроса выборки (старше этапа 4,
@@ -1615,6 +1636,72 @@ export class RestClient {
       this.timelapseHistoryCache.delete(oldest);
     }
     this.timelapseHistoryCache.set(cacheKey, { etag, snapshot: envelope.data });
+  }
+
+  /**
+   * `GET /networks/{id}/timelapse-diary` — подписи дневниковых записей
+   * таймлапса (0.18.1, волна 19, задача bf964f1d; требование b7227b2b,
+   * контракт `rest:timelapse-diary.get`). Ответ — массив `TimelapseDiaryLabel`
+   * (`id`, `displayTitle`, `title`, `valid_from`, `valid_to`, `use_time`).
+   *
+   * ETag/304 — тот же принцип, что у `timelapseHistory`: набор подписей
+   * запоминается вместе с ETag в ключе (отпечаток API-ключа, сеть, слой);
+   * повторное открытие вида при включённой опции шлёт `If-None-Match`, 304 без
+   * тела возвращает уже загруженный набор; 304 без записи кэша повторяет
+   * запрос без условия. Смена слоя, ключа или поколение данных сети меняют
+   * ETag на сервере — ложный 304 исключён. `layerId` — слой сессии, в котором
+   * открыт вид (ключ кэша; сам запрос слой берёт из сессии API-ключа).
+   */
+  public async timelapseDiary(id: string, layerId?: string): Promise<TimelapseDiaryLabel[]> {
+    const apiKey = await this.getApiKey();
+    const cacheKey = `${apiKeyFingerprint(apiKey)}\n${id}\n${layerId ?? ''}`;
+    const cached = this.timelapseDiaryCache.get(cacheKey);
+    const path = `/networks/${encodeURIComponent(id)}/timelapse-diary`;
+    // requestOptions передаётся всегда: in-flight GET-дедуп ключуется только
+    // URL, а записи кэша различаются слоем и ключом (как у истории).
+    const envelope = await this.requestEnvelope<TimelapseDiaryLabel[]>(
+      'GET',
+      path,
+      { requestOptions: cached === undefined ? {} : { ifNoneMatch: cached.etag } },
+    );
+    if (envelope.notModified === true) {
+      if (cached !== undefined) {
+        const etag = envelope.etag ?? cached.etag;
+        if (etag !== cached.etag) {
+          this.timelapseDiaryCache.set(cacheKey, { etag, labels: cached.labels });
+        }
+        return cached.labels;
+      }
+      // 304 без набора в кэше (запись вытеснена) — получаем набор обычным запросом.
+      const unconditional = await this.requestEnvelope<TimelapseDiaryLabel[]>(
+        'GET',
+        path,
+        { requestOptions: {} },
+      );
+      this.rememberTimelapseDiary(cacheKey, unconditional);
+      return unconditional.data;
+    }
+    this.rememberTimelapseDiary(cacheKey, envelope);
+    return envelope.data;
+  }
+
+  /** Запомнить набор дневниковых подписей и его ETag (только с ETag). */
+  private rememberTimelapseDiary(
+    cacheKey: string,
+    envelope: ResponseEnvelope<TimelapseDiaryLabel[]>,
+  ): void {
+    const etag = envelope.etag ?? null;
+    if (envelope.data === undefined || etag === null) {
+      this.timelapseDiaryCache.delete(cacheKey);
+      return;
+    }
+    this.timelapseDiaryCache.delete(cacheKey);
+    while (this.timelapseDiaryCache.size >= TIMELAPSE_DIARY_CACHE_LIMIT) {
+      const oldest = this.timelapseDiaryCache.keys().next().value;
+      if (oldest === undefined) break;
+      this.timelapseDiaryCache.delete(oldest);
+    }
+    this.timelapseDiaryCache.set(cacheKey, { etag, labels: envelope.data });
   }
 
   // -------------------------------------------------------------------------
