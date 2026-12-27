@@ -91,6 +91,8 @@ interface ScreenPanelExpectation {
   readonly labelKey: string;
   /** Выражение корня панели — центральная область, не панель отбора. */
   readonly root: string;
+  /** Выражение цели входа панели (`firstFocusable`); не задано — не проверяется. */
+  readonly firstFocusable?: string;
 }
 
 const SCREEN_PANELS: readonly ScreenPanelExpectation[] = [
@@ -110,9 +112,11 @@ const SCREEN_PANELS: readonly ScreenPanelExpectation[] = [
     file: 'screens/timelapse/timelapse.ts',
     id: 'screen.timelapse',
     labelKey: 'panel.timelapse',
-    // Волна 1 (задача f94af44b): центральная область — заглушка холста;
-    // хост вида (`.canvas`) несёт фон карты, панель — сам холст.
-    root: 'canvasRoot',
+    // Волна 23 (ошибка 909ebbf3, требование a78dabe1): корень панели — видимая
+    // обёртка области холста `canvasArea`, заглушка `canvasRoot` прячется
+    // потомком (правило `.hidden`); вход — фокус-стоп движка (`engine.root`).
+    root: 'canvasArea',
+    firstFocusable: 'engine?.root',
   },
   {
     file: 'screens/publications/publications.ts',
@@ -163,9 +167,71 @@ const FILTER_PANELS: readonly FilterPanelExpectation[] = [
     root: 'panel',
     hiddenOf: 'hostEl',
   },
+  // Волна 23 (ошибка 909ebbf3, требование a78dabe1): панель отборов
+  // таймлапса — тот же каркас (`fp-hidden` на `canvasArea`), подпись
+  // `panel.filters`; скрытая панель из обхода F6 выпадает.
+  {
+    file: 'screens/timelapse/timelapse.ts',
+    id: 'screen.timelapse.filters',
+    root: 'filterPanel.root',
+    hiddenOf: 'canvasArea',
+  },
 ];
 
 const FILTER_LABEL_KEY = 'panel.filters';
+
+/**
+ * Панели частей экрана «Таймлапс» (волна 23, ошибка 909ebbf3, требование
+ * a78dabe1): кроме центрального холста и панели отборов в обходе F6 есть
+ * тулбар, лента дневниковых записей и полоса времени. Плоский список, порядок
+ * объявления в экране = порядок обхода: тулбар → холст → фильтры → лента →
+ * полоса; у каждой панели — корень, цель входа (`firstFocusable`, первая
+ * точка входа с клавиатуры) и снятие в teardown экрана; скрытая лента несёт
+ * `isHidden` по своей скрытости (корень ленты `root.hidden`).
+ */
+interface ScreenPartExpectation {
+  readonly file: string;
+  readonly id: string;
+  readonly labelKey: string;
+  readonly root: string;
+  /** Выражение первого фокуса панели (вход с клавиатуры в панель). */
+  readonly firstFocusable: string;
+  /** Снятие панели в teardown экрана — литерал вызова. */
+  readonly removeCall: string;
+  /** Выражение скрытости панели (необязательно: у скрываемых панелей). */
+  readonly isHidden?: string;
+}
+
+const SCREEN_PARTS: readonly ScreenPartExpectation[] = [
+  {
+    file: 'screens/timelapse/timelapse.ts',
+    id: 'screen.timelapse.toolbar',
+    labelKey: 'panel.timelapse.toolbar',
+    root: 'toolbar',
+    firstFocusable: 'searchInput',
+    removeCall: 'toolbarPanel.remove()',
+  },
+  {
+    file: 'screens/timelapse/timelapse.ts',
+    id: 'screen.timelapse.diary',
+    labelKey: 'panel.timelapse.diary',
+    root: 'diaryStrip.root',
+    firstFocusable: 'diaryStrip.root.querySelector',
+    removeCall: 'diaryPanel.remove()',
+    isHidden: 'diaryStrip.root.hidden',
+  },
+  {
+    file: 'screens/timelapse/timelapse.ts',
+    id: 'screen.timelapse.timeline',
+    labelKey: 'panel.timelapse.timeline',
+    root: 'strip.root',
+    firstFocusable: 'strip.slider',
+    removeCall: 'timelinePanel.remove()',
+  },
+];
+
+/** Файл движка таймлапса — фокус-стоп холста (волна 23). */
+const TIMELAPSE_ENGINE_FILE = 'lib/timelapse/engine.ts';
 
 /**
  * Отдельные центральные панели, различающие области одного экрана (af1b8485
@@ -237,6 +303,14 @@ const FILTER_HANDLES: readonly FilterHandleExpectation[] = [
     frame: 'activityFrame',
     panelId: 'screen.activity.filters',
   },
+  // Волна 23 (ошибка 909ebbf3): Ctrl+Shift+O на таймлапсе показывает скрытую
+  // панель отборов и входит в неё; снятие рукоятки — в teardown экрана.
+  {
+    file: 'screens/timelapse/timelapse.ts',
+    view: 'timelapse',
+    frame: 'filterFrame',
+    panelId: 'screen.timelapse.filters',
+  },
 ];
 
 /** Экранирование строки для регулярного выражения. */
@@ -275,6 +349,18 @@ function declarationProblems(
     );
     if (!root.test(screen.text)) {
       problems.push(`${screen.file}: корень панели '${screen.id}' должен быть ${screen.root}`);
+    }
+    if (screen.firstFocusable !== undefined) {
+      const focus = new RegExp(
+        `declarePanel\\(\\{[\\s\\S]{0,700}?id:\\s*'${escapeRegExp(screen.id)}'` +
+          `[\\s\\S]{0,700}?firstFocusable:\\s*\\(\\)\\s*=>\\s*` +
+          `${escapeRegExp(screen.firstFocusable)}\\b`,
+      );
+      if (!focus.test(screen.text)) {
+        problems.push(
+          `${screen.file}: firstFocusable панели '${screen.id}' должен быть ${screen.firstFocusable}`,
+        );
+      }
     }
     if (!/screenPanel\.remove\(\)/.test(screen.text)) {
       problems.push(`${screen.file}: панель '${screen.id}' не снимается в teardown`);
@@ -468,6 +554,83 @@ function filterHandleProblems(
   return problems;
 }
 
+/**
+ * Нарушения панелей частей экрана (волна 23): пустая линия, файл не найден,
+ * нет `declarePanel` с id/подписью/корнем, чужой `firstFocusable`, `isHidden`
+ * не читает скрытость, панель не снимается в teardown. Ветки: пустая линия
+ * SCREEN_PARTS, файл не найден, нет объявления, чужой firstFocusable, чужой
+ * isHidden, нет снятия.
+ */
+function screenPartProblems(
+  parts: ReadonlyArray<ScreenPartExpectation & { text: string }>,
+): string[] {
+  if (parts.length === 0) {
+    return ['линия SCREEN_PARTS пуста — перечень панелей частей экрана не сокращается до нуля'];
+  }
+  const problems: string[] = [];
+  for (const part of parts) {
+    if (part.text === '') {
+      problems.push(`${part.file}: файл не найден`);
+      continue;
+    }
+    const declaration = new RegExp(
+      `declarePanel\\(\\{[\\s\\S]{0,700}?id:\\s*'${escapeRegExp(part.id)}'` +
+        `[\\s\\S]{0,700}?labelKey:\\s*'${escapeRegExp(part.labelKey)}'` +
+        `[\\s\\S]{0,700}?root:\\s*${escapeRegExp(part.root)}\\b`,
+    );
+    if (!declaration.test(part.text)) {
+      problems.push(
+        `${part.file}: нет declarePanel '${part.id}' с подписью '${part.labelKey}' и корнем ${part.root}`,
+      );
+    }
+    const focus = new RegExp(
+      `declarePanel\\(\\{[\\s\\S]{0,700}?id:\\s*'${escapeRegExp(part.id)}'` +
+        `[\\s\\S]{0,700}?firstFocusable:\\s*\\(\\)\\s*=>\\s*` +
+        `${escapeRegExp(part.firstFocusable)}\\b`,
+    );
+    if (!focus.test(part.text)) {
+      problems.push(
+        `${part.file}: firstFocusable панели '${part.id}' должен быть ${part.firstFocusable}`,
+      );
+    }
+    if (part.isHidden !== undefined) {
+      const hidden = new RegExp(
+        `declarePanel\\(\\{[\\s\\S]{0,700}?id:\\s*'${escapeRegExp(part.id)}'` +
+          `[\\s\\S]{0,700}?isHidden:\\s*\\(\\)\\s*=>\\s*` +
+          `${escapeRegExp(part.isHidden)}\\b`,
+      );
+      if (!hidden.test(part.text)) {
+        problems.push(`${part.file}: isHidden панели '${part.id}' должен читать ${part.isHidden}`);
+      }
+    }
+    if (!part.text.includes(part.removeCall)) {
+      problems.push(
+        `${part.file}: панель '${part.id}' не снимается в teardown (${part.removeCall})`,
+      );
+    }
+  }
+  return problems;
+}
+
+/**
+ * Фокус-стоп холста таймлапса (волна 23, требование a78dabe1): в движке
+ * `lib/timelapse/engine.ts` корень холста получает `tabIndex = 0`, а рукоятка
+ * движка отдаёт корень наружу (`root`) — `firstFocusable` панели
+ * `screen.timelapse` ведёт на фокусируемый узел. Ветки: файл не найден, нет
+ * tabIndex=0, рукоятка не отдаёт root.
+ */
+function focusStopProblems(engineText: string): string[] {
+  if (engineText === '') return [`${TIMELAPSE_ENGINE_FILE}: файл не найден`];
+  const problems: string[] = [];
+  if (!/root\.tabIndex\s*=\s*0;/.test(engineText)) {
+    problems.push(`${TIMELAPSE_ENGINE_FILE}: холст не фокус-стоп (root.tabIndex = 0)`);
+  }
+  if (!/readonly root:\s*HTMLElement;/.test(engineText)) {
+    problems.push(`${TIMELAPSE_ENGINE_FILE}: рукоятка движка не отдаёт root холста`);
+  }
+  return problems;
+}
+
 function readScreens(): Array<ScreenPanelExpectation & { text: string }> {
   return SCREEN_PANELS.map((screen) => ({
     ...screen,
@@ -481,6 +644,21 @@ function readLocales(): Map<string, string> {
     locales.set(file, fs.readFileSync(path.join(LOCALES, file), 'utf8'));
   }
   return locales;
+}
+
+function readScreenParts(): Array<ScreenPartExpectation & { text: string }> {
+  return SCREEN_PARTS.map((part) => ({
+    ...part,
+    text: fs.readFileSync(path.join(RENDERER, part.file), 'utf8'),
+  }));
+}
+
+function readEngineText(): string {
+  try {
+    return fs.readFileSync(path.join(RENDERER, TIMELAPSE_ENGINE_FILE), 'utf8');
+  } catch {
+    return '';
+  }
 }
 
 function readFilterPanels(): Array<FilterPanelExpectation & { text: string }> {
@@ -577,6 +755,40 @@ const GOOD_HANDLE: FilterHandleExpectation = {
 };
 const GOOD_HANDLE_TEXT =
   "const releaseFiltersControl = registerFilterPanelsControl({\n  isAvailable: () => store.state.activeView === 'structures',\n  show: () => { structuresFrame?.setHidden(false); },\n  panelId: () => 'screen.structures.filters',\n});\nreleaseFiltersControl();";
+
+const GOOD_SCREEN_FOCUS: ScreenPanelExpectation = {
+  file: 'screens/x.ts',
+  id: 'screen.x',
+  labelKey: 'panel.x',
+  root: 'rootEl',
+  firstFocusable: 'engine?.root',
+};
+const GOOD_SCREEN_FOCUS_TEXT =
+  "const screenPanel = declarePanel({ id: 'screen.x', labelKey: 'panel.x', root: rootEl, caretContainerId: null, firstFocusable: () => engine?.root ?? null });\nscreenPanel.remove();";
+
+const GOOD_PART: ScreenPartExpectation = {
+  file: 'screens/x.ts',
+  id: 'screen.x.toolbar',
+  labelKey: 'panel.x.toolbar',
+  root: 'toolbar',
+  firstFocusable: 'searchInput',
+  removeCall: 'toolbarPanel.remove()',
+};
+const GOOD_PART_TEXT =
+  "const toolbarPanel = declarePanel({ id: 'screen.x.toolbar', labelKey: 'panel.x.toolbar', root: toolbar, caretContainerId: null, firstFocusable: () => searchInput });\ntoolbarPanel.remove();";
+const GOOD_PART_HIDDEN: ScreenPartExpectation = {
+  file: 'screens/x.ts',
+  id: 'screen.x.diary',
+  labelKey: 'panel.x.diary',
+  root: 'diaryStrip.root',
+  firstFocusable: 'diaryStrip.root.querySelector',
+  removeCall: 'diaryPanel.remove()',
+  isHidden: 'diaryStrip.root.hidden',
+};
+const GOOD_PART_HIDDEN_TEXT =
+  "const diaryPanel = declarePanel({ id: 'screen.x.diary', labelKey: 'panel.x.diary', root: diaryStrip.root, caretContainerId: null, isHidden: () => diaryStrip.root.hidden, firstFocusable: () => diaryStrip.root.querySelector('.chip') });\ndiaryPanel.remove();";
+const GOOD_ENGINE_TEXT =
+  'const root = div();\nroot.tabIndex = 0;\ninterface H { readonly root: HTMLElement; }\n';
 
 /**
  * Таблица самопроверки: кейсы «должно краснить» и «должно быть чисто» на каждую
@@ -935,6 +1147,129 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
       assert.deepEqual(filterHandleProblems([{ ...GOOD_HANDLE, text: GOOD_HANDLE_TEXT }]), []),
   },
   {
+    name: 'declarationProblems: firstFocusable панели не совпал — красный',
+    run: () =>
+      assert.deepEqual(
+        declarationProblems([
+          {
+            ...GOOD_SCREEN_FOCUS,
+            text: GOOD_SCREEN_FOCUS_TEXT.replace(
+              'firstFocusable: () => engine?.root ?? null',
+              'firstFocusable: () => null',
+            ),
+          },
+        ]),
+        ["screens/x.ts: firstFocusable панели 'screen.x' должен быть engine?.root"],
+      ),
+  },
+  {
+    name: 'declarationProblems: firstFocusable совпал — чисто',
+    run: () =>
+      assert.deepEqual(
+        declarationProblems([{ ...GOOD_SCREEN_FOCUS, text: GOOD_SCREEN_FOCUS_TEXT }]),
+        [],
+      ),
+  },
+  {
+    name: 'screenPartProblems: пустая линия SCREEN_PARTS — красный',
+    run: () =>
+      assert.deepEqual(screenPartProblems([]), [
+        'линия SCREEN_PARTS пуста — перечень панелей частей экрана не сокращается до нуля',
+      ]),
+  },
+  {
+    name: 'screenPartProblems: файл не найден — красный',
+    run: () => assert.deepEqual(screenPartProblems([{ ...GOOD_PART, text: '' }]), ['screens/x.ts: файл не найден']),
+  },
+  {
+    name: 'screenPartProblems: нет объявления панели части — красный',
+    run: () =>
+      assert.deepEqual(
+        screenPartProblems([
+          {
+            ...GOOD_PART,
+            text: "const toolbarPanel = { id: 'screen.x.toolbar' };\ntoolbarPanel.remove();",
+          },
+        ]),
+        [
+          "screens/x.ts: нет declarePanel 'screen.x.toolbar' с подписью 'panel.x.toolbar' и корнем toolbar",
+          "screens/x.ts: firstFocusable панели 'screen.x.toolbar' должен быть searchInput",
+        ],
+      ),
+  },
+  {
+    name: 'screenPartProblems: чужой firstFocusable — красный',
+    run: () =>
+      assert.deepEqual(
+        screenPartProblems([
+          { ...GOOD_PART, text: GOOD_PART_TEXT.replace('() => searchInput', '() => null') },
+        ]),
+        ["screens/x.ts: firstFocusable панели 'screen.x.toolbar' должен быть searchInput"],
+      ),
+  },
+  {
+    name: 'screenPartProblems: isHidden не читает скрытость — красный',
+    run: () =>
+      assert.deepEqual(
+        screenPartProblems([
+          {
+            ...GOOD_PART_HIDDEN,
+            text: GOOD_PART_HIDDEN_TEXT.replace('isHidden: () => diaryStrip.root.hidden, ', ''),
+          },
+        ]),
+        ["screens/x.ts: isHidden панели 'screen.x.diary' должен читать diaryStrip.root.hidden"],
+      ),
+  },
+  {
+    name: 'screenPartProblems: панель части не снимается — красный',
+    run: () =>
+      assert.deepEqual(
+        screenPartProblems([
+          { ...GOOD_PART, text: GOOD_PART_TEXT.replace('toolbarPanel.remove();', '') },
+        ]),
+        [
+          "screens/x.ts: панель 'screen.x.toolbar' не снимается в teardown (toolbarPanel.remove())",
+        ],
+      ),
+  },
+  {
+    name: 'screenPartProblems: согласованная панель части — чисто',
+    run: () =>
+      assert.deepEqual(screenPartProblems([{ ...GOOD_PART, text: GOOD_PART_TEXT }]), []),
+  },
+  {
+    name: 'screenPartProblems: панель части со скрытостью — чисто',
+    run: () =>
+      assert.deepEqual(
+        screenPartProblems([{ ...GOOD_PART_HIDDEN, text: GOOD_PART_HIDDEN_TEXT }]),
+        [],
+      ),
+  },
+  {
+    name: 'focusStopProblems: файл не найден — красный',
+    run: () => assert.deepEqual(focusStopProblems(''), ['lib/timelapse/engine.ts: файл не найден']),
+  },
+  {
+    name: 'focusStopProblems: нет tabIndex=0 — красный',
+    run: () =>
+      assert.deepEqual(
+        focusStopProblems(GOOD_ENGINE_TEXT.replace('root.tabIndex = 0;', '')),
+        ['lib/timelapse/engine.ts: холст не фокус-стоп (root.tabIndex = 0)'],
+      ),
+  },
+  {
+    name: 'focusStopProblems: рукоятка не отдаёт root — красный',
+    run: () =>
+      assert.deepEqual(
+        focusStopProblems(GOOD_ENGINE_TEXT.replace('readonly root: HTMLElement;', '')),
+        ['lib/timelapse/engine.ts: рукоятка движка не отдаёт root холста'],
+      ),
+  },
+  {
+    name: 'focusStopProblems: фокус-стоп на месте — чисто',
+    run: () => assert.deepEqual(focusStopProblems(GOOD_ENGINE_TEXT), []),
+  },
+  {
     name: 'счётчик проверок: проверка выполнена — чисто',
     run: () => assert.deepEqual(assertionCountViolations('проба', 0, 1), []),
   },
@@ -1020,6 +1355,20 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'filterHandleProblems: чужой panelId рукоятки — красный',
   'filterHandleProblems: рукоятка не снимается — красный',
   'filterHandleProblems: согласованная рукоятка — чисто',
+  'declarationProblems: firstFocusable панели не совпал — красный',
+  'declarationProblems: firstFocusable совпал — чисто',
+  'screenPartProblems: пустая линия SCREEN_PARTS — красный',
+  'screenPartProblems: файл не найден — красный',
+  'screenPartProblems: нет объявления панели части — красный',
+  'screenPartProblems: чужой firstFocusable — красный',
+  'screenPartProblems: isHidden не читает скрытость — красный',
+  'screenPartProblems: панель части не снимается — красный',
+  'screenPartProblems: согласованная панель части — чисто',
+  'screenPartProblems: панель части со скрытостью — чисто',
+  'focusStopProblems: файл не найден — красный',
+  'focusStopProblems: нет tabIndex=0 — красный',
+  'focusStopProblems: рукоятка не отдаёт root — красный',
+  'focusStopProblems: фокус-стоп на месте — чисто',
   'счётчик проверок: проверка выполнена — чисто',
   'счётчик проверок: нулевое число проверок — красный',
   'линия кейсов: пустая линия',
@@ -1031,6 +1380,7 @@ const SELF_CHECK_BASELINE: readonly string[] = [
 describe('guard-screen-panels: центральные области экранов объявлены панелями', () => {
   it('линии включения по данным и таблица самопроверки не пусты', () => {
     assert.ok(SCREEN_PANELS.length > 0, 'линия SCREEN_PANELS пуста');
+    assert.ok(SCREEN_PARTS.length > 0, 'линия SCREEN_PARTS пуста');
     assert.ok(FILTER_PANELS.length > 0, 'линия FILTER_PANELS пуста');
     assert.ok(SPLIT_PANELS.length > 0, 'линия SPLIT_PANELS пуста');
     assert.ok(FILTER_HANDLES.length > 0, 'линия FILTER_HANDLES пуста');
@@ -1080,8 +1430,28 @@ describe('guard-screen-panels: центральные области экран�
     assert.deepEqual(problems, [], problems.join('\n'));
   });
 
+  it('панели частей экрана «Таймлапс»: корень, вход и снятие', () => {
+    const problems = screenPartProblems(readScreenParts());
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('подписи панелей частей экрана есть во всех трёх словарях', () => {
+    const problems = localeLabelViolations(
+      SCREEN_PARTS.map((part) => part.labelKey),
+      readLocales(),
+    );
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('холст таймлапса — фокус-стоп движка (tabIndex=0)', () => {
+    const problems = focusStopProblems(readEngineText());
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
   it('id панелей уникальны во всех списках', () => {
-    const ids = [...SCREEN_PANELS, ...FILTER_PANELS, ...SPLIT_PANELS].map((panel) => panel.id);
+    const ids = [...SCREEN_PANELS, ...SCREEN_PARTS, ...FILTER_PANELS, ...SPLIT_PANELS].map(
+      (panel) => panel.id,
+    );
     assert.deepEqual(idViolations(ids), [], 'id панелей должны быть уникальны');
   });
 
@@ -1115,9 +1485,9 @@ describe('guard-screen-panels: центральные области экран�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '7442e027ef43fedf';
+const SELF_SOURCE_SKELETON_HASH = '4c5f208fb0cd041b';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
-  { name: 'линии включения по данным и таблица самопроверки не пусты', hash: '6cffd183cce29230' },
+  { name: 'линии включения по данным и таблица самопроверки не пусты', hash: 'ed4a241c1e477f20' },
   { name: 'каждый экран объявляет свою панель с подписью и снимает её в teardown', hash: '632a75b816c39ed8' },
   { name: 'подписи панелей есть во всех трёх словарях (ru/en/zh)', hash: 'b3ba281b2f778033' },
   { name: 'id экранных панелей не повторяются и не совпадают с панелями хрома', hash: '81093eb2ccdca3c6' },
@@ -1125,7 +1495,10 @@ const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'подпись «Отборы» есть во всех трёх словарях', hash: '4c3f32b1d3d07b00' },
   { name: 'панели объявлены с подписью, корнем, состоянием свёртки и снятием', hash: '3c05f90a17f34b0c' },
   { name: 'подписи отдельных панелей есть во всех трёх словарях', hash: 'aab0b1919632844a' },
-  { name: 'id панелей уникальны во всех списках', hash: 'ec9e636185de6b7a' },
+  { name: 'панели частей экрана «Таймлапс»: корень, вход и снятие', hash: '33411d2292b91c94' },
+  { name: 'подписи панелей частей экрана есть во всех трёх словарях', hash: '0cadf28211df9847' },
+  { name: 'холст таймлапса — фокус-стоп движка (tabIndex=0)', hash: 'b50b9b90b8b333c1' },
+  { name: 'id панелей уникальны во всех списках', hash: '0cac58c17734373a' },
   { name: 'каждый экран регистрирует рукоятку отборов и снимает её в teardown', hash: '9a7d4dfaeded2012' },
   { name: 'самопроверка логики сторожа', hash: 'dc51b468d551ea3e' },
   { name: 'линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', hash: 'b353f40fd5f81368' },

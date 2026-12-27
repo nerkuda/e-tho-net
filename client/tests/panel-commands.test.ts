@@ -76,6 +76,16 @@ function enabledOf(id: string): boolean {
   return def.enabled();
 }
 
+/** Команды экрана «Таймлапс» (волна 23): enabled — делегаты состояния экрана. */
+const TIMELAPSE_SCREEN_COMMANDS = [
+  'timelapse.jumpStart',
+  'timelapse.jumpEnd',
+  'timelapse.recordToggle',
+  'timelapse.screenshot',
+  'timelapse.settings',
+  'timelapse.fitNetwork',
+] as const;
+
 /** Команды мысли на карте: доступны только при выбранной мысли. */
 const THOUGHT_COMMANDS = [
   'thought.addParent',
@@ -116,6 +126,14 @@ const DELEGATES: Readonly<Record<string, string>> = {
   'activity.rollup': 'rollupActivityJournal',
   'activity.truncate': 'truncateActivityJournal',
   'timelapse.play': 'toggleTimelapsePlayback',
+  'timelapse.jumpStart': 'jumpTimelapseToEdge',
+  'timelapse.jumpEnd': 'jumpTimelapseToEdge',
+  'timelapse.recordToggle': 'toggleTimelapseRecord',
+  'timelapse.screenshot': 'takeTimelapseScreenshot',
+  'timelapse.settings': 'openTimelapseSettings',
+  'timelapse.fitNetwork': 'fitTimelapseNetwork',
+  'timelapse.toggleHideInactive': 'toggleTimelapseHideInactive',
+  'timelapse.toggleShowDiary': 'toggleTimelapseShowDiary',
   'filter.apply': 'runFilterPanelAction',
   'filter.clear': 'runFilterPanelAction',
   'filter.save': 'runFilterPanelAction',
@@ -302,6 +320,11 @@ describe('panel-commands: доступность по состоянию', () =>
     assert.equal(enabledOf('publication.createShelf'), false, 'нет сети');
     assert.equal(enabledOf('chronicle.addRecord'), false, 'нет сети');
     assert.equal(enabledOf('timelapse.play'), false, 'нет сети');
+    for (const id of TIMELAPSE_SCREEN_COMMANDS) {
+      assert.equal(enabledOf(id), false, `${id}: нет сети`);
+    }
+    assert.equal(enabledOf('timelapse.toggleHideInactive'), false, 'нет сети');
+    assert.equal(enabledOf('timelapse.toggleShowDiary'), false, 'нет сети');
   });
 
   it('мысль в фокусе открывает команды мысли; типовой отбор — только с типом', () => {
@@ -312,6 +335,13 @@ describe('panel-commands: доступность по состоянию', () =>
     assert.equal(enabledOf('filter.newTyped'), false, 'мысль без типа — типовой отбор недоступен');
     assert.equal(enabledOf('publication.create'), true, 'сеть открыта');
     assert.equal(enabledOf('chronicle.addRecord'), true, 'сеть открыта');
+    // Волна 23: тогглы таймлапса доступны по одной сети (экран не нужен);
+    // команды экрана спрашивают состояние смонтированного экрана — его нет.
+    assert.equal(enabledOf('timelapse.toggleHideInactive'), true, 'сеть открыта');
+    assert.equal(enabledOf('timelapse.toggleShowDiary'), true, 'сеть открыта');
+    for (const id of TIMELAPSE_SCREEN_COMMANDS) {
+      assert.equal(enabledOf(id), false, `${id}: экран таймлапса не смонтирован`);
+    }
 
     const typed = {
       ...FOCUS,
@@ -631,6 +661,28 @@ describe('panel-commands: команды панелей отбора (ошибк
     assert.equal(enabledOf('filter.apply'), false, 'после размонтирования недоступна');
   });
 
+  it('набор панели «Таймлапс» делает фильтр-команды доступными (волна 23)', () => {
+    store.update({ networkId: 'net-1', activeView: 'timelapse' });
+    const calls: string[] = [];
+    registerFilterPanelCommands('timelapse', {
+      apply: () => calls.push('apply'),
+      clear: () => calls.push('clear'),
+      save: () => calls.push('save'),
+      openSaved: () => calls.push('saved'),
+    });
+    try {
+      for (const id of ['filter.apply', 'filter.clear', 'filter.save', 'filter.saved']) {
+        assert.equal(enabledOf(id), true, `${id}: панель таймлапса смонтирована`);
+        assert.equal(panelCommandInternals.run(id), true, `${id}: тело исполнено`);
+      }
+      assert.deepEqual(calls, ['apply', 'clear', 'save', 'saved']);
+      assert.equal(enabledOf('filter.commands'), false, 'массовых команд у таймлапса нет');
+    } finally {
+      unregisterFilterPanelCommands('timelapse');
+    }
+    assert.equal(enabledOf('filter.apply'), false, 'после размонтирования недоступна');
+  });
+
   it('«Команды ▾» — только у «Структур»', () => {
     store.update({ networkId: 'net-1', activeView: 'chronicle' });
     registerFilterPanelCommands('chronicle', {
@@ -652,6 +704,21 @@ describe('panel-commands: безопасный отказ тел', () => {
   it('без текущей мысли тела команд возвращают false и не открывают диалогов', () => {
     for (const id of [...THOUGHT_COMMANDS, 'filter.newTyped', 'thought.findOnMap']) {
       assert.equal(panelCommandInternals.run(id), false, `${id}: отказ до побочного эффекта`);
+    }
+  });
+
+  it('команды таймлапса без смонтированного экрана возвращают false', () => {
+    for (const id of [
+      'timelapse.jumpStart',
+      'timelapse.jumpEnd',
+      'timelapse.recordToggle',
+      'timelapse.screenshot',
+      'timelapse.settings',
+      'timelapse.fitNetwork',
+      'timelapse.toggleHideInactive',
+      'timelapse.toggleShowDiary',
+    ]) {
+      assert.equal(panelCommandInternals.run(id), false, `${id}: экран не смонтирован — отказ`);
     }
   });
 });
