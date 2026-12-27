@@ -80,6 +80,81 @@
   z-index: 22;
 }
 
+/* --- Полоса дневниковых записей (волна 19, задача bf964f1d) --------------- */
+
+/* Вариант A: прозрачный ряд в потоке `.timelapse-view` между областью холста
+   и хостом полосы времени. Высота зарезервирована всегда при включённой
+   опции (2 ряда × 24 + зазор 4 = 52 px), в том числе для периода без
+   записей. Классы `.diarystrip-*` объявлены только здесь (сторож
+   guard-timelapse-time-strip.test.ts); чипы — нейтральные `.chron-chip`
+   (стиль облачка не наследуется). */
+.diarystrip {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  height: 52px;
+  padding: 0 var(--space-3);
+  background: transparent;
+}
+
+.diarystrip[hidden] {
+  display: none;
+}
+
+/* Воспроизведение: полоса только показывается, клики и колесо не действуют. */
+.diarystrip--playing {
+  pointer-events: none;
+}
+
+.diarystrip-window {
+  position: relative;
+  width: 100%;
+  height: 52px;
+  overflow: hidden;
+}
+
+.diarystrip-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.diarystrip-row {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.diarystrip-chip {
+  margin: 0;
+  max-width: 220px;
+  height: 24px;
+  box-sizing: border-box;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.diarystrip-chip .diarystrip-period {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  color: var(--text-dim);
+}
+
+.diarystrip-chip .diarystrip-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* --- Холст движка таймлапса (волна 4, задача ff013396) ------------------- */
 
 .timelapse-canvas {

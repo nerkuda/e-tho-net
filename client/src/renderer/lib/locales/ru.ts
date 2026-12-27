@@ -3268,6 +3268,7 @@ export const ru = {
   'timelapse.settings.periodBoundDate': 'Указанная дата',
   'timelapse.settings.periodDateTitle': 'Дата границы периода',
   'timelapse.settings.hideInactive': 'Скрывать неактуальные мысли',
+  'timelapse.settings.showDiary': 'Показывать дневниковые записи',
   'timelapse.filterPanel.toggle': 'Условия отбора мыслей',
   'timelapse.filterPanel.setFilter': 'Установить отбор',
   'timelapse.scale.day': 'День',

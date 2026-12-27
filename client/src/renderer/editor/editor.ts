@@ -3439,6 +3439,21 @@ export function revealThoughtDiaryInEditor(id: string): void {
 }
 
 /**
+ * Переход к конкретной записи дневника из полосы дневниковых записей
+ * таймлапса (волна 19, задача bf964f1d): как {@link revealThoughtDiaryInEditor}
+ * (штатное закрытие незакрытых правок другой мысли, раскрытие скрытого
+ * редактора в последней видимой позиции), затем выбор строки записи во вкладке
+ * «Дневник» — {@link openRecordInEditor}. В отличие от «Перейти к дневнику»,
+ * фокус остаётся на холсте таймлапса: панельный переход и кольцо фокуса не
+ * трогаем.
+ */
+export function revealRecordInEditor(thoughtId: string, commentId: string): void {
+  finishOpenEditorEditsBeforeSwitch(thoughtId);
+  showEditorIfHidden();
+  openRecordInEditor(thoughtId, commentId);
+}
+
+/**
  * Открывает мысль в редакторе, активирует вкладку «Комментарий», включает режим
  * правки постоянного комментария и ставит курсор. Приоритет источника позиции:
  * точный диапазон `selection` (задача 59774016 — двойной клик по тексту

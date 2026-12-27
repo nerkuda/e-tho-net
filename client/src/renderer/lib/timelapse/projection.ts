@@ -175,18 +175,29 @@ export function effectiveActualityMs(
  * периоде, содержащем этот момент; интервальная запись пересекает период
  * полуоткрытым пересечением `[validFrom, validTo)`.
  */
+export function diaryActiveInPeriodRange(
+  entry: Pick<IndexedDiaryEntry, 'validFromMs' | 'validToMs'>,
+  positionMs: number,
+  nextPeriodMs: number,
+): boolean {
+  const end = Math.max(entry.validToMs, entry.validFromMs);
+  if (end === entry.validFromMs) {
+    return entry.validFromMs >= positionMs && entry.validFromMs < nextPeriodMs;
+  }
+  return entry.validFromMs < nextPeriodMs && end > positionMs;
+}
+
 export function diaryActiveInPeriod(
   entry: Pick<IndexedDiaryEntry, 'validFromMs' | 'validToMs'>,
   positionMs: number,
   scale: TimelapseScale,
   firstDayOfWeek = 1,
 ): boolean {
-  const next = nextPeriodStart(positionMs, scale, firstDayOfWeek);
-  const end = Math.max(entry.validToMs, entry.validFromMs);
-  if (end === entry.validFromMs) {
-    return entry.validFromMs >= positionMs && entry.validFromMs < next;
-  }
-  return entry.validFromMs < next && end > positionMs;
+  return diaryActiveInPeriodRange(
+    entry,
+    positionMs,
+    nextPeriodStart(positionMs, scale, firstDayOfWeek),
+  );
 }
 
 /** Появление мысли на момент позиции (период появления не позже позиции). */
@@ -467,13 +478,40 @@ export function thoughtRowVisibleAt(
 ): boolean {
   const i = index.thoughtIndexById.get(thoughtId);
   if (i === undefined) return false;
-  const thought = index.thoughts[i]!;
+  return thoughtVisibleForFrame(index, index.thoughts[i]!, positionMs, options);
+}
+
+/** Видимость мысли в кадре (общее правило облачков и полосы дневниковых записей). */
+function thoughtVisibleForFrame(
+  index: TimelapseIndex,
+  thought: IndexedThought,
+  positionMs: number,
+  options: FrameAtOptions,
+): boolean {
   if (!thoughtPresentAt(positionMs, thought.appearancePeriodMs)) return false;
   const snapshotApplies = options.liveSnapshot === true || positionMs >= thought.actualityEffectiveMs;
   if (snapshotApplies && thought.marked) return false;
   const hideInactive = options.hideInactive ?? index.hideInactive;
   if (hideInactive && snapshotApplies && !thought.active) return false;
   return true;
+}
+
+/**
+ * Множество видимых на схеме мыслей на момент позиции (волна 19, Д9): одно
+ * правило `thoughtRowVisibleAt`, построенное за один проход по индексу, — для
+ * моделей, которым видимость нужна для многих целей (полоса дневниковых
+ * записей).
+ */
+export function visibleThoughtIdsAt(
+  index: TimelapseIndex,
+  positionMs: number,
+  options: FrameAtOptions = {},
+): Set<string> {
+  const visible = new Set<string>();
+  for (const thought of index.thoughts) {
+    if (thoughtVisibleForFrame(index, thought, positionMs, options)) visible.add(thought.id);
+  }
+  return visible;
 }
 
 /** Следующее событие после `positionMs` (начало периода) или `null`. */

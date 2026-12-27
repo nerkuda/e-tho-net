@@ -186,6 +186,9 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
     : TIMELAPSE_QUALITY_DEFAULT;
   let linkFilter: LinkTypeFilterInput | null = opts.settings.linkFilter;
   let hideInactive: boolean = opts.settings.hideInactive === true;
+  // Волна 19 (задача bf964f1d): «Показывать дневниковые записи» — по умолчанию
+  // выключено.
+  let showDiary: boolean = opts.settings.showDiary === true;
   // Волна 16: размеры имени над мини-облачком (группа «Параметры схемы»).
   let minNameWidth = clampMinNameWidthPx(opts.settings.minNameWidthPx);
   let maxNameWidth = clampMaxNameWidthPx(opts.settings.maxNameWidthPx);
@@ -474,6 +477,20 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
   });
   hideInactiveRow.append(hideInactiveControl.row);
 
+  // Волна 19 (задача bf964f1d, требование b7227b2b): «Показывать дневниковые
+  // записи» — штатный флажок сразу после «Скрывать неактуальные мысли»; по
+  // умолчанию выключен.
+  const showDiaryRow = div('timelapse-settings-row');
+  const showDiaryControl = checkboxRow({
+    label: t('timelapse.settings.showDiary'),
+    checked: showDiary,
+    extraClass: 'timelapse-settings-show-diary',
+    onChange: (checked) => {
+      showDiary = checked;
+    },
+  });
+  showDiaryRow.append(showDiaryControl.row);
+
   // Две группы по схеме заказчика (волна 15): заголовки — штатный
   // `.settings-section-title`, содержимое группы — с отступом от края
   // заголовка, между группами вертикальный отступ (стили экрана).
@@ -483,7 +500,7 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
     el('h3', 'settings-section-title', t('timelapse.settings.groupScale')),
     groupScaleBody,
   );
-  groupScaleBody.append(scaleRow, periodRow, hideInactiveRow, linkFilterRow);
+  groupScaleBody.append(scaleRow, periodRow, hideInactiveRow, showDiaryRow, linkFilterRow);
 
   // Волна 16 (компоновка — волна 17): вторая группа «Параметры схемы» между
   // «Масштаб и ограничения» и «Параметры воспроизведения».
@@ -569,6 +586,7 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
             hideInactive,
             minNameWidthPx: clampMinNameWidthPx(minNameWidth),
             maxNameWidthPx: clampMaxNameWidthPx(maxNameWidth),
+            showDiary,
           });
         },
       },

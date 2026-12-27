@@ -33,6 +33,7 @@ import { buildMonthCalendar } from './month-calendar.js';
 import {
   addDays,
   isValidLocalDay,
+  pad2,
   setPeriodFrom,
   setPeriodTimeFrom,
   setPeriodTimeTo,
@@ -159,6 +160,13 @@ export function formatRecordPeriod(
 ): string {
   const to = toInstant ?? fromInstant;
   const withTime = useTime === true;
+  // Быстрый путь для валидных инстансов (волна 19, Д9): один разбор каждой
+  // границы вместо четырёх `new Date(…)` в `datePeriodValueFromInstants`.
+  const fromMs = Date.parse(fromInstant);
+  const toMs = Date.parse(to);
+  if (!Number.isNaN(fromMs) && !Number.isNaN(toMs)) {
+    return formatRecordPeriodMs(fromMs, toMs, withTime);
+  }
   const value = datePeriodValueFromInstants(fromInstant, to, withTime, withTime);
   // `datePeriodValueFromInstants` ставит режим «дата» по совпадению ДАТ, но
   // запись одного дня с разным временем границ — это период: показываем
@@ -167,6 +175,40 @@ export function formatRecordPeriod(
     value.mode = 'period';
   }
   return formatDatePeriodValue(value);
+}
+
+/**
+ * То же отображение периода записи по готовым инстансам в мс (волна 19, Д9):
+ * полоса дневниковых записей строит подпись для тысяч записей периода, и
+ * разбор ISO-строк на каждую границу дорог. Семантика идентична
+ * {@link formatRecordPeriod}.
+ */
+export function formatRecordPeriodMs(
+  fromMs: number,
+  toMs: number | null,
+  useTime: boolean,
+): string {
+  const to = toMs ?? fromMs;
+  const withTime = useTime === true;
+  const fromDate = new Date(fromMs);
+  const from = `${fromDate.getFullYear()}-${pad2(fromDate.getMonth() + 1)}-${pad2(fromDate.getDate())}`;
+  const fromTime = `${pad2(fromDate.getHours())}:${pad2(fromDate.getMinutes())}`;
+  // Запись-момент (конец совпал с началом) — один Date и одна дата.
+  if (to === fromMs) {
+    return withTime ? `${from} ${fromTime}` : from;
+  }
+  const toDate = new Date(to);
+  const toDay = `${toDate.getFullYear()}-${pad2(toDate.getMonth() + 1)}-${pad2(toDate.getDate())}`;
+  if (from === toDay) {
+    if (!withTime) return from;
+    const toTime = `${pad2(toDate.getHours())}:${pad2(toDate.getMinutes())}`;
+    return fromTime === toTime
+      ? `${from} ${fromTime}`
+      : `${from}, ${fromTime} - ${toTime}`;
+  }
+  if (!withTime) return `${from} - ${toDay}`;
+  const toTime = `${pad2(toDate.getHours())}:${pad2(toDate.getMinutes())}`;
+  return `${from} ${fromTime} - ${toDay} ${toTime}`;
 }
 
 /**

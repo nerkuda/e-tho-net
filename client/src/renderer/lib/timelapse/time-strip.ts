@@ -191,6 +191,12 @@ export interface TimelapseSettings {
    * мини-облачком; целое 48–400 px, по умолчанию 160.
    */
   maxNameWidthPx: number;
+  /**
+   * Показывать дневниковые записи (волна 19, задача bf964f1d, требование
+   * b7227b2b): включённый флажок показывает над полосой времени полосу
+   * дневниковых записей выбранного периода; по умолчанию выключен.
+   */
+  showDiary: boolean;
 }
 
 /**
@@ -220,6 +226,8 @@ export interface TimelapseSavedState {
   minNameWidthPx: number;
   /** Максимальная ширина подписи мысли (волна 16); по умолчанию 160. */
   maxNameWidthPx: number;
+  /** Показывать дневниковые записи (волна 19, задача bf964f1d); по умолчанию `false`. */
+  showDiary: boolean;
 }
 
 /** Проверка значения масштаба. */
@@ -386,17 +394,29 @@ export function appearanceByThoughtId(history: TimelapseHistory): Map<string, nu
  * остаются только отобранные мысли, связи между ними (оба конца в наборе) и
  * дневниковые записи, привязанные к этим мыслям или связям. `selectedIds ===
  * null` — отбора нет, история возвращается как есть (тот же объект).
+ *
+ * Волна 19 (задача bf964f1d, требование b7227b2b): HOME — всегда проходящая.
+ * При активном отборе и известном `homeId` сохраняются дневниковые строки
+ * HOME (цель записей HOME участвует в полосе дневниковых записей); мысль и
+ * связи HOME в кадр отбора не добавляются — подсветка облачков HOME не
+ * меняется (индекс и так исключает записи HOME из `thought.diary`).
  */
 export function filterTimelapseHistory(
   history: TimelapseHistory,
   selectedIds: ReadonlySet<string> | null,
+  homeId: string | null = null,
 ): TimelapseHistory {
   if (selectedIds === null) return history;
   const thoughts = history.thoughts.filter((row) => selectedIds.has(row[0]));
   const thoughtIds = new Set(thoughts.map((row) => row[0]));
   const links = history.links.filter((row) => thoughtIds.has(row[1]) && thoughtIds.has(row[2]));
   const linkIds = new Set(links.map((row) => row[0]));
-  const diary = history.diary.filter((row) => thoughtIds.has(row[1]) || linkIds.has(row[1]));
+  const diary = history.diary.filter(
+    (row) =>
+      thoughtIds.has(row[1]) ||
+      linkIds.has(row[1]) ||
+      (homeId !== null && row[1] === homeId),
+  );
   return { thoughts, links, diary };
 }
 
@@ -847,6 +867,7 @@ export function defaultTimelapseSavedState(): TimelapseSavedState {
     hideInactive: false,
     minNameWidthPx: TIMELAPSE_MIN_NAME_WIDTH_DEFAULT,
     maxNameWidthPx: TIMELAPSE_MAX_NAME_WIDTH_DEFAULT,
+    showDiary: false,
   };
 }
 
@@ -899,6 +920,8 @@ export function parseTimelapseSavedState(raw: unknown): TimelapseSavedState {
     hideInactive: record.hideInactive === true,
     minNameWidthPx: clampMinNameWidthPx(record.minNameWidthPx),
     maxNameWidthPx: clampMaxNameWidthPx(record.maxNameWidthPx),
+    // Волна 19: старые сохранения без поля читаются как «выключено».
+    showDiary: record.showDiary === true,
   };
 }
 
@@ -917,6 +940,7 @@ export function serializeTimelapseSavedState(state: TimelapseSavedState): string
     hideInactive: state.hideInactive === true,
     minNameWidthPx: clampMinNameWidthPx(state.minNameWidthPx),
     maxNameWidthPx: clampMaxNameWidthPx(state.maxNameWidthPx),
+    showDiary: state.showDiary === true,
   });
 }
 

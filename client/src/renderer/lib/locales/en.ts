@@ -3208,6 +3208,7 @@ export const en = {
   'timelapse.settings.periodBoundDate': 'Specified date',
   'timelapse.settings.periodDateTitle': 'Period boundary date',
   'timelapse.settings.hideInactive': 'Hide inactive thoughts',
+  'timelapse.settings.showDiary': 'Show diary entries',
   'timelapse.filterPanel.toggle': 'Thought filter conditions',
   'timelapse.filterPanel.setFilter': 'Set filter',
   'timelapse.scale.day': 'Day',

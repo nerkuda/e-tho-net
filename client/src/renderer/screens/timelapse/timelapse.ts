@@ -48,17 +48,23 @@
 
 import {
   STRUCTURES_QUERY_IDS_MAX_LIMIT,
+  TIMELAPSE_DIARY_TITLE_MAX,
   UI_STATE_KEY,
   type AnyRealtimeEvent,
   type FilterAst,
   type SearchNameHit,
+  type TimelapseDiaryLabel,
   type TimelapseHistory,
 } from '@etn/shared';
 
 import { showLinkContextMenu, showOutOfCanvasThoughtMenu } from '../../canvas/context-menu.js';
 import { div, errText, span } from '../../lib/dom.js';
 import { resolveFirstDayOfWeek, type FirstDayOfWeekSource } from '../../lib/dates.js';
-import { openRecordInEditor, openThoughtInEditor } from '../../editor/editor.js';
+import {
+  openRecordInEditor,
+  openThoughtInEditor,
+  revealRecordInEditor,
+} from '../../editor/editor.js';
 import { setTimelapseEditDate } from '../../lib/edit-date-context.js';
 import { currentThoughtId } from '../../history.js';
 import { doubleClickFocusOnMap } from '../../lib/thought-cloud.js';
@@ -102,6 +108,11 @@ import {
 } from '../../lib/timelapse/engine.js';
 import { applyTimelapseLiveEvent } from '../../lib/timelapse/live.js';
 import {
+  buildDiaryStripItems,
+  type DiaryStripItem,
+} from '../../lib/timelapse/diary-strip-model.js';
+import { recordDisplayTitle } from '../../lib/record-title.js';
+import {
   buildTimelapseIndex,
   diaryActiveInPeriod,
   type IndexedDiaryEntry,
@@ -119,6 +130,7 @@ import {
   networkAgeDays,
   parseTimelapseSavedState,
   periodIncludesNow,
+  periodStart,
   searchTargetForThought,
   serializeTimelapseSavedState,
   TIMELAPSE_STATE_KEY,
@@ -138,6 +150,7 @@ import {
   type TimelapseFilterPanelHandle,
 } from './filter-panel.js';
 import { store } from '../../state.js';
+import { createDiaryStrip } from './diary-strip.js';
 import { openTimelapseSettingsDialog } from './settings-dialog.js';
 
 /** Предел страниц серверного id-набора (2000 id на страницу, как у структур). */
@@ -145,6 +158,28 @@ const FILTER_PAGES_MAX = 200;
 
 /** Задержка отложенной записи позиции в `ui_state` (переживает серию движений). */
 const PERSIST_DELAY_MS = 250;
+
+/**
+ * Минимальный интервал обновления полосы дневниковых записей во время
+ * воспроизведения (волна 19, требование b7227b2b): не чаще раза в 100 мс.
+ */
+const DIARY_PLAYBACK_THROTTLE_MS = 100;
+
+/** Состояние загрузки подписей записей полосы дневниковых записей. */
+type DiaryLabelsState = 'idle' | 'loading' | 'ready' | 'error';
+
+/** Входы полосы дневниковых записей, по которым пропускается пересборка. */
+interface DiarySyncInputs {
+  visible: boolean;
+  playing: boolean;
+  periodKey: string | null;
+  positionMs: number | null;
+  labelsState: DiaryLabelsState;
+  labelsVersion: number;
+  filtered: TimelapseHistory | null;
+  index: TimelapseIndex | null;
+  homeId: string | null;
+}
 
 /** Ширина панели отбора таймлапса — как у «Структур мыслей» (230–420 px). */
 const TIMELAPSE_FILTER_W_MIN = 230;
@@ -364,7 +399,20 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   webglNotice.append(webglNoticeText);
   canvasArea.append(canvasRoot, webglNotice);
   const stripHost = div('timelapse-strip-host');
-  view.append(toolbar, canvasArea, stripHost);
+  // Полоса дневниковых записей (волна 19, задача bf964f1d): композитный
+  // экранный модуль (ADR модуля) — прозрачный ряд в потоке между областью
+  // холста и хостом полосы времени (вариант A компоновки); высота
+  // зарезервирована при включённой опции, холст и камера не меняются.
+  const diaryStrip = createDiaryStrip({
+    onOpenRecord: (recordId, thoughtId) => {
+      handleDiaryOpen(recordId, thoughtId);
+    },
+    targetLabel: (thoughtId) => resolveThoughtLabel(thoughtId),
+    onChange: () => {
+      if (!destroyed) syncAttrs();
+    },
+  });
+  view.append(toolbar, canvasArea, diaryStrip.root, stripHost);
   hostEl.append(view);
 
   // --- Состояние экрана ----------------------------------------------------
@@ -397,6 +445,23 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   let loadSeq = 0;
   let loadPromise: Promise<void> | null = null;
   let persistTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Слой загруженной истории (ключ кэша подписей записей, волна 19). */
+  let loadedLayerId: string | null = null;
+
+  // Полоса дневниковых записей (волна 19, задача bf964f1d): подписи записей
+  // грузятся одним запросом на сессию просмотра при включённой настройке
+  // (ETag-кэш бэкенда — как у истории) и правятся живыми событиями.
+  let diaryLabels: Map<string, TimelapseDiaryLabel> | null = null;
+  let diaryLabelsState: DiaryLabelsState = 'idle';
+  let diaryLabelsKey: string | null = null;
+  let diaryLabelsSeq = 0;
+  let diaryLabelsVersion = 0;
+  /** Событие подписей пришло, пока запрос в полёте, — перечитать после ответа. */
+  let diaryLabelsStale = false;
+  let diaryThrottleTimer: ReturnType<typeof setTimeout> | null = null;
+  let diaryLastSyncMs = 0;
+  let diaryLastInputs: DiarySyncInputs | null = null;
+  let diaryLastItems: DiaryStripItem[] = [];
 
   // Состояние волны 4: индекс проекции, движок, кадр, живой режим, бюджет.
   let engine: TimelapseEngineHandle | null = null;
@@ -716,6 +781,16 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       saved.linkFilter !== null ? 'true' : 'false',
     );
     view.setAttribute('data-timelapse-hide-inactive', saved.hideInactive ? 'true' : 'false');
+    // Волна 19: полоса дневниковых записей (настройка, видимость, чипы,
+    // переполнение, прокрутка, воспроизведение, состояние подписей).
+    const diary = diaryStrip.snapshot();
+    view.setAttribute('data-timelapse-show-diary', saved.showDiary ? 'true' : 'false');
+    view.setAttribute('data-timelapse-diary-visible', diary.visible ? 'true' : 'false');
+    view.setAttribute('data-timelapse-diary-count', String(diary.count));
+    view.setAttribute('data-timelapse-diary-overflow', diary.overflow ? 'true' : 'false');
+    view.setAttribute('data-timelapse-diary-scroll', String(diary.scroll));
+    view.setAttribute('data-timelapse-diary-playing', diary.playing ? 'true' : 'false');
+    view.setAttribute('data-timelapse-diary-labels', diaryLabelsState);
     view.setAttribute(
       'data-timelapse-filter-count',
       filterIds === null ? '' : String(filterIds.size),
@@ -753,10 +828,299 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     view.setAttribute('data-timelapse-export-busy', exportBusy ? 'true' : 'false');
   }
 
+  // --- Полоса дневниковых записей (волна 19, задача bf964f1d) --------------
+
+  /**
+   * Загрузка подписей записей дневника сети: один запрос на сессию просмотра
+   * при включённой настройке (ETag-кэш бэкенда — как у истории). `force` —
+   * перечитать, когда локальный пересчёт имени по одному событию невозможен.
+   * Ошибка сети: полоса остаётся видимой (высота зарезервирована), чипы не
+   * показываются — ложных «Пустая запись» нет; состояние — в атрибуте
+   * `data-timelapse-diary-labels="error"`.
+   */
+  async function ensureDiaryLabels(force = false): Promise<void> {
+    if (!saved.showDiary) return;
+    const networkId = loadedNetworkId;
+    if (networkId === null) return;
+    const key = `${networkId}:${loadedLayerId ?? ''}`;
+    if (
+      !force &&
+      diaryLabelsKey === key &&
+      (diaryLabelsState === 'loading' || diaryLabelsState === 'ready')
+    ) {
+      return;
+    }
+    const seq = ++diaryLabelsSeq;
+    diaryLabelsKey = key;
+    if (diaryLabels === null) diaryLabelsState = 'loading';
+    syncDiary();
+    syncAttrs();
+    try {
+      const labels = await etn.networks.timelapseDiary(networkId, loadedLayerId ?? undefined);
+      if (destroyed || seq !== diaryLabelsSeq) return;
+      diaryLabels = new Map(labels.map((label) => [label.id, label]));
+      diaryLabelsState = 'ready';
+      diaryLabelsVersion += 1;
+      syncDiary();
+      syncAttrs();
+      if (diaryLabelsStale) {
+        diaryLabelsStale = false;
+        void ensureDiaryLabels(true);
+      }
+    } catch {
+      if (destroyed || seq !== diaryLabelsSeq) return;
+      if (diaryLabels === null) diaryLabelsState = 'error';
+      syncDiary();
+      syncAttrs();
+    }
+  }
+
+  /**
+   * Живая инвалидация подписей полосы дневниковых записей: создание/удаление
+   * хронологической записи и правки имени/периода/«учитывать время» обновляют
+   * карту локально; правка тела или очистка имени без тела требуют текста
+   * записи — перечитывание подписей (ETag-кэш бэкенда).
+   */
+  function applyDiaryLabelLiveEvent(event: AnyRealtimeEvent): void {
+    if (diaryLabelsState === 'loading') {
+      if (event.type === 'comment.created' && event.data.comment.kind === 'chronological') {
+        diaryLabelsStale = true;
+      } else if (event.type === 'comment.updated' && event.data.kind === 'chronological') {
+        diaryLabelsStale = true;
+      } else if (event.type === 'comment.deleted') {
+        diaryLabelsStale = true;
+      }
+      return;
+    }
+    if (diaryLabels === null || diaryLabelsState !== 'ready') return;
+    if (event.type === 'comment.created') {
+      const comment = event.data.comment;
+      if (comment.kind !== 'chronological') return;
+      diaryLabels.set(comment.id, {
+        id: comment.id,
+        displayTitle: recordDisplayTitle(comment.title, comment.body_md, TIMELAPSE_DIARY_TITLE_MAX),
+        title: comment.title,
+        valid_from: comment.valid_from,
+        valid_to: comment.valid_to ?? comment.valid_from,
+        use_time: comment.use_time === true,
+      });
+      diaryLabelsVersion += 1;
+      syncDiary();
+      syncAttrs();
+      return;
+    }
+    if (event.type === 'comment.updated') {
+      const data = event.data;
+      if (data.kind !== 'chronological') return;
+      const current = diaryLabels.get(data.id);
+      if (current === undefined) return;
+      const changes = data.changes;
+      const touchesLabel =
+        changes.title !== undefined ||
+        changes.body_md !== undefined ||
+        changes.valid_from !== undefined ||
+        changes.valid_to !== undefined ||
+        changes.use_time !== undefined;
+      if (!touchesLabel) return;
+      const nextTitle = changes.title !== undefined ? changes.title : current.title;
+      const nextFrom = changes.valid_from ?? current.valid_from;
+      const nextTo =
+        changes.valid_to !== undefined
+          ? (changes.valid_to ?? nextFrom)
+          : (current.valid_to ?? nextFrom);
+      const nextUseTime =
+        changes.use_time !== undefined ? changes.use_time === true : current.use_time;
+      let nextDisplayTitle = current.displayTitle;
+      if (changes.title !== undefined || changes.body_md !== undefined) {
+        if (changes.body_md !== undefined) {
+          nextDisplayTitle = recordDisplayTitle(
+            nextTitle,
+            changes.body_md,
+            TIMELAPSE_DIARY_TITLE_MAX,
+          );
+        } else if (nextTitle !== null && nextTitle.trim() !== '') {
+          nextDisplayTitle = nextTitle.trim();
+        } else if (current.title !== null && current.title.trim() !== '') {
+          // Имя очищено — отображаемое имя теперь из тела, которого в событии
+          // нет: перечитываем подписи.
+          void ensureDiaryLabels(true);
+          return;
+        }
+      }
+      diaryLabels.set(data.id, {
+        id: data.id,
+        displayTitle: nextDisplayTitle,
+        title: nextTitle,
+        valid_from: nextFrom,
+        valid_to: nextTo,
+        use_time: nextUseTime,
+      });
+      diaryLabelsVersion += 1;
+      syncDiary();
+      syncAttrs();
+      return;
+    }
+    if (event.type === 'comment.deleted') {
+      if (!diaryLabels.has(event.data.id)) return;
+      diaryLabels.delete(event.data.id);
+      diaryLabelsVersion += 1;
+      syncDiary();
+      syncAttrs();
+    }
+  }
+
+  function sameDiaryItems(a: readonly DiaryStripItem[], b: readonly DiaryStripItem[]): boolean {
+    if (a === b) return true;
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      const x = a[i]!;
+      const y = b[i]!;
+      if (
+        x.id !== y.id ||
+        x.displayTitle !== y.displayTitle ||
+        x.periodText !== y.periodText ||
+        x.validFromMs !== y.validFromMs ||
+        x.validToMs !== y.validToMs ||
+        x.useTime !== y.useTime ||
+        x.targets.length !== y.targets.length
+      ) {
+        return false;
+      }
+      for (let j = 0; j < x.targets.length; j += 1) {
+        if (x.targets[j]!.id !== y.targets[j]!.id || x.targets[j]!.isHome !== y.targets[j]!.isHome) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /** Пересборка состояния полосы дневниковых записей (без ограничения частоты). */
+  function syncDiaryNow(): void {
+    if (destroyed) return;
+    const show = saved.showDiary === true;
+    const ready = !loading && error === null && history !== null && range !== null;
+    const visible = show && ready;
+    const position = positionMs;
+    const periodKey =
+      visible && position !== null ? `${scale}:${periodStart(position, scale, fdw())}` : null;
+    const inputs: DiarySyncInputs = {
+      visible,
+      playing,
+      periodKey,
+      positionMs: position,
+      labelsState: diaryLabelsState,
+      labelsVersion: diaryLabelsVersion,
+      filtered,
+      index,
+      homeId,
+    };
+    const prev = diaryLastInputs;
+    if (
+      prev !== null &&
+      prev.visible === inputs.visible &&
+      prev.playing === inputs.playing &&
+      prev.periodKey === inputs.periodKey &&
+      prev.positionMs === inputs.positionMs &&
+      prev.labelsState === inputs.labelsState &&
+      prev.labelsVersion === inputs.labelsVersion &&
+      prev.filtered === inputs.filtered &&
+      prev.index === inputs.index &&
+      prev.homeId === inputs.homeId
+    ) {
+      return;
+    }
+    let items: DiaryStripItem[] = [];
+    if (
+      visible &&
+      diaryLabelsState === 'ready' &&
+      filtered !== null &&
+      index !== null &&
+      position !== null
+    ) {
+      const nextItems = buildDiaryStripItems({
+        history: filtered,
+        index,
+        positionMs: position,
+        liveSnapshot: isLivePosition(),
+        labels: diaryLabels,
+        homeId,
+      });
+      if (!sameDiaryItems(diaryLastItems, nextItems)) diaryLastItems = nextItems;
+      items = diaryLastItems;
+    }
+    diaryLastInputs = inputs;
+    diaryStrip.setState({ visible, items, playing, periodKey });
+  }
+
+  function cancelDiaryThrottle(): void {
+    if (diaryThrottleTimer !== null) {
+      clearTimeout(diaryThrottleTimer);
+      diaryThrottleTimer = null;
+    }
+  }
+
+  /**
+   * Синхронизация полосы дневниковых записей: на паузе — сразу; во время
+   * воспроизведения — не чаще раза в 100 мс (ведущее + замыкающее ограничение).
+   */
+  function syncDiary(): void {
+    if (destroyed) return;
+    if (!playing) {
+      cancelDiaryThrottle();
+      diaryLastSyncMs = performance.now();
+      syncDiaryNow();
+      return;
+    }
+    const now = performance.now();
+    const since = now - diaryLastSyncMs;
+    if (diaryLastSyncMs === 0 || since >= DIARY_PLAYBACK_THROTTLE_MS) {
+      diaryLastSyncMs = now;
+      syncDiaryNow();
+      return;
+    }
+    if (diaryThrottleTimer === null) {
+      diaryThrottleTimer = setTimeout(() => {
+        diaryThrottleTimer = null;
+        if (destroyed) return;
+        diaryLastSyncMs = performance.now();
+        syncDiaryNow();
+      }, DIARY_PLAYBACK_THROTTLE_MS - since);
+    }
+  }
+
+  /** Имя мысли для пункта меню целей записи (резолв батчем, откат — id). */
+  async function resolveThoughtLabel(thoughtId: string): Promise<string> {
+    const networkId = loadedNetworkId ?? store.state.networkId;
+    if (networkId === null) return thoughtId;
+    try {
+      const refs = await etn.thoughts.resolve(networkId, [thoughtId]);
+      const title = refs.find((ref) => ref.id === thoughtId)?.title ?? '';
+      return title.trim() !== '' ? title : thoughtId;
+    } catch {
+      return thoughtId;
+    }
+  }
+
+  /**
+   * Клик по чипу полосы дневниковых записей: камера наводится на цель (как
+   * `handleSearchPick`), редактор открывается на вкладке «Дневник» с выбранной
+   * записью; скрытый редактор раскрывается (прецедент «Перейти к дневнику»).
+   */
+  function handleDiaryOpen(recordId: string, thoughtId: string): void {
+    if (destroyed || playing) return;
+    cameraTarget = thoughtId;
+    engine?.focusThought(thoughtId);
+    revealRecordInEditor(thoughtId, recordId);
+    syncCurrentThought();
+    syncAttrs();
+  }
+
   function syncAll(): void {
     syncStrip();
     renderCanvasState();
     syncCanvasVisibility();
+    syncDiary();
     syncAttrs();
   }
 
@@ -838,9 +1202,13 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
 
   function applyEngineData(reason: 'load' | 'filter' | 'scale' | 'live'): void {
     buildIndex();
-    if (engine === null) return;
+    if (engine === null) {
+      syncDiary();
+      return;
+    }
     if (index === null || range === null || positionMs === null) {
       engine.clear();
+      syncDiary();
       return;
     }
     engine.setData(index, {
@@ -855,6 +1223,8 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       maxNameWidthPx: saved.maxNameWidthPx,
       selectionActive: appliedFilter !== null,
     });
+    // Полоса дневниковых записей (волна 19): индекс/отбор/кадр изменились.
+    syncDiary();
   }
 
   /** Первая запись периода для мысли (открытие вкладки «Дневник», e66de4d9). */
@@ -907,6 +1277,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     saved.positionMs = ms;
     cameraTarget = null;
     syncStrip();
+    syncDiary();
     syncAttrs();
     persistState('debounced');
   }
@@ -931,6 +1302,9 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     // Достигли «сегодня» (или движок остановился сам) — запись завершается и
     // предлагает сохранение (требование 7579ae3e).
     if (recordingSession !== null) void finishRecording(true);
+    cancelDiaryThrottle();
+    diaryLastSyncMs = 0;
+    syncDiary();
     syncAttrs();
   }
 
@@ -939,6 +1313,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   function handleLiveEvent(event: AnyRealtimeEvent): void {
     if (destroyed || history === null || loadedNetworkId === null) return;
     if (event.network_id !== loadedNetworkId) return;
+    applyDiaryLabelLiveEvent(event);
     const update = applyTimelapseLiveEvent(history, event);
     const visibleToday = isLivePosition();
     if (update.resync) {
@@ -991,6 +1366,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     } else {
       liveDirty = true;
       syncStrip();
+      syncDiary();
       syncAttrs();
     }
   }
@@ -1193,6 +1569,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     if (recordingSession !== null) void finishRecording(!destroyed);
     if (wasPlaying) {
       syncStrip();
+      syncDiary();
       syncAttrs();
     }
   }
@@ -1209,6 +1586,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     cameraTarget = null;
     if (playing && source === 'user') stopPlaybackInternal();
     syncStrip();
+    syncDiary();
     syncAttrs();
     persistState(persist);
     if (source === 'engine' || engine === null) return;
@@ -1260,6 +1638,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
         linkFilter: saved.linkFilter,
         period: saved.period,
         hideInactive: saved.hideInactive,
+        showDiary: saved.showDiary,
         minNameWidthPx: saved.minNameWidthPx,
         maxNameWidthPx: saved.maxNameWidthPx,
       },
@@ -1282,6 +1661,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       linkFilter: next.linkFilter,
       period: next.period,
       hideInactive: next.hideInactive,
+      showDiary: next.showDiary,
       minNameWidthPx: next.minNameWidthPx,
       maxNameWidthPx: next.maxNameWidthPx,
     };
@@ -1304,6 +1684,9 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     );
     syncAll();
     persistState('now');
+    // Полоса дневниковых записей (волна 19): включение опции догружает подписи
+    // записей (один запрос на сессию; уже загруженные остаются в кэше).
+    if (next.showDiary) void ensureDiaryLabels();
   }
 
   // --- Отбор: серверный id-набор + пересечение на клиенте -------------------
@@ -1313,7 +1696,10 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       filtered = null;
       return;
     }
-    const byThoughts = filterTimelapseHistory(history, filterIds);
+    // Дневниковые строки HOME сохраняются при отборе (волна 19, HOME — всегда
+    // проходящая цель полосы дневниковых записей); мысль и связи HOME в кадр
+    // отбора не добавляются — подсветка облачков HOME не меняется.
+    const byThoughts = filterTimelapseHistory(history, filterIds, homeId);
     filtered = filterTimelapseHistoryByLinkTypes(
       byThoughts,
       saved.linkFilter,
@@ -1368,6 +1754,19 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     flushPersist();
     loadingKey = key;
     failedKey = null;
+    loadedLayerId = layerId;
+    // Подписи полосы дневниковых записей (волна 19): та же сеть и тот же слой
+    // — кэш сессии остаётся (повторный вход/перезагрузка не шлют запрос);
+    // другая сеть или слой — сброс и загрузка по настройке.
+    if (diaryLabelsKey !== key) {
+      cancelDiaryThrottle();
+      diaryLabelsSeq++;
+      diaryLabels = null;
+      diaryLabelsState = 'idle';
+      diaryLabelsKey = null;
+      diaryLabelsStale = false;
+      diaryLabelsVersion++;
+    }
     stopPlaybackInternal();
     loading = true;
     error = null;
@@ -1452,6 +1851,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       // Восстановленная или прижатая позиция (03b5f7fc) и первый вход: фиксируем
       // в ui_state, чтобы следующий вход не считался первым.
       if (computedRange !== null) persistState('now');
+      if (saved.showDiary) void ensureDiaryLabels();
       if (appliedFilter !== null) void refreshFilter();
     } catch (err) {
       if (seq !== loadSeq || destroyed) return;
@@ -1515,6 +1915,10 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     if (recordArmed) startRecording();
     playbackDriver?.start();
     syncStrip();
+    // Полоса дневниковых записей (волна 19): на старте — сразу (сброс
+    // прокрутки и `pointer-events: none`), далее — не чаще раза в 100 мс.
+    diaryLastSyncMs = 0;
+    syncDiary();
     syncAttrs();
     return true;
   }
@@ -1627,7 +2031,10 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
         engine.destroy();
         engine = null;
       }
+      cancelDiaryThrottle();
+      diaryLabelsSeq++;
       suggest.dispose();
+      diaryStrip.destroy();
       strip.destroy();
       filterFrame?.destroy();
       filterFrame = null;
