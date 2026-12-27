@@ -517,6 +517,70 @@ describe('lib: модель полосы дневниковых записей �
       ]);
       const items = build(history, { positionMs: day, labels });
       assert.equal(items[0]!.displayTitle, '');
+      assert.equal(items[0]!.fullTitle, '', 'пустая запись — пустое полное имя (подстановка — за экраном)');
+    });
+
+    it('волна 21: fullTitle — title подписи целиком; из тела — displayTitle (усечённый сервером)', () => {
+      const history: TimelapseHistory = {
+        thoughts: [thoughtRow('t1', local(2024, 1, 1))],
+        links: [],
+        diary: [diaryRow('r-title', 't1', day, day), diaryRow('r-body', 't1', day, day)],
+      };
+      const longBodyLine = `${'Длинная строка тела '.repeat(8)}…`;
+      const labels = new Map<string, TimelapseDiaryLabel>([
+        [
+          'r-title',
+          {
+            id: 'r-title',
+            displayTitle: 'Собственный заголовок записи',
+            title: 'Собственный заголовок записи',
+            valid_from: iso(day),
+            valid_to: iso(day),
+            use_time: false,
+          },
+        ],
+        [
+          'r-body',
+          {
+            id: 'r-body',
+            displayTitle: longBodyLine,
+            title: null,
+            valid_from: iso(day),
+            valid_to: iso(day),
+            use_time: false,
+          },
+        ],
+      ]);
+      const items = build(history, { positionMs: day, labels });
+      const titled = items.find((item) => item.id === 'r-title')!;
+      assert.equal(titled.fullTitle, 'Собственный заголовок записи');
+      const bodyNamed = items.find((item) => item.id === 'r-body')!;
+      assert.equal(bodyNamed.fullTitle, longBodyLine, 'имя из тела — displayTitle как есть (усечение сервером)');
+      assert.equal(bodyNamed.displayTitle, longBodyLine);
+    });
+
+    it('волна 21: fullTitle берёт title подписи, даже если displayTitle отличается (обрезка)', () => {
+      const history: TimelapseHistory = {
+        thoughts: [thoughtRow('t1', local(2024, 1, 1))],
+        links: [],
+        diary: [diaryRow('r-own', 't1', day, day)],
+      };
+      const labels = new Map<string, TimelapseDiaryLabel>([
+        [
+          'r-own',
+          {
+            id: 'r-own',
+            displayTitle: 'Короткое имя',
+            title: '   Полный собственный заголовок записи  ',
+            valid_from: iso(day),
+            valid_to: iso(day),
+            use_time: false,
+          },
+        ],
+      ]);
+      const items = build(history, { positionMs: day, labels });
+      assert.equal(items[0]!.fullTitle, 'Полный собственный заголовок записи', 'title целиком, без пробелов по краям');
+      assert.equal(items[0]!.displayTitle, 'Короткое имя');
     });
   });
 
@@ -525,6 +589,7 @@ describe('lib: модель полосы дневниковых записей �
       return {
         id: 'r1',
         displayTitle: '',
+        fullTitle: '',
         periodText: '',
         validFromMs: 0,
         validToMs: 0,

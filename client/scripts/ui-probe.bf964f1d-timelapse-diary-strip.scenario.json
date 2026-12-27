@@ -1,7 +1,7 @@
 {
   "name": "bf964f1d-timelapse-diary-strip",
-  "description": "Волна 19 (задача bf964f1d, требование b7227b2b): полоса дневниковых записей над полосой времени таймлапса. Сид ui-probe.bf964f1d-timelapse-diary-seed.mjs раскладывает записи: HOME 15.08.2026; неделя переполнения 14–20.09.2026 (24 записи: имя из title, имя из первой строки md-тела, пустая запись с diary.emptyTitle, use_time, интервальная, многоместная с целями Alpha+Beta+HOME, 18 заполнителей); пустая неделя 09–15.11.2026; сегодняшняя запись на мысли стенда. Сценарий проверяет: при выключенной опции полосы нет (hidden, height 0); в диалоге настроек чекбокс «Показывать дневниковые записи» стоит сразу после «Скрывать неактуальные мысли», по умолчанию выключен, «Применить» сохраняет showDiary=true и scale=week; полоса прозрачна, высота 52 px, стоит в потоке .timelapse-view между холстом и хостом полосы времени; период HOME показывает одну запись (имя из тела, период локальной датой, иконка календаря, высота чипа 24); скрытый редактор раскрывается по клику на чип HOME, камера на HOME, вкладка «Дневник» на выбранной записи; пустой период — полоса видна (height 52, count 0), колесо ничего не делает и не гасится; период переполнения — count 24, overflow=true, порядок первых шести чипов (valid_from ↑), локализованное пустое имя, период с временем у use_time, период интервала; колесо гасит событие и двигает прокрутку на ряд (transform -28px), вверх возвращает; смена периода сбрасывает прокрутку; клик по одноцелевой записи — камера на цель, редактор на «Дневнике» с активной записью; многоместная запись — меню из двух целей без HOME, Esc и клик вне отменяют без перехода, выбор цели ведёт к ней; старт воспроизведения сбрасывает прокрутку, полоса видна, pointer-events none, клик и колесо не действуют; узкое окно 620×760 — два ряда ёмкостью 52 px, без горизонтальной прокрутки; «сегодня» — запись сегодняшнего дня, живая хронологическая запись добавляет чип (2) локальной инвалидацией; серверный лог — не больше одного GET /timelapse-diary за сессию. Запуск ru/en: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.bf964f1d-timelapse-diary-strip.scenario.json --server-language ru --out .tmp/bf964f1d/gui-diary-strip-ru.",
-  "timeout": 300000,
+  "description": "Волна 19 (задача bf964f1d, требование b7227b2b), ревизия волны 21 (ошибка d6c99732, 27.12.2026): полоса дневниковых записей над полосой времени таймлапса. Сид ui-probe.bf964f1d-timelapse-diary-seed.mjs раскладывает записи: HOME 15.08.2026; неделя переполнения 14–20.09.2026 (24 записи: имя из title, имя из первой строки md-тела, пустая запись с diary.emptyTitle, use_time, интервальная, многоместная с целями Alpha+Beta+HOME, 18 заполнителей); пустая неделя 09–15.11.2026; сегодняшняя запись на мысли стенда. Сценарий проверяет: при выключенной опции полосы нет; в диалоге настроек чекбокс «Показывать дневниковые записи» сразу после «Скрывать неактуальные мысли», «Применить» сохраняет showDiary=true и scale=week; полоса прозрачна, высота 52 px, в потоке между холстом и хостом полосы времени. Период HOME: одна запись — чип из иконки календаря и имени без периода и без нативного title (data-hp-period маркера равен локальной дате), маркер Ctrl-предпросмотра data-hp-kind=diary-record, data-hp-title, data-hp-period; data-атрибуты dense/content-width/rendered/hover/animating; скрытый редактор раскрывается по клику на чип. Пустой период: полоса видна (52 px, count 0, dense=false, content-width 0, rendered 0), колесо ничего не делает и не гасится. Период переполнения: count 24, overflow=true, dense=true, 2 ряда по 24 px с зазором 4 px, все чипы высотой 24 px с иконкой календаря, порядок первых шести чипов (valid_from ↑), локализованное пустое имя, маркерные периоды use_time и интервала; колесо плавно панорамирует ленту (deltaY 120 → data-timelapse-diary-scroll 120 и transform translateX(-120px), deltaX 40 — горизонтальная дельта; без переполнения не гасится), число отрисованных чипов в DOM равно data-timelapse-diary-rendered. Наведение на чип (0.5 с): всплывашка openPopover .diarystrip-tip со строкой 1 — период, строкой 2 — полное имя, data-diary-tip=id чипа, pointer-events none, max-width 420 px, перенос имени; одновременно внешняя подсветка движка (probe().highlight.externalIds = цели записи, nodeIds включает цель); соседний чип — прежнее снимается сразу (tipCount 0, hover пуст, externalIds null), новое через 0.5 с; уход на холст — снимается сразу. Ctrl на чипе: всплывашка и подсветка скрыты; через 0.5 с Ctrl-предпросмотр (data-depth=1): шапка — имя записи, тело — строка периода и отрендеренный body_html в commentShell, прокрутка (overflow-y auto, max-height ≤ 420 px); отпущенный Ctrl — возвращается обычное наведение (всплывашка и подсветка целей снова через 0.5 с; общий Ctrl-предпросмотр живёт до ухода курсора), уход на холст закрывает и всплывашку, и Ctrl-предпросмотр. Смена периода сбрасывает панораму; клики и меню целей работают (одна цель — сразу, многоместная — меню без HOME, Esc и клик вне отменяют, выбор ведёт к цели). Воспроизведение: открытое наведение закрывается, панорама сбрасывается к началу, pointer-events none, клик, колесо и наведение не действуют; при смене периода чипы влетают (класс diarystrip--enter, animationName diary-chip-enter, либо prefers-reduced-motion — без анимации). Узкое окно 620×760: плотный режим (dense=true, кап 220), лента шире окна (overflow hidden), рендерятся только порции (rendered < count, rendered = чипов в DOM), колесо-панорама меняет набор отрисованных чипов; «сегодня»: запись сегодняшнего дня (dense=false, overflow=false), живая запись добавляет чип (2) локальной инвалидацией; наведение на сегодняшний чип подсвечивает цель и видимых соседей по связям (объединение с внешней подсветкой); серверный лог — не больше одного GET /timelapse-diary за сессию. Запуск ru/en: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.bf964f1d-timelapse-diary-strip.scenario.json --server-language ru --out .tmp/bf964f1d/gui-diary-strip-ru.",
+  "timeout": 420000,
   "stand": {
     "stubMain": true,
     "scenarioSeed": "ui-probe.bf964f1d-timelapse-diary-seed.mjs"
@@ -149,13 +149,18 @@
     },
     {
       "name": "home-period-probe",
-      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const strip = document.querySelector('.diarystrip'); const win = document.querySelector('.diarystrip-window'); const chips = [...document.querySelectorAll('.diarystrip-chip')]; const children = [...(view ? view.children : [])]; const iCanvas = children.findIndex((c) => c.classList.contains('timelapse-canvas-area')); const iStrip = children.findIndex((c) => c.classList.contains('diarystrip')); const iHost = children.findIndex((c) => c.classList.contains('timelapse-strip-host')); const cs = strip ? getComputedStyle(strip) : null; const chip = chips[0]; const periodEl = chip ? chip.querySelector('.diarystrip-period') : null; const titleEl = chip ? chip.querySelector('.diarystrip-title') : null; const icon = chip ? chip.querySelector('.chip-icon svg') : null; const localDate = (iso) => { const d = new Date(iso); const p = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }; return { showDiary: view?.dataset.timelapseShowDiary ?? '', visible: view?.dataset.timelapseDiaryVisible ?? '', count: view?.dataset.timelapseDiaryCount ?? '', overflow: view?.dataset.timelapseDiaryOverflow ?? '', scroll: view?.dataset.timelapseDiaryScroll ?? '', playing: view?.dataset.timelapseDiaryPlaying ?? '', labels: view?.dataset.timelapseDiaryLabels ?? '', betweenCanvasAndHost: iCanvas >= 0 && iStrip > iCanvas && iHost > iStrip, stripTransparent: cs !== null && (cs.backgroundColor === 'rgba(0, 0, 0, 0)' || cs.backgroundColor === 'transparent'), stripBorderWidth: cs ? cs.borderTopWidth : '', stripHeight: strip ? Math.round(strip.getBoundingClientRect().height) : -1, windowHeight: win ? Math.round(win.getBoundingClientRect().height) : -1, chipCount: chips.length, chipId: chip ? (chip.getAttribute('data-diary-id') ?? '') : '', chipTitle: titleEl ? titleEl.textContent : '', periodMatches: (periodEl ? periodEl.textContent : '') === localDate('{{homeIso}}'), tooltipMatches: chip !== null && chip !== undefined && chip.title === (titleEl ? titleEl.textContent : ''), hasCalendarIcon: icon !== null, chipHeight: chip ? Math.round(chip.getBoundingClientRect().height) : -1 }; })()",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const strip = document.querySelector('.diarystrip'); const win = document.querySelector('.diarystrip-window'); const chips = [...document.querySelectorAll('.diarystrip-chip')]; const children = [...(view ? view.children : [])]; const iCanvas = children.findIndex((c) => c.classList.contains('timelapse-canvas-area')); const iStrip = children.findIndex((c) => c.classList.contains('diarystrip')); const iHost = children.findIndex((c) => c.classList.contains('timelapse-strip-host')); const cs = strip ? getComputedStyle(strip) : null; const chip = chips[0]; const titleEl = chip ? chip.querySelector('.diarystrip-title') : null; const icon = chip ? chip.querySelector('.chip-icon svg') : null; const localDate = (iso) => { const d = new Date(iso); const p = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }; const period = localDate('{{homeIso}}'); return { showDiary: view?.dataset.timelapseShowDiary ?? '', visible: view?.dataset.timelapseDiaryVisible ?? '', count: view?.dataset.timelapseDiaryCount ?? '', overflow: view?.dataset.timelapseDiaryOverflow ?? '', scroll: view?.dataset.timelapseDiaryScroll ?? '', dense: view?.dataset.timelapseDiaryDense ?? '', contentWidthPositive: Number(view?.dataset.timelapseDiaryContentWidth ?? '0') > 0, renderedMatchesDom: Number(view?.dataset.timelapseDiaryRendered ?? '-1') === chips.length, hover: view?.dataset.timelapseDiaryHover ?? '', animating: view?.dataset.timelapseDiaryAnimating ?? '', playing: view?.dataset.timelapseDiaryPlaying ?? '', labels: view?.dataset.timelapseDiaryLabels ?? '', betweenCanvasAndHost: iCanvas >= 0 && iStrip > iCanvas && iHost > iStrip, stripTransparent: cs !== null && (cs.backgroundColor === 'rgba(0, 0, 0, 0)' || cs.backgroundColor === 'transparent'), stripBorderWidth: cs ? cs.borderTopWidth : '', stripHeight: strip ? Math.round(strip.getBoundingClientRect().height) : -1, windowHeight: win ? Math.round(win.getBoundingClientRect().height) : -1, chipCount: chips.length, chipId: chip ? (chip.getAttribute('data-diary-id') ?? '') : '', chipTitle: titleEl ? titleEl.textContent : '', hasPeriodSpan: chip ? chip.querySelector('.diarystrip-period') !== null : true, nativeTitleAbsent: chip ? chip.title === '' : false, markerKind: chip?.getAttribute('data-hp-kind') ?? '', markerId: chip?.getAttribute('data-hp-owner-id') ?? '', markerTitle: chip?.getAttribute('data-hp-title') ?? '', markerPeriodMatches: (chip?.getAttribute('data-hp-period') ?? '') === period, hasCalendarIcon: icon !== null, chipHeight: chip ? Math.round(chip.getBoundingClientRect().height) : -1 }; })()",
       "expect": {
         "showDiary": "true",
         "visible": "true",
         "count": "1",
         "overflow": "false",
         "scroll": "0",
+        "dense": "false",
+        "contentWidthPositive": true,
+        "renderedMatchesDom": true,
+        "hover": "",
+        "animating": "false",
         "playing": "false",
         "labels": "ready",
         "betweenCanvasAndHost": true,
@@ -166,8 +171,12 @@
         "chipCount": 1,
         "chipId": "{{homeRecordId}}",
         "chipTitle": "Home diary record",
-        "periodMatches": true,
-        "tooltipMatches": true,
+        "hasPeriodSpan": false,
+        "nativeTitleAbsent": true,
+        "markerKind": "diary-record",
+        "markerId": "{{homeRecordId}}",
+        "markerTitle": "Home diary record",
+        "markerPeriodMatches": true,
         "hasCalendarIcon": true,
         "chipHeight": 24
       }
@@ -220,12 +229,15 @@
     },
     {
       "name": "empty-period-probe",
-      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const strip = document.querySelector('.diarystrip'); const win = document.querySelector('.diarystrip-window'); return { visible: v?.dataset.timelapseDiaryVisible ?? '', count: v?.dataset.timelapseDiaryCount ?? '', overflow: v?.dataset.timelapseDiaryOverflow ?? '', scroll: v?.dataset.timelapseDiaryScroll ?? '', chipCount: document.querySelectorAll('.diarystrip-chip').length, stripHidden: strip?.hidden === true, stripHeight: strip ? Math.round(strip.getBoundingClientRect().height) : -1, windowHeight: win ? Math.round(win.getBoundingClientRect().height) : -1 }; })()",
+      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const strip = document.querySelector('.diarystrip'); const win = document.querySelector('.diarystrip-window'); return { visible: v?.dataset.timelapseDiaryVisible ?? '', count: v?.dataset.timelapseDiaryCount ?? '', overflow: v?.dataset.timelapseDiaryOverflow ?? '', scroll: v?.dataset.timelapseDiaryScroll ?? '', dense: v?.dataset.timelapseDiaryDense ?? '', contentWidth: v?.dataset.timelapseDiaryContentWidth ?? '', rendered: v?.dataset.timelapseDiaryRendered ?? '', chipCount: document.querySelectorAll('.diarystrip-chip').length, stripHidden: strip?.hidden === true, stripHeight: strip ? Math.round(strip.getBoundingClientRect().height) : -1, windowHeight: win ? Math.round(win.getBoundingClientRect().height) : -1 }; })()",
       "expect": {
         "visible": "true",
         "count": "0",
         "overflow": "false",
         "scroll": "0",
+        "dense": "false",
+        "contentWidth": "0",
+        "rendered": "0",
         "chipCount": 0,
         "stripHidden": false,
         "stripHeight": 52,
@@ -257,12 +269,16 @@
     },
     {
       "name": "overflow-probe",
-      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const chips = [...document.querySelectorAll('.diarystrip-chip')]; const ids = chips.map((c) => c.getAttribute('data-diary-id') ?? ''); const titles = chips.map((c) => c.querySelector('.diarystrip-title')?.textContent ?? ''); const byId = (id) => chips.find((c) => c.getAttribute('data-diary-id') === id) ?? null; const localDate = (iso) => { const d = new Date(iso); const p = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }; const localDateTime = (iso) => { const d = new Date(iso); const p = (n) => String(n).padStart(2, '0'); return localDate(iso) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()); }; const emptyChip = byId('{{emptyId}}'); const timedChip = byId('{{timedId}}'); const intervalChip = byId('{{intervalId}}'); const titleChip = byId('{{singleTitleId}}'); const strip = document.querySelector('.diarystrip'); const win = document.querySelector('.diarystrip-window'); return { visible: v?.dataset.timelapseDiaryVisible ?? '', count: v?.dataset.timelapseDiaryCount ?? '', overflow: v?.dataset.timelapseDiaryOverflow ?? '', scroll: v?.dataset.timelapseDiaryScroll ?? '', labels: v?.dataset.timelapseDiaryLabels ?? '', firstSixIds: ids.slice(0, 6), firstSixTitles: titles.slice(0, 6), titleChipTooltip: titleChip ? titleChip.title : '', titlePeriodMatches: (titleChip?.querySelector('.diarystrip-period')?.textContent ?? '') === localDate('{{singleTitleIso}}'), emptyTitle: emptyChip?.querySelector('.diarystrip-title')?.textContent ?? '', emptyTooltip: emptyChip ? emptyChip.title : '', timedPeriodMatches: (timedChip?.querySelector('.diarystrip-period')?.textContent ?? '') === localDateTime('{{timedIso}}'), intervalPeriodMatches: (intervalChip?.querySelector('.diarystrip-period')?.textContent ?? '') === (localDate('{{intervalIsoFrom}}') + ' - ' + localDate('{{intervalIsoTo}}')), stripScrollFits: strip !== null && strip.scrollWidth <= strip.clientWidth + 1, windowHeight: win ? Math.round(win.getBoundingClientRect().height) : -1 }; })()",
+      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const chips = [...document.querySelectorAll('.diarystrip-chip')]; const ids = chips.map((c) => c.getAttribute('data-diary-id') ?? ''); const titles = chips.map((c) => c.querySelector('.diarystrip-title')?.textContent ?? ''); const byId = (id) => chips.find((c) => c.getAttribute('data-diary-id') === id) ?? null; const localDate = (iso) => { const d = new Date(iso); const p = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }; const localDateTime = (iso) => { const d = new Date(iso); const p = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()); }; const emptyChip = byId('{{emptyId}}'); const timedChip = byId('{{timedId}}'); const intervalChip = byId('{{intervalId}}'); const titleChip = byId('{{singleTitleId}}'); const strip = document.querySelector('.diarystrip'); const win = document.querySelector('.diarystrip-window'); const rows = [...document.querySelectorAll('.diarystrip-row')]; return { visible: v?.dataset.timelapseDiaryVisible ?? '', count: v?.dataset.timelapseDiaryCount ?? '', overflow: v?.dataset.timelapseDiaryOverflow ?? '', scroll: v?.dataset.timelapseDiaryScroll ?? '', dense: v?.dataset.timelapseDiaryDense ?? '', renderedMatchesDom: Number(v?.dataset.timelapseDiaryRendered ?? '-1') === chips.length, hover: v?.dataset.timelapseDiaryHover ?? '', animating: v?.dataset.timelapseDiaryAnimating ?? '', labels: v?.dataset.timelapseDiaryLabels ?? '', firstSixIds: ids.slice(0, 6), firstSixTitles: titles.slice(0, 6), titleMarkerTitle: titleChip?.getAttribute('data-hp-title') ?? '', titleMarkerPeriodMatches: (titleChip?.getAttribute('data-hp-period') ?? '') === localDate('{{singleTitleIso}}'), titleNoPeriodSpan: titleChip ? titleChip.querySelector('.diarystrip-period') === null : false, titleNativeTitleAbsent: titleChip ? titleChip.title === '' : false, emptyTitle: emptyChip?.querySelector('.diarystrip-title')?.textContent ?? '', emptyMarkerTitle: emptyChip?.getAttribute('data-hp-title') ?? '', emptyNativeTitleAbsent: emptyChip ? emptyChip.title === '' : false, timedMarkerPeriodMatches: (timedChip?.getAttribute('data-hp-period') ?? '') === localDateTime('{{timedIso}}'), intervalMarkerPeriodMatches: (intervalChip?.getAttribute('data-hp-period') ?? '') === (localDate('{{intervalIsoFrom}}') + ' - ' + localDate('{{intervalIsoTo}}')), chipHeightsAll24: chips.length > 0 && chips.every((c) => Math.round(c.getBoundingClientRect().height) === 24), allHaveCalendarIcon: chips.length > 0 && chips.every((c) => c.querySelector('.chip-icon svg') !== null), rowCount: rows.length, bothRowsHaveChips: rows.length === 2 && rows[0].children.length > 0 && rows[1].children.length > 0, stripHeight: strip ? Math.round(strip.getBoundingClientRect().height) : -1, windowHeight: win ? Math.round(win.getBoundingClientRect().height) : -1 }; })()",
       "expect": {
         "visible": "true",
         "count": "24",
         "overflow": "true",
         "scroll": "0",
+        "dense": "true",
+        "renderedMatchesDom": true,
+        "hover": "",
+        "animating": "false",
         "labels": "ready",
         "firstSixIds": [
           "{{singleTitleId}}",
@@ -280,51 +296,266 @@
           "Chip timed record bf964f1d",
           "Chip interval record bf964f1d"
         ],
-        "titleChipTooltip": "Chip title record bf964f1d",
-        "titlePeriodMatches": true,
+        "titleMarkerTitle": "Chip title record bf964f1d",
+        "titleMarkerPeriodMatches": true,
+        "titleNoPeriodSpan": true,
+        "titleNativeTitleAbsent": true,
         "emptyTitle": "{{text:emptyTitle}}",
-        "emptyTooltip": "{{text:emptyTitle}}",
-        "timedPeriodMatches": true,
-        "intervalPeriodMatches": true,
-        "stripScrollFits": true,
+        "emptyMarkerTitle": "{{text:emptyTitle}}",
+        "emptyNativeTitleAbsent": true,
+        "timedMarkerPeriodMatches": true,
+        "intervalMarkerPeriodMatches": true,
+        "chipHeightsAll24": true,
+        "allHaveCalendarIcon": true,
+        "rowCount": 2,
+        "bothRowsHaveChips": true,
+        "stripHeight": 52,
         "windowHeight": 52
       }
     },
     {
-      "name": "wheel-overflow-down",
-      "eval": "(() => { const strip = document.querySelector('.diarystrip'); if (strip === null) throw new Error('no-strip'); const ev = new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true }); const notCanceled = strip.dispatchEvent(ev); window.__wheelDown = { notCanceled, defaultPrevented: ev.defaultPrevented }; return 'ok'; })()"
+      "name": "wheel-pan-first",
+      "eval": "(() => { const strip = document.querySelector('.diarystrip'); if (strip === null) throw new Error('no-strip'); const ev = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true }); const notCanceled = strip.dispatchEvent(ev); window.__panFirst = { notCanceled, defaultPrevented: ev.defaultPrevented }; return 'ok'; })()"
     },
     {
-      "name": "scrolled-one-row",
-      "waitFor": "document.querySelector('.timelapse-view')?.dataset.timelapseDiaryScroll === '1'"
+      "name": "pan-120-ready",
+      "waitFor": "document.querySelector('.timelapse-view')?.dataset.timelapseDiaryScroll === '120'"
     },
     {
-      "name": "scroll-probe",
-      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const rowsEl = document.querySelector('.diarystrip-rows'); return { scroll: v?.dataset.timelapseDiaryScroll ?? '', overflow: v?.dataset.timelapseDiaryOverflow ?? '', wheelPrevented: window.__wheelDown?.defaultPrevented === true, wheelCanceledReturn: window.__wheelDown?.notCanceled === false, transform: rowsEl ? rowsEl.style.transform : '', firstStillBuffered: document.querySelector('[data-diary-id=\"{{singleTitleId}}\"]') !== null }; })()",
+      "name": "pan-120-probe",
+      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const rowsEl = document.querySelector('.diarystrip-rows'); const chips = [...document.querySelectorAll('.diarystrip-chip')]; return { scroll: v?.dataset.timelapseDiaryScroll ?? '', overflow: v?.dataset.timelapseDiaryOverflow ?? '', wheelPrevented: window.__panFirst?.defaultPrevented === true, wheelCanceledReturn: window.__panFirst?.notCanceled === false, transform: rowsEl ? rowsEl.style.transform : '', renderedMatchesDom: Number(v?.dataset.timelapseDiaryRendered ?? '-1') === chips.length, firstChipStillRendered: document.querySelector('[data-diary-id=\"{{singleTitleId}}\"]') !== null, hover: v?.dataset.timelapseDiaryHover ?? '' }; })()",
       "expect": {
-        "scroll": "1",
+        "scroll": "120",
         "overflow": "true",
         "wheelPrevented": true,
         "wheelCanceledReturn": true,
-        "transform": "translateY(-28px)",
-        "firstStillBuffered": true
+        "transform": "translateX(-120px)",
+        "renderedMatchesDom": true,
+        "firstChipStillRendered": true,
+        "hover": ""
       }
     },
     {
-      "name": "wheel-overflow-up",
-      "eval": "(() => { const strip = document.querySelector('.diarystrip'); if (strip === null) throw new Error('no-strip'); const ev = new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true }); const notCanceled = strip.dispatchEvent(ev); window.__wheelUp = { notCanceled, defaultPrevented: ev.defaultPrevented }; return 'ok'; })()"
+      "name": "wheel-pan-back",
+      "eval": "(() => { const strip = document.querySelector('.diarystrip'); if (strip === null) throw new Error('no-strip'); strip.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true })); return 'ok'; })()"
     },
     {
-      "name": "scrolled-zero",
+      "name": "pan-zero-ready",
       "waitFor": "document.querySelector('.timelapse-view')?.dataset.timelapseDiaryScroll === '0'"
     },
     {
-      "name": "wheel-overflow-down-again",
-      "eval": "(() => { const strip = document.querySelector('.diarystrip'); if (strip === null) throw new Error('no-strip'); const ev = new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true }); strip.dispatchEvent(ev); return 'ok'; })()"
+      "name": "wheel-horizontal",
+      "eval": "(() => { const strip = document.querySelector('.diarystrip'); if (strip === null) throw new Error('no-strip'); const ev = new WheelEvent('wheel', { deltaX: 40, deltaY: 10, bubbles: true, cancelable: true }); const notCanceled = strip.dispatchEvent(ev); window.__panHorizontal = { notCanceled, defaultPrevented: ev.defaultPrevented }; return 'ok'; })()"
     },
     {
-      "name": "scrolled-one-again",
-      "waitFor": "document.querySelector('.timelapse-view')?.dataset.timelapseDiaryScroll === '1'"
+      "name": "pan-40-ready",
+      "waitFor": "document.querySelector('.timelapse-view')?.dataset.timelapseDiaryScroll === '40'"
+    },
+    {
+      "name": "horizontal-probe",
+      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const rowsEl = document.querySelector('.diarystrip-rows'); return { scroll: v?.dataset.timelapseDiaryScroll ?? '', transform: rowsEl ? rowsEl.style.transform : '', wheelPrevented: window.__panHorizontal?.defaultPrevented === true, wheelCanceledReturn: window.__panHorizontal?.notCanceled === false }; })()",
+      "expect": {
+        "scroll": "40",
+        "transform": "translateX(-40px)",
+        "wheelPrevented": true,
+        "wheelCanceledReturn": true
+      }
+    },
+    {
+      "name": "wheel-horizontal-back",
+      "eval": "(() => { const strip = document.querySelector('.diarystrip'); if (strip === null) throw new Error('no-strip'); strip.dispatchEvent(new WheelEvent('wheel', { deltaX: -40, deltaY: -10, bubbles: true, cancelable: true })); return 'ok'; })()"
+    },
+    {
+      "name": "pan-zero-again",
+      "waitFor": "document.querySelector('.timelapse-view')?.dataset.timelapseDiaryScroll === '0'"
+    },
+    {
+      "name": "hover-t0",
+      "eval": "(() => { window.__diaryHoverT0 = performance.now(); return 'ok'; })()"
+    },
+    {
+      "name": "hover-single-chip",
+      "hover": {
+        "selector": "[data-diary-id='{{singleTitleId}}']",
+        "at": [
+          20,
+          12
+        ]
+      }
+    },
+    {
+      "name": "single-tip-open",
+      "timeout": 6000,
+      "waitFor": "document.querySelector('.ui-popover.diarystrip-tip') !== null"
+    },
+    {
+      "name": "single-tip-probe",
+      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const tip = document.querySelector('.ui-popover.diarystrip-tip'); const p = window.__etnTimelapseProbe?.() ?? null; const localDate = (iso) => { const d = new Date(iso); const p = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }; const head = tip?.querySelector('.ui-popover-head')?.textContent ?? ''; const name = tip?.querySelector('.diarystrip-tip-name')?.textContent ?? ''; const cs = tip ? getComputedStyle(tip) : null; const nameEl = tip?.querySelector('.diarystrip-tip-name'); const nameCs = nameEl ? getComputedStyle(nameEl) : null; const rect = tip ? tip.getBoundingClientRect() : null; const delayMs = Math.round(performance.now() - (window.__diaryHoverT0 ?? 0)); return { exists: tip !== null, headIsPeriod: head === localDate('{{singleTitleIso}}'), name, datasetTip: tip?.dataset.diaryTip ?? '', pointerEvents: cs?.pointerEvents ?? '', maxWidth: cs?.maxWidth ?? '', nameWrap: nameCs?.whiteSpace ?? '', tipWidthFits: rect ? Math.round(rect.width) <= 420 : false, delayOk: delayMs >= 400 && delayMs <= 6000, hoverAttr: v?.dataset.timelapseDiaryHover ?? '', externalIds: p?.highlight?.externalIds ?? null, nodeIdsIncludeTarget: (p?.highlight?.nodeIds ?? []).includes('{{singleAId}}'), activeNull: p?.highlight?.active === null, pendingNull: p?.highlight?.pending === null, tipCount: document.querySelectorAll('.ui-popover.diarystrip-tip').length }; })()",
+      "expect": {
+        "exists": true,
+        "headIsPeriod": true,
+        "name": "Chip title record bf964f1d",
+        "datasetTip": "{{singleTitleId}}",
+        "pointerEvents": "none",
+        "maxWidth": "420px",
+        "nameWrap": "normal",
+        "tipWidthFits": true,
+        "delayOk": true,
+        "hoverAttr": "{{singleTitleId}}",
+        "externalIds": [
+          "{{singleAId}}"
+        ],
+        "nodeIdsIncludeTarget": true,
+        "activeNull": true,
+        "pendingNull": true,
+        "tipCount": 1
+      }
+    },
+    {
+      "name": "switch-to-body-chip",
+      "eval": "(() => { const chip = document.querySelector(\"[data-diary-id='{{singleBodyId}}']\"); if (chip === null) throw new Error('no-body-chip'); const r = chip.getBoundingClientRect(); const x = r.left + 20, y = r.top + 12; chip.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: x, clientY: y, ctrlKey: false })); const v = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; return { tipCount: document.querySelectorAll('.ui-popover.diarystrip-tip').length, hover: v?.dataset.timelapseDiaryHover ?? '', externalIds: p?.highlight?.externalIds ?? null }; })()"
+    },
+    {
+      "name": "switch-immediate-probe",
+      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; return { tipCount: document.querySelectorAll('.ui-popover.diarystrip-tip').length, hover: v?.dataset.timelapseDiaryHover ?? '', externalIds: p?.highlight?.externalIds ?? null }; })()",
+      "expect": {
+        "tipCount": 0,
+        "hover": "",
+        "externalIds": null
+      }
+    },
+    {
+      "name": "body-tip-open",
+      "timeout": 6000,
+      "waitFor": "document.querySelector('.ui-popover.diarystrip-tip') !== null"
+    },
+    {
+      "name": "body-tip-probe",
+      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const tip = document.querySelector('.ui-popover.diarystrip-tip'); const p = window.__etnTimelapseProbe?.() ?? null; const localDate = (iso) => { const d = new Date(iso); const p = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }; const head = tip?.querySelector('.ui-popover-head')?.textContent ?? ''; const name = tip?.querySelector('.diarystrip-tip-name')?.textContent ?? ''; return { headIsPeriod: head === localDate('{{singleBodyIso}}'), name, datasetTip: tip?.dataset.diaryTip ?? '', hoverAttr: v?.dataset.timelapseDiaryHover ?? '', externalIds: p?.highlight?.externalIds ?? null, nodeIdsIncludeTarget: (p?.highlight?.nodeIds ?? []).includes('{{singleBId}}') }; })()",
+      "expect": {
+        "headIsPeriod": true,
+        "name": "Chip body record bf964f1d",
+        "datasetTip": "{{singleBodyId}}",
+        "hoverAttr": "{{singleBodyId}}",
+        "externalIds": [
+          "{{singleBId}}"
+        ],
+        "nodeIdsIncludeTarget": true
+      }
+    },
+    {
+      "name": "hover-canvas-leave",
+      "hover": {
+        "selector": ".timelapse-canvas",
+        "at": [
+          300,
+          300
+        ]
+      }
+    },
+    {
+      "name": "leave-probe",
+      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; return { tipCount: document.querySelectorAll('.ui-popover.diarystrip-tip').length, hover: v?.dataset.timelapseDiaryHover ?? '', externalIds: p?.highlight?.externalIds ?? null }; })()",
+      "expect": {
+        "tipCount": 0,
+        "hover": "",
+        "externalIds": null
+      }
+    },
+    {
+      "name": "hover-single-again",
+      "hover": {
+        "selector": "[data-diary-id='{{singleTitleId}}']",
+        "at": [
+          20,
+          12
+        ]
+      }
+    },
+    {
+      "name": "single-tip-again",
+      "timeout": 6000,
+      "waitFor": "document.querySelector('.ui-popover.diarystrip-tip') !== null"
+    },
+    {
+      "name": "press-ctrl",
+      "eval": "(() => { const chip = document.querySelector(\"[data-diary-id='{{singleTitleId}}']\"); if (chip === null) throw new Error('no-chip'); const r = chip.getBoundingClientRect(); const x = r.left + 20, y = r.top + 12; window.__ctrlT0 = performance.now(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control', ctrlKey: true, bubbles: true })); chip.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: x, clientY: y, ctrlKey: true })); const v = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; return { tipCount: document.querySelectorAll('.ui-popover.diarystrip-tip').length, hover: v?.dataset.timelapseDiaryHover ?? '', externalIds: p?.highlight?.externalIds ?? null }; })()"
+    },
+    {
+      "name": "ctrl-hide-probe",
+      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; return { tipCount: document.querySelectorAll('.ui-popover.diarystrip-tip').length, hover: v?.dataset.timelapseDiaryHover ?? '', externalIds: p?.highlight?.externalIds ?? null }; })()",
+      "expect": {
+        "tipCount": 0,
+        "hover": "",
+        "externalIds": null
+      }
+    },
+    {
+      "name": "ctrl-preview-open",
+      "timeout": 6000,
+      "waitFor": "document.querySelector('.ui-popover[data-depth=\"1\"]') !== null"
+    },
+    {
+      "name": "ctrl-preview-probe",
+      "probe": "(() => { const pop = document.querySelector('.ui-popover[data-depth=\"1\"]'); const localDate = (iso) => { const d = new Date(iso); const p = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }; const body = pop?.querySelector('.ui-popover-body') ?? null; const bodyCs = body ? getComputedStyle(body) : null; const view = pop?.querySelector('.comment-view') ?? null; const delayMs = Math.round(performance.now() - (window.__ctrlT0 ?? 0)); const p = window.__etnTimelapseProbe?.() ?? null; return { exists: pop !== null, head: pop?.querySelector('.ui-popover-head')?.textContent ?? '', periodMatches: (pop?.querySelector('.hp-diary-period')?.textContent ?? '') === localDate('{{singleTitleIso}}'), hasCommentShell: pop?.querySelector('.ui-comment') !== null, hasCommentView: view !== null, bodyIncludesText: (view?.textContent ?? '').includes('Тело первой записи периода переполнения bf964f1d'), scrollable: bodyCs !== null && bodyCs.overflowY === 'auto', bodyMaxHeightFits: bodyCs ? Math.round(parseFloat(bodyCs.maxHeight)) <= 420 : false, delayOk: delayMs >= 400 && delayMs <= 6000, diaryTipCount: document.querySelectorAll('.ui-popover.diarystrip-tip').length, popoverCount: document.querySelectorAll('.ui-popover').length, externalIds: p?.highlight?.externalIds ?? null }; })()",
+      "expect": {
+        "exists": true,
+        "head": "Chip title record bf964f1d",
+        "periodMatches": true,
+        "hasCommentShell": true,
+        "hasCommentView": true,
+        "bodyIncludesText": true,
+        "scrollable": true,
+        "bodyMaxHeightFits": true,
+        "delayOk": true,
+        "diaryTipCount": 0,
+        "popoverCount": 1,
+        "externalIds": null
+      }
+    },
+    {
+      "name": "release-ctrl",
+      "eval": "(() => { const chip = document.querySelector(\"[data-diary-id='{{singleTitleId}}']\"); if (chip === null) throw new Error('no-chip'); const r = chip.getBoundingClientRect(); const x = r.left + 20, y = r.top + 12; window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Control', ctrlKey: false, bubbles: true })); chip.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: x, clientY: y, ctrlKey: false })); return 'ok'; })()"
+    },
+    {
+      "name": "tip-after-ctrl-release",
+      "timeout": 6000,
+      "waitFor": "document.querySelector('.ui-popover.diarystrip-tip') !== null"
+    },
+    {
+      "name": "release-ctrl-probe",
+      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; return { diaryTipCount: document.querySelectorAll('.ui-popover.diarystrip-tip').length, hover: v?.dataset.timelapseDiaryHover ?? '', externalIds: p?.highlight?.externalIds ?? null }; })()",
+      "expect": {
+        "diaryTipCount": 1,
+        "hover": "{{singleTitleId}}",
+        "externalIds": [
+          "{{singleAId}}"
+        ]
+      }
+    },
+    {
+      "name": "hover-canvas-after-ctrl",
+      "hover": {
+        "selector": ".timelapse-canvas",
+        "at": [
+          300,
+          300
+        ]
+      }
+    },
+    {
+      "name": "ctrl-preview-closed-after-leave",
+      "timeout": 3000,
+      "waitFor": "document.querySelector('.ui-popover[data-depth=\"1\"]') === null"
+    },
+    {
+      "name": "ctrl-clean-probe",
+      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; return { tipCount: document.querySelectorAll('.diarystrip-tip').length, hover: v?.dataset.timelapseDiaryHover ?? '', externalIds: p?.highlight?.externalIds ?? null }; })()",
+      "expect": {
+        "tipCount": 0,
+        "hover": "",
+        "externalIds": null
+      }
     },
     {
       "name": "goto-empty-reset",
@@ -479,29 +710,60 @@
       }
     },
     {
-      "name": "wheel-before-play",
-      "eval": "(() => { const strip = document.querySelector('.diarystrip'); if (strip === null) throw new Error('no-strip'); const ev = new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true }); strip.dispatchEvent(ev); return 'ok'; })()"
+      "name": "wheel-pan-before-play",
+      "eval": "(() => { const strip = document.querySelector('.diarystrip'); if (strip === null) throw new Error('no-strip'); strip.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true })); return 'ok'; })()"
     },
     {
-      "name": "scroll-one-before-play",
-      "waitFor": "document.querySelector('.timelapse-view')?.dataset.timelapseDiaryScroll === '1'"
+      "name": "pan-before-play-ready",
+      "waitFor": "document.querySelector('.timelapse-view')?.dataset.timelapseDiaryScroll === '120'"
+    },
+    {
+      "name": "hover-before-play",
+      "hover": {
+        "selector": "[data-diary-id='{{singleTitleId}}']",
+        "at": [
+          150,
+          12
+        ]
+      }
+    },
+    {
+      "name": "tip-before-play-open",
+      "timeout": 6000,
+      "waitFor": "document.querySelector('.ui-popover.diarystrip-tip') !== null"
+    },
+    {
+      "name": "tip-before-play-probe",
+      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; return { tipCount: document.querySelectorAll('.ui-popover.diarystrip-tip').length, hover: v?.dataset.timelapseDiaryHover ?? '', externalIds: p?.highlight?.externalIds ?? null, scroll: v?.dataset.timelapseDiaryScroll ?? '' }; })()",
+      "expect": {
+        "tipCount": 1,
+        "hover": "{{singleTitleId}}",
+        "externalIds": [
+          "{{singleAId}}"
+        ],
+        "scroll": "120"
+      }
     },
     {
       "name": "play-enabled",
       "waitFor": "(() => { const v = document.querySelector('.timelapse-view'); const btn = document.querySelector('.timestrip-play'); return v?.dataset.timelapsePlaying === 'false' && v.dataset.timelapsePlayDisabled === 'false' && btn !== null && btn.disabled === false; })()"
     },
     {
-      "name": "start-playback",
-      "click": ".timestrip-play"
+      "name": "install-anim-probe",
+      "eval": "(() => { const strip = document.querySelector('.diarystrip'); if (strip === null) throw new Error('no-strip'); window.__diaryAnim = { seen: false, name: '', reduced: window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches === true }; window.__diaryAnimObs = new MutationObserver(() => { if (strip.classList.contains('diarystrip--enter')) { window.__diaryAnim.seen = true; const chip = strip.querySelector('.diarystrip-chip'); window.__diaryAnim.name = chip ? getComputedStyle(chip).animationName : ''; } }); window.__diaryAnimObs.observe(strip, { attributes: true, attributeFilter: ['class'] }); return 'ok'; })()"
+    },
+    {
+      "name": "start-playback-eval",
+      "eval": "(() => { const btn = document.querySelector('.timestrip-play'); if (btn === null) throw new Error('no-play'); btn.click(); return 'ok'; })()"
     },
     {
       "name": "playing-and-reset",
       "timeout": 15000,
-      "waitFor": "(() => { const v = document.querySelector('.timelapse-view'); const strip = document.querySelector('.diarystrip'); return v?.dataset.timelapsePlaying === 'true' && v.dataset.timelapseDiaryPlaying === 'true' && v.dataset.timelapseDiaryVisible === 'true' && v.dataset.timelapseDiaryScroll === '0' && strip?.classList.contains('diarystrip--playing') === true && strip.hidden === false; })()"
+      "waitFor": "(() => { const v = document.querySelector('.timelapse-view'); const strip = document.querySelector('.diarystrip'); return v?.dataset.timelapsePlaying === 'true' && v.dataset.timelapseDiaryPlaying === 'true' && v.dataset.timelapseDiaryVisible === 'true' && v.dataset.timelapseDiaryScroll === '0' && v.dataset.timelapseDiaryHover === '' && strip?.classList.contains('diarystrip--playing') === true && strip.hidden === false && document.querySelectorAll('.ui-popover.diarystrip-tip').length === 0; })()"
     },
     {
       "name": "playback-probe",
-      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const strip = document.querySelector('.diarystrip'); const cs = strip ? getComputedStyle(strip) : null; const before = v?.dataset.timelapseCameraTarget ?? ''; const ev = new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true }); const notCanceled = strip.dispatchEvent(ev); const chip = document.querySelector('.diarystrip-chip'); if (chip) chip.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return { playing: v?.dataset.timelapsePlaying ?? '', diaryPlaying: v?.dataset.timelapseDiaryPlaying ?? '', diaryVisible: v?.dataset.timelapseDiaryVisible ?? '', pointerEvents: cs ? cs.pointerEvents : '', classPlaying: strip?.classList.contains('diarystrip--playing') === true, height: strip ? Math.round(strip.getBoundingClientRect().height) : -1, wheelPrevented: ev.defaultPrevented, wheelNotCanceled: notCanceled, cameraBefore: before, cameraAfter: v?.dataset.timelapseCameraTarget ?? '', menuOpen: document.querySelector('.menu') !== null, scroll: v?.dataset.timelapseDiaryScroll ?? '' }; })()",
+      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const strip = document.querySelector('.diarystrip'); const cs = strip ? getComputedStyle(strip) : null; const before = v?.dataset.timelapseCameraTarget ?? ''; const ev = new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true }); const notCanceled = strip.dispatchEvent(ev); const chip = document.querySelector('.diarystrip-chip'); if (chip) { const r = chip.getBoundingClientRect(); chip.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: r.left + 20, clientY: r.top + 12, ctrlKey: false })); chip.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); } const p = window.__etnTimelapseProbe?.() ?? null; return { playing: v?.dataset.timelapsePlaying ?? '', diaryPlaying: v?.dataset.timelapseDiaryPlaying ?? '', diaryVisible: v?.dataset.timelapseDiaryVisible ?? '', pointerEvents: cs ? cs.pointerEvents : '', classPlaying: strip?.classList.contains('diarystrip--playing') === true, height: strip ? Math.round(strip.getBoundingClientRect().height) : -1, wheelPrevented: ev.defaultPrevented, wheelNotCanceled: notCanceled, cameraBefore: before, cameraAfter: v?.dataset.timelapseCameraTarget ?? '', menuOpen: document.querySelector('.menu') !== null, scroll: v?.dataset.timelapseDiaryScroll ?? '', tipCount: document.querySelectorAll('.ui-popover.diarystrip-tip').length, hover: v?.dataset.timelapseDiaryHover ?? '', externalIds: p?.highlight?.externalIds ?? null }; })()",
       "expect": {
         "playing": "true",
         "diaryPlaying": "true",
@@ -514,6 +776,23 @@
         "cameraBefore": "{{alphaId}}",
         "cameraAfter": "{{alphaId}}",
         "menuOpen": false,
+        "scroll": "0",
+        "tipCount": 0,
+        "hover": "",
+        "externalIds": null
+      }
+    },
+    {
+      "name": "anim-observed",
+      "timeout": 30000,
+      "waitFor": "(() => { const a = window.__diaryAnim; return a !== undefined && a !== null && (a.reduced === true || a.seen === true); })()"
+    },
+    {
+      "name": "playback-anim-probe",
+      "probe": "(() => { const a = window.__diaryAnim ?? { seen: false, name: '', reduced: false }; return { animationApplied: a.reduced === true ? a.name === 'none' || a.name === '' : a.name === 'diary-chip-enter', enterSeenOrReduced: a.reduced === true || a.seen === true, scroll: document.querySelector('.timelapse-view')?.dataset.timelapseDiaryScroll ?? '' }; })()",
+      "expect": {
+        "animationApplied": true,
+        "enterSeenOrReduced": true,
         "scroll": "0"
       }
     },
@@ -571,28 +850,54 @@
     {
       "name": "narrow-ready",
       "timeout": 15000,
-      "waitFor": "(() => { const strip = document.querySelector('.diarystrip'); const win = document.querySelector('.diarystrip-window'); const v = document.querySelector('.timelapse-view'); if (strip === null || win === null || strip.hidden || v === null) return false; const sr = strip.getBoundingClientRect(); const wr = win.getBoundingClientRect(); if (!(window.innerWidth <= 640 && sr.width > 300 && sr.width <= window.innerWidth && wr.width < sr.width && wr.height > 0 && v.dataset.timelapseDiaryOverflow === 'true')) return false; const rows = [...document.querySelectorAll('.diarystrip-row')]; if (rows.length < 2) return false; if (!rows.every((r) => r.scrollWidth <= r.clientWidth + 1)) return false; const chips = [...document.querySelectorAll('.diarystrip-chip')]; return chips.length > 0 && chips.every((c) => { const b = c.getBoundingClientRect(); return b.left >= wr.left - 1 && b.right <= wr.right + 1; }); })()"
+      "waitFor": "(() => { const strip = document.querySelector('.diarystrip'); const win = document.querySelector('.diarystrip-window'); const v = document.querySelector('.timelapse-view'); if (strip === null || win === null || strip.hidden || v === null) return false; const sr = strip.getBoundingClientRect(); const wr = win.getBoundingClientRect(); if (!(window.innerWidth <= 640 && sr.width > 300 && sr.width <= window.innerWidth && wr.width < sr.width && wr.height > 0 && v.dataset.timelapseDiaryOverflow === 'true' && v.dataset.timelapseDiaryDense === 'true' && Number(v.dataset.timelapseDiaryContentWidth) > Math.round(wr.width))) return false; const rows = [...document.querySelectorAll('.diarystrip-row')]; if (rows.length !== 2) return false; const chips = [...document.querySelectorAll('.diarystrip-chip')]; const rendered = Number(v.dataset.timelapseDiaryRendered ?? '-1'); return chips.length > 0 && rendered === chips.length && rendered < Number(v.dataset.timelapseDiaryCount ?? '0'); })()"
     },
     {
       "name": "narrow-probe",
-      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const strip = document.querySelector('.diarystrip'); const win = document.querySelector('.diarystrip-window'); const rows = [...document.querySelectorAll('.diarystrip-row')]; const sr = strip.getBoundingClientRect(); const wr = win.getBoundingClientRect(); const rowInfo = rows.map((r) => { const b = r.getBoundingClientRect(); return { h: Math.round(b.height), top: Math.round(b.top), bottom: Math.round(b.bottom), scrollOk: r.scrollWidth <= r.clientWidth + 1 }; }); const chips = [...document.querySelectorAll('.diarystrip-chip')]; const chipsHorizontalOk = chips.every((c) => { const b = c.getBoundingClientRect(); return b.left >= wr.left - 1 && b.right <= wr.right + 1; }); return { stripFitsViewport: Math.round(sr.width) <= window.innerWidth, stripHeight: Math.round(sr.height), windowHeight: Math.round(wr.height), capacity: Math.round(((wr.height + 4) / 28) * 100) / 100, stripScrollOk: strip.scrollWidth <= strip.clientWidth + 1, windowScrollOk: win.scrollWidth <= win.clientWidth + 1, atLeastTwoRows: rows.length >= 2, rowHeights: rowInfo.slice(0, 2).map((r) => r.h), rowGap: rowInfo.length >= 2 ? rowInfo[1].top - rowInfo[0].bottom : -1, rowsScrollOk: rowInfo.every((r) => r.scrollOk), chipsHorizontalOk, overflow: v?.dataset.timelapseDiaryOverflow ?? '', count: v?.dataset.timelapseDiaryCount ?? '' }; })()",
+      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const strip = document.querySelector('.diarystrip'); const win = document.querySelector('.diarystrip-window'); const rows = [...document.querySelectorAll('.diarystrip-row')]; const sr = strip.getBoundingClientRect(); const wr = win.getBoundingClientRect(); const rowInfo = rows.map((r) => { const b = r.getBoundingClientRect(); return { h: Math.round(b.height), top: Math.round(b.top), bottom: Math.round(b.bottom), chips: r.children.length }; }); const chips = [...document.querySelectorAll('.diarystrip-chip')]; window.__narrowBefore = chips.map((c) => c.getAttribute('data-diary-id') ?? ''); const winCs = getComputedStyle(win); return { stripFitsViewport: Math.round(sr.width) <= window.innerWidth, stripHeight: Math.round(sr.height), windowHeight: Math.round(wr.height), windowOverflowHidden: winCs.overflow === 'hidden', dense: v?.dataset.timelapseDiaryDense ?? '', contentWidthGreaterThanWindow: Number(v?.dataset.timelapseDiaryContentWidth ?? '0') > Math.round(wr.width), overflow: v?.dataset.timelapseDiaryOverflow ?? '', count: v?.dataset.timelapseDiaryCount ?? '', renderedMatchesDom: Number(v?.dataset.timelapseDiaryRendered ?? '-1') === chips.length, renderedLessThanCount: Number(v?.dataset.timelapseDiaryRendered ?? '-1') < Number(v?.dataset.timelapseDiaryCount ?? '0'), renderedPositive: chips.length > 0, rowsCount: rows.length, rowHeights: rowInfo.slice(0, 2).map((r) => r.h), rowGap: rowInfo.length >= 2 ? rowInfo[1].top - rowInfo[0].bottom : -1, bothRowsHaveChips: rowInfo.every((r) => r.chips > 0), chipHeight: chips.length > 0 ? Math.round(chips[0].getBoundingClientRect().height) : -1 }; })()",
       "expect": {
         "stripFitsViewport": true,
         "stripHeight": 52,
         "windowHeight": 52,
-        "capacity": 2,
-        "stripScrollOk": true,
-        "windowScrollOk": true,
-        "atLeastTwoRows": true,
+        "windowOverflowHidden": true,
+        "dense": "true",
+        "contentWidthGreaterThanWindow": true,
+        "overflow": "true",
+        "count": "24",
+        "renderedMatchesDom": true,
+        "renderedLessThanCount": true,
+        "renderedPositive": true,
+        "rowsCount": 2,
         "rowHeights": [
           24,
           24
         ],
         "rowGap": 4,
-        "rowsScrollOk": true,
-        "chipsHorizontalOk": true,
-        "overflow": "true",
-        "count": "24"
+        "bothRowsHaveChips": true,
+        "chipHeight": 24
+      }
+    },
+    {
+      "name": "narrow-wheel-pan",
+      "eval": "(() => { const strip = document.querySelector('.diarystrip'); if (strip === null) throw new Error('no-strip'); const ev = new WheelEvent('wheel', { deltaY: 400, bubbles: true, cancelable: true }); strip.dispatchEvent(ev); window.__narrowPan = { defaultPrevented: ev.defaultPrevented }; return 'ok'; })()"
+    },
+    {
+      "name": "narrow-pan-ready",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.timelapse-view')?.dataset.timelapseDiaryScroll === '400'"
+    },
+    {
+      "name": "narrow-pan-probe",
+      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const rowsEl = document.querySelector('.diarystrip-rows'); const chips = [...document.querySelectorAll('.diarystrip-chip')]; const ids = chips.map((c) => c.getAttribute('data-diary-id') ?? ''); const before = window.__narrowBefore ?? []; return { scroll: v?.dataset.timelapseDiaryScroll ?? '', transform: rowsEl ? rowsEl.style.transform : '', wheelPrevented: window.__narrowPan?.defaultPrevented === true, renderedMatchesDom: Number(v?.dataset.timelapseDiaryRendered ?? '-1') === chips.length, stillPartial: Number(v?.dataset.timelapseDiaryRendered ?? '-1') < Number(v?.dataset.timelapseDiaryCount ?? '0'), renderedPositive: chips.length > 0, idsChanged: JSON.stringify(ids) !== JSON.stringify(before), newChipsAppeared: ids.some((id) => !before.includes(id)) }; })()",
+      "expect": {
+        "scroll": "400",
+        "transform": "translateX(-400px)",
+        "wheelPrevented": true,
+        "renderedMatchesDom": true,
+        "stillPartial": true,
+        "renderedPositive": true,
+        "idsChanged": true,
+        "newChipsAppeared": true
       }
     },
     {
@@ -615,16 +920,23 @@
     },
     {
       "name": "today-probe",
-      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const chips = [...document.querySelectorAll('.diarystrip-chip')]; const chip = chips.find((c) => c.getAttribute('data-diary-id') === '{{todayId}}') ?? null; const p = (n) => String(n).padStart(2, '0'); const localDate = (iso) => { const d = new Date(iso); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }; return { count: v?.dataset.timelapseDiaryCount ?? '', chipCount: chips.length, chipPresent: chip !== null, chipTitle: chip?.querySelector('.diarystrip-title')?.textContent ?? '', periodMatches: (chip?.querySelector('.diarystrip-period')?.textContent ?? '') === localDate('{{todayIso}}'), atToday: v?.dataset.timelapseAtToday ?? '', live: v?.dataset.timelapseLive ?? '', overflow: v?.dataset.timelapseDiaryOverflow ?? '' }; })()",
+      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const chips = [...document.querySelectorAll('.diarystrip-chip')]; const chip = chips.find((c) => c.getAttribute('data-diary-id') === '{{todayId}}') ?? null; const localDate = (iso) => { const d = new Date(iso); const p = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }; return { count: v?.dataset.timelapseDiaryCount ?? '', chipCount: chips.length, chipPresent: chip !== null, chipTitle: chip?.querySelector('.diarystrip-title')?.textContent ?? '', markerPeriodMatches: (chip?.getAttribute('data-hp-period') ?? '') === localDate('{{todayIso}}'), markerTitle: chip?.getAttribute('data-hp-title') ?? '', markerId: chip?.getAttribute('data-hp-owner-id') ?? '', noPeriodSpan: chip ? chip.querySelector('.diarystrip-period') === null : false, nativeTitleAbsent: chip ? chip.title === '' : false, dense: v?.dataset.timelapseDiaryDense ?? '', overflow: v?.dataset.timelapseDiaryOverflow ?? '', scroll: v?.dataset.timelapseDiaryScroll ?? '', renderMatchesDom: Number(v?.dataset.timelapseDiaryRendered ?? '-1') === chips.length, atToday: v?.dataset.timelapseAtToday ?? '', live: v?.dataset.timelapseLive ?? '' }; })()",
       "expect": {
         "count": "1",
         "chipCount": 1,
         "chipPresent": true,
         "chipTitle": "Today diary record bf964f1d",
-        "periodMatches": true,
+        "markerPeriodMatches": true,
+        "markerTitle": "Today diary record bf964f1d",
+        "markerId": "{{todayId}}",
+        "noPeriodSpan": true,
+        "nativeTitleAbsent": true,
+        "dense": "false",
+        "overflow": "false",
+        "scroll": "0",
+        "renderMatchesDom": true,
         "atToday": "true",
-        "live": "true",
-        "overflow": "false"
+        "live": "true"
       }
     },
     {
@@ -638,16 +950,67 @@
     },
     {
       "name": "live-probe",
-      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const chips = [...document.querySelectorAll('.diarystrip-chip')]; const byTitle = (t) => chips.find((c) => (c.querySelector('.diarystrip-title')?.textContent ?? '') === t) ?? null; const rec = byTitle('Today live record bf964f1d'); const base = byTitle('Today diary record bf964f1d'); const recId = window.__liveRecord?.id ?? ''; return { count: v?.dataset.timelapseDiaryCount ?? '', chipCount: chips.length, liveIdMatch: rec !== null && (rec.getAttribute('data-diary-id') ?? '') === recId, liveTooltip: rec ? rec.title : '', basePresent: base !== null, scroll: v?.dataset.timelapseDiaryScroll ?? '', overflow: v?.dataset.timelapseDiaryOverflow ?? '', labels: v?.dataset.timelapseDiaryLabels ?? '' }; })()",
+      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const chips = [...document.querySelectorAll('.diarystrip-chip')]; const byTitle = (t) => chips.find((c) => (c.querySelector('.diarystrip-title')?.textContent ?? '') === t) ?? null; const rec = byTitle('Today live record bf964f1d'); const base = byTitle('Today diary record bf964f1d'); const recId = window.__liveRecord?.id ?? ''; const liveIso = window.__liveRecord?.valid_from ?? ''; const localDate = (iso) => { const d = new Date(iso); const p = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }; return { count: v?.dataset.timelapseDiaryCount ?? '', chipCount: chips.length, liveIdMatch: rec !== null && (rec.getAttribute('data-diary-id') ?? '') === recId, liveMarkerTitle: rec?.getAttribute('data-hp-title') ?? '', liveMarkerPeriodMatches: liveIso !== '' && (rec?.getAttribute('data-hp-period') ?? '') === localDate(liveIso), liveNativeTitleAbsent: rec ? rec.title === '' : false, basePresent: base !== null, scroll: v?.dataset.timelapseDiaryScroll ?? '', overflow: v?.dataset.timelapseDiaryOverflow ?? '', labels: v?.dataset.timelapseDiaryLabels ?? '' }; })()",
       "expect": {
         "count": "2",
         "chipCount": 2,
         "liveIdMatch": true,
-        "liveTooltip": "Today live record bf964f1d",
+        "liveMarkerTitle": "Today live record bf964f1d",
+        "liveMarkerPeriodMatches": true,
+        "liveNativeTitleAbsent": true,
         "basePresent": true,
         "scroll": "0",
         "overflow": "false",
         "labels": "ready"
+      }
+    },
+    {
+      "name": "hover-today-chip",
+      "hover": {
+        "selector": "[data-diary-id='{{todayId}}']",
+        "at": [
+          20,
+          12
+        ]
+      }
+    },
+    {
+      "name": "today-tip-open",
+      "timeout": 6000,
+      "waitFor": "document.querySelector('.ui-popover.diarystrip-tip') !== null"
+    },
+    {
+      "name": "today-tip-probe",
+      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const tip = document.querySelector('.ui-popover.diarystrip-tip'); const p = window.__etnTimelapseProbe?.() ?? null; const localDate = (iso) => { const d = new Date(iso); const p = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }; return { headIsPeriod: (tip?.querySelector('.ui-popover-head')?.textContent ?? '') === localDate('{{todayIso}}'), name: tip?.querySelector('.diarystrip-tip-name')?.textContent ?? '', hover: v?.dataset.timelapseDiaryHover ?? '', externalIds: p?.highlight?.externalIds ?? null, nodeIdsIncludeTarget: (p?.highlight?.nodeIds ?? []).includes('{{centerId}}'), nodeIdsIncludeNeighbor: (p?.highlight?.nodeIds ?? []).includes('{{homeId}}'), linkIdsAtLeastOne: (p?.highlight?.linkIds ?? []).length >= 1 }; })()",
+      "expect": {
+        "headIsPeriod": true,
+        "name": "Today diary record bf964f1d",
+        "hover": "{{todayId}}",
+        "externalIds": [
+          "{{centerId}}"
+        ],
+        "nodeIdsIncludeTarget": true,
+        "nodeIdsIncludeNeighbor": true,
+        "linkIdsAtLeastOne": true
+      }
+    },
+    {
+      "name": "hover-today-leave",
+      "hover": {
+        "selector": ".timelapse-canvas",
+        "at": [
+          300,
+          300
+        ]
+      }
+    },
+    {
+      "name": "today-leave-probe",
+      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; return { tipCount: document.querySelectorAll('.diarystrip-tip').length, hover: v?.dataset.timelapseDiaryHover ?? '', externalIds: p?.highlight?.externalIds ?? null }; })()",
+      "expect": {
+        "tipCount": 0,
+        "hover": "",
+        "externalIds": null
       }
     },
     {

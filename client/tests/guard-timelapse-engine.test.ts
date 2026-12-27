@@ -313,6 +313,26 @@ const HIGHLIGHT_LINE_REASON =
 const HIGHLIGHT_LINE_PATTERN =
   /const lineWidth = linkWidthPx\(link\) \/ scale;[\s\S]*?ctx\.strokeStyle = warnCss;[\s\S]*?ctx\.lineWidth = lineWidth;[\s\S]*?ctx\.globalAlpha = 1;/;
 
+/** Волна 21: внешняя подсветка целей полосы дневниковых записей (ошибка d6c99732). */
+const EXTERNAL_HOVER_NAME =
+  'волна 21: внешняя подсветка целей полосы дневниковых записей — setExternalHover';
+const EXTERNAL_HOVER_REASON =
+  'метод setExternalHover(targets) объединяет внешние цели полосы дневниковых записей в collectHoverHighlight: на воспроизведении только снимает (playing ? null), нормализует через externalHoverNext и просит перерисовку (волна 21, d6c99732)';
+const EXTERNAL_HOVER_PATTERN =
+  /setExternalHover\(targets\) \{\s*if \(destroyed\) return;[\s\S]{0,220}?const next = playing \? null : externalHoverNext\(externalHover, targets\);[\s\S]{0,160}?requestRedraw\(\);\s*\}/;
+const EXTERNAL_HOVER_UNION_NAME =
+  'волна 21: объединение внешней подсветки целей в collectHoverHighlight';
+const EXTERNAL_HOVER_UNION_REASON =
+  'collectHoverHighlight добавляет к подсветке наведения центры внешних целей (setExternalHover), молча пропуская отсутствующие в индексе (HOME), невидимые и демо-цели, и рисует их вместе с видимыми связями и соседями как при наведении на мысль (волна 21, d6c99732)';
+const EXTERNAL_HOVER_UNION_PATTERN =
+  /if \(externalHover !== null\) \{\s*for \(const id of externalHover\) \{\s*const center = nodeById\.get\(id\);[\s\S]{0,160}?centers\.add\(center\);\s*\}\s*\}/;
+const EXTERNAL_HOVER_RESET_NAME =
+  'волна 21: сброс внешней подсветки на playback/setData/clear';
+const EXTERNAL_HOVER_RESET_REASON =
+  'внешняя подсветка целей полосы снимается на старте воспроизведения (startPlayback), смене данных/отбора (setData) и очистке движка (clear) (волна 21, d6c99732)';
+const EXTERNAL_HOVER_RESET_PATTERN =
+  /setData\(nextIndex, opts\) \{\s*if \(destroyed\) return;[\s\S]{0,320}?externalHover = null;[\s\S]*?startPlayback\(\) \{[\s\S]{0,900}?externalHover = null;[\s\S]*?clear\(\) \{[\s\S]{0,700}?externalHover = null;/;
+
 /** Вызовы адаптера движка force-graph (`lib/timelapse/engine.ts`). */
 const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
   {
@@ -960,6 +980,21 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
     name: 'освобождение: _destructor',
     pattern: /graph\?\._destructor\(\)/,
     reason: 'движок освобождает слушатели/цикл force-graph при уходе с экрана',
+  },
+  {
+    name: EXTERNAL_HOVER_NAME,
+    pattern: EXTERNAL_HOVER_PATTERN,
+    reason: EXTERNAL_HOVER_REASON,
+  },
+  {
+    name: EXTERNAL_HOVER_UNION_NAME,
+    pattern: EXTERNAL_HOVER_UNION_PATTERN,
+    reason: EXTERNAL_HOVER_UNION_REASON,
+  },
+  {
+    name: EXTERNAL_HOVER_RESET_NAME,
+    pattern: EXTERNAL_HOVER_RESET_PATTERN,
+    reason: EXTERNAL_HOVER_RESET_REASON,
   },
 ];
 
@@ -4415,7 +4450,7 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '58b2bc9f3a583138';
+const SELF_SOURCE_SKELETON_HASH = '9adc9d84488daa2b';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '5c662e23579f8fd6' },

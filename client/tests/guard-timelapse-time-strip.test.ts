@@ -265,11 +265,13 @@ const EXPECTED_SETTINGS_CLASSES: readonly string[] = [
  */
 const EXPECTED_DIARY_CLASSES: readonly string[] = [
   'diarystrip',
+  'diarystrip--enter',
   'diarystrip--playing',
   'diarystrip-chip',
-  'diarystrip-period',
   'diarystrip-row',
   'diarystrip-rows',
+  'diarystrip-tip',
+  'diarystrip-tip-name',
   'diarystrip-title',
   'diarystrip-window',
 ];
@@ -1011,13 +1013,41 @@ const DIARY_SCREEN_CHECKS: readonly RequirementCheck[] = [
     pattern: /showDiary: next\.showDiary,/,
     reason: 'настройка «Показывать дневниковые записи» применяется и сохраняется в ui_state (волна 19)',
   },
+  {
+    name: 'волна 21: подсветка целей чипа — внешняя подсветка движка',
+    pattern: /onHighlightChange: \(targets\) => \{\s*engine\?\.setExternalHover\(targets\);\s*\},/,
+    reason:
+      'наведение чипа передаёт цели записи во внешнюю подсветку движка setExternalHover (цель + видимые связи и соседи, волна 21)',
+  },
+  {
+    name: 'волна 21: data-атрибуты панорамы, наведения и анимации',
+    pattern:
+      /'data-timelapse-diary-dense'[\s\S]*?'data-timelapse-diary-content-width'[\s\S]*?'data-timelapse-diary-rendered'[\s\S]*?'data-timelapse-diary-hover'[\s\S]*?'data-timelapse-diary-animating'/,
+    reason:
+      'атрибуты стенда data-timelapse-diary-dense/content-width/rendered/hover/animating отражают раскладку, окно порций, наведение и влёт (волна 21)',
+  },
+  {
+    name: 'волна 21: fullTitle в сравнении состава полосы',
+    pattern: /x\.fullTitle !== y\.fullTitle/,
+    reason:
+      'пересборка полосы замечает смену полного имени записи (строка 2 всплывашки, волна 21)',
+  },
+  {
+    name: 'волна 21: скриншот гасит hover-слои полосы и предпросмотр',
+    pattern:
+      /diaryStrip\.clearHover\(\);\s*engine\?\.setExternalHover\(null\);\s*closeHoverPreview\(\);/,
+    reason:
+      'перед снимком экрана всплывашка и подсветка целей полосы, Ctrl-предпросмотр гасятся — в кадр не попадают (волна 21)',
+  },
 ];
 
 /**
- * Модуль полосы дневниковых записей `screens/timelapse/diary-strip.ts`:
- * чип из фасадов и стиля `.chron-chip`, меню целей, колесо только при
- * переполнении, сброс прокрутки (смена периода и старт воспроизведения),
- * запрет обработчиков на воспроизведении, виртуализация строк.
+ * Модуль полосы дневниковых записей `screens/timelapse/diary-strip.ts`
+ * (волна 19, ревизия волны 21): чип из фасадов и стиля `.chron-chip` без
+ * периода и нативного title, маркер Ctrl-предпросмотра, меню целей, колесо —
+ * плавная панорама, сброс панорамы (смена периода и старт воспроизведения),
+ * запрет обработчиков на воспроизведении, всплывашка `openPopover` с общей
+ * задержкой 0,5 с, одно состояние наведения, окно порций и анимация влёта.
  */
 const DIARY_MODULE_CHECKS: readonly RequirementCheck[] = [
   {
@@ -1031,10 +1061,22 @@ const DIARY_MODULE_CHECKS: readonly RequirementCheck[] = [
     reason: 'чип записи собран штатным .chron-chip без стиля облачка мысли (волна 19)',
   },
   {
-    name: 'волна 19: меню целей — showMenuAt у чипа без HOME',
-    pattern: /showMenuAt\(rect\.left, rect\.bottom \+ 2, menuItems\);/,
+    name: 'волна 21: в чипе нет периода и нативного title',
+    pattern: /^(?![\s\S]*diarystrip-period)(?![\s\S]*\.title\s*=)[\s\S]*$/,
     reason:
-      'чип с двумя и более целями открывает меню целей (без HOME) у чипа — общий showMenuAt (волна 19)',
+      'чип показывает только иконку и имя: периода в чипе нет (отменено положение волны 19), нативного title нет — подсказка всплывашкой (волна 21)',
+  },
+  {
+    name: 'волна 21: чип помечен маркером Ctrl-предпросмотра',
+    pattern: /markDiaryRecordPreview\(chip, view\.item\.id, view\.fullTitle, view\.item\.periodText\);/,
+    reason:
+      'чип несёт data-hp-* маркер записи (kind diary-record, id, полное имя, период) — Ctrl-наведение открывает предпросмотр (волна 21)',
+  },
+  {
+    name: 'волна 19: меню целей — showMenuAt у чипа без HOME',
+    pattern: /showMenuAt\(menuX, menuY, menuItems\);/,
+    reason:
+      'чип с двумя и более целями открывает меню целей (без HOME) у курсора — общий showMenuAt (волна 19, якорь волны 21 — курсор)',
   },
   {
     name: 'волна 19: пункт меню цели — menuAction с именем мысли',
@@ -1042,19 +1084,58 @@ const DIARY_MODULE_CHECKS: readonly RequirementCheck[] = [
     reason: 'пункты меню целей — menuAction с именем мысли (резолв на сервере, откат — id) (волна 19)',
   },
   {
-    name: 'волна 19: колесо гасится только при переполнении',
-    pattern: /if \(!isOverflow\(\)\) return;\s*event\.preventDefault\(\);/,
-    reason: 'колесо прокручивает состав только при переполнении; без переполнения — ничего (волна 19)',
+    name: 'волна 21: всплывашка наведения — openPopover по курсору',
+    pattern:
+      /openPopover\(\{\s*anchor: \{ x: Math\.round\(cursorX\), y: Math\.round\(cursorY\) \},\s*content: \{ title: item\.periodText, body: nameEl \},\s*extraClass: 'diarystrip-tip',/,
+    reason:
+      'всплывашка наведения — фасад openPopover: строка 1 — период, строка 2 — полное имя, якорь — курсор, класс diarystrip-tip (волна 21)',
   },
   {
-    name: 'волна 19: сброс прокрутки при смене периода показа',
-    pattern: /if \(next\.periodKey !== prevPeriodKey\) scrollRow = 0;/,
-    reason: 'смена периода показа сбрасывает прокрутку полосы к началу (волна 19)',
+    name: 'волна 21: задержка всплывашки 0,5 с — общий createDelayedOpen',
+    pattern: /createDelayedOpen<string>\(\(chipId\) => \{/,
+    reason:
+      'всплывашка и подсветка целей появляются через общую задержку 0,5 с планировщика createDelayedOpen (волна 21)',
   },
   {
-    name: 'волна 19: сброс прокрутки при старте воспроизведения',
-    pattern: /if \(next\.playing && !wasPlaying\) scrollRow = 0;/,
-    reason: 'старт воспроизведения сбрасывает прокрутку полосы к началу (волна 19)',
+    name: 'волна 21: одно состояние на всплывашку и подсветку целей',
+    pattern:
+      /function applyHover\(next: DiaryStripHoverState\): void \{[\s\S]*?options\.onHighlightChange\?\.\(/,
+    reason:
+      'всплывашка и внешняя подсветка целей переключаются из одной функции состояния наведения (волна 21)',
+  },
+  {
+    name: 'волна 21: уход с полосы снимает наведение сразу',
+    pattern: /applyHover\(diaryStripHoverSync\(hoverState, null, playing, ctrlHeld\)\)/,
+    reason: 'уход курсора с чипа/полосы на холст сразу гасит всплывашку и подсветку целей (волна 21)',
+  },
+  {
+    name: 'волна 21: Ctrl на чипе скрывает наведение',
+    pattern:
+      /event\.key !== 'Control'[\s\S]*?applyHover\(diaryStripHoverSync\(hoverState, hoveredId, playing, true\)\)/,
+    reason:
+      'удержанный Ctrl на чипе скрывает всплывашку и подсветку (идёт Ctrl-предпросмотр записи), отпущенный — возвращает обычное наведение (волна 21)',
+  },
+  {
+    name: 'волна 21: колесо — плавная панорама с накоплением дельты',
+    pattern:
+      /diaryStripWheelDeltaPx\(\s*event\.deltaX,\s*event\.deltaY,\s*event\.deltaMode,\s*layout\.viewportWidth,?\s*\);[\s\S]*?diaryStripWheelPan\(pan, maxPan, delta\)/,
+    reason:
+      'колесо плавно панорамирует ленту по горизонтали с накоплением дельты (как на карте), а не листает ряды (волна 21)',
+  },
+  {
+    name: 'волна 21: колесо гасится только при переполнении',
+    pattern: /if \(maxPan <= 0\) return;\s*event\.preventDefault\(\);/,
+    reason: 'колесо панорамирует только при переполнении; без переполнения — ничего (волна 19/21)',
+  },
+  {
+    name: 'волна 21: сброс панорамы при смене периода показа',
+    pattern: /if \(next\.periodKey !== prevPeriodKey\) \{[\s\S]*?pan = 0;/,
+    reason: 'смена периода показа сбрасывает панораму полосы к началу (волна 21)',
+  },
+  {
+    name: 'волна 21: сброс панорамы при старте воспроизведения',
+    pattern: /if \(playing && !wasPlaying\) \{\s*\/\/ Старт воспроизведения[\s\S]*?pan = 0;/,
+    reason: 'старт воспроизведения сбрасывает панораму полосы к началу (волна 21)',
   },
   {
     name: 'волна 19: на воспроизведении обработчики клика и колеса не действуют',
@@ -1068,22 +1149,54 @@ const DIARY_MODULE_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'волна 19: две видимые строки полосы',
-    pattern: /export const DIARY_STRIP_ROWS = 2;/,
-    reason: 'полоса показывает 2 строки чипов (решение заказчика, волна 19)',
+    pattern: /export \{ DIARY_STRIP_ROWS \};/,
+    reason: 'полоса показывает 2 строки чипов (решение заказчика, волна 19; константа раскладки)',
   },
   {
-    name: 'волна 19: буфер виртуализации — строка сверху и снизу',
+    name: 'волна 21: раскладка полосы — layoutDiaryStrip по ширине окна',
+    pattern: /layout = layoutDiaryStrip\(natural, rowsWidth\(\)\);/,
+    reason:
+      'раскладка полосы считается чистой функцией layoutDiaryStrip по естественным ширинам и ширине окна (волна 21)',
+  },
+  {
+    name: 'волна 21: окно рендера — видимые + запас ~1 экран',
     pattern:
-      /const DIARY_STRIP_BUFFER_ROWS_BEFORE = 1;\s*const DIARY_STRIP_BUFFER_ROWS_AFTER = 1;/,
-    reason: 'виртуализация рендерит видимые строки и по одной строке буфера с каждой стороны (волна 19)',
+      /const range = diaryStripRenderRange\(layout, pan\);[\s\S]*?renderIndexes = renderedDiaryIndexes\(layout, range\);/,
+    reason:
+      'в DOM рендерятся только чипы окна панорамы (видимые + запас ~1 экран), порции — renderedDiaryIndexes (волна 21)',
+  },
+  {
+    name: 'волна 21: ResizeObserver пересчитывает раскладку при смене ширины',
+    pattern: /new ResizeObserver\(\(\) => \{[\s\S]*?relayout\(\);\s*renderWindow\(\);/,
+    reason:
+      'смена ширины окна полосы пересчитывает раскладку с нуля и перерисовывает окно (волна 21)',
+  },
+  {
+    name: 'волна 21: анимация влёта — порог и reduced-motion',
+    pattern:
+      /animateEnter = diaryStripEnterAnimation\(\{[\s\S]*?reducedMotion: prefersReducedMotion\(\),/,
+    reason:
+      'решение об анимации влёта — чистая функция diaryStripEnterAnimation (порог 250 мс, prefers-reduced-motion, волна 21)',
+  },
+  {
+    name: 'волна 21: класс анимации влёта на корне',
+    pattern: /root\.classList\.add\('diarystrip--enter'\);/,
+    reason: 'влёт чипов включает класс .diarystrip--enter на корне полосы (волна 21)',
+  },
+  {
+    name: 'волна 21: clearHover гасит всплывашку и подсветку',
+    pattern: /function clearHover\(\): void \{/,
+    reason: 'clearHover — единая точка снятия наведения (уход, панорама, скриншот, волна 21)',
   },
 ];
 
 /**
  * CSS полосы дневниковых записей в `styles/screens/timelapse.css`: прозрачный
- * ряд, высота 52 px, 2 строки по 24 px с зазором 4 px, чип ≤ 220 px,
- * усечение имени, без горизонтальной прокрутки, pointer-events на
- * воспроизведении.
+ * ряд, высота 52 px, окно 52 px `overflow: hidden`, лента с абсолютными
+ * рядами и чипами (динамическая ширина, без постоянного max-width 220 px),
+ * усечение имени, pointer-events на воспроизведении, влёт чипов (`@keyframes
+ * diary-chip-enter`, 200 мс ease-out, prefers-reduced-motion), всплывашка
+ * наведения (`pointer-events: none`, перенос имени).
  */
 const DIARY_CSS_CHECKS: readonly RequirementCheck[] = [
   {
@@ -1098,33 +1211,69 @@ const DIARY_CSS_CHECKS: readonly RequirementCheck[] = [
     reason: 'окно полосы — 52 px и overflow: hidden, горизонтальной прокрутки нет (волна 19)',
   },
   {
-    name: 'волна 19: строки — колонка с зазором 4 px',
+    name: 'волна 21: лента рядов — слой с абсолютными рядами',
     pattern:
-      /\.diarystrip-rows\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*gap:\s*4px;/,
-    reason: 'строки полосы уложены колонкой с зазором 4 px (волна 19)',
-  },
-  {
-    name: 'волна 19: строка — 24 px, nowrap, без горизонтального выхода',
-    pattern:
-      /\.diarystrip-row\s*\{[^}]*flex-direction:\s*row;[^}]*flex-wrap:\s*nowrap;[^}]*height:\s*24px;[^}]*overflow:\s*hidden;/,
+      /\.diarystrip-rows\s*\{[^}]*position:\s*relative;[^}]*width:\s*100%;[^}]*height:\s*52px;/,
     reason:
-      'строка полосы — 24 px, чипы не переносятся и не выходят по горизонтали: на узком холсте 2 строки (волна 19)',
+      'лента рядов — относительный слой 52 px, сдвигаемый transform панорамы (волна 21)',
   },
   {
-    name: 'волна 19: чип — высота 24 px и max-width 220 px',
-    pattern: /\.diarystrip-chip\s*\{[^}]*max-width:\s*220px;[^}]*height:\s*24px;/,
-    reason: 'чип полосы — 24 px высотой и не шире 220 px (волна 19)',
+    name: 'волна 21: ряд — абсолютный слой высотой 24 px',
+    pattern: /\.diarystrip-row\s*\{[^}]*position:\s*absolute;[^}]*height:\s*24px;/,
+    reason: 'ряды полосы позиционируются абсолютно (2 ряда, координаты от layout, волна 21)',
+  },
+  {
+    name: 'волна 19: чип — высота 24 px и абсолютная позиция',
+    pattern: /\.diarystrip-chip\s*\{[^}]*position:\s*absolute;[^}]*height:\s*24px;/,
+    reason: 'чип полосы — 24 px высотой, координаты left/width задаёт раскладка (волна 21)',
+  },
+  {
+    name: 'волна 21: у чипа нет постоянного max-width 220px',
+    pattern: /^(?![\s\S]*max-width:\s*220px)[\s\S]*$/,
+    reason:
+      'постоянного max-width 220 px у чипа нет: плотный кап 220 применяется только в плотном режиме для длинных имён (волна 21)',
   },
   {
     name: 'волна 19: имя чипа усекается многоточием',
     pattern:
       /\.diarystrip-title\s*\{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/,
-    reason: 'имя записи в чипе усекается многоточием (полное — в подсказке title) (волна 19)',
+    reason: 'имя записи в чипе усекается многоточием (полное — во всплывашке) (волна 19/21)',
   },
   {
     name: 'волна 19: pointer-events: none на воспроизведении',
     pattern: /\.diarystrip--playing\s*\{[^}]*pointer-events:\s*none;/,
     reason: 'на воспроизведении корень .diarystrip--playing не принимает указатель (волна 19)',
+  },
+  {
+    name: 'волна 21: влёт чипов — keyframes diary-chip-enter 200ms ease-out',
+    pattern:
+      /\.diarystrip--enter \.diarystrip-chip\s*\{[^}]*animation:\s*diary-chip-enter 200ms ease-out both;/,
+    reason:
+      'влёт чипов при смене периода на воспроизведении — анимация 200 мс ease-out (волна 21)',
+  },
+  {
+    name: 'волна 21: keyframes влёта справа-налево',
+    pattern:
+      /@keyframes diary-chip-enter\s*\{\s*from\s*\{[^}]*opacity:\s*0;[^}]*transform:\s*translateX\(160px\);\s*\}\s*to\s*\{[^}]*opacity:\s*1;[^}]*transform:\s*translateX\(0\);/,
+    reason: 'чипы влетают справа-налево (сдвиг 160 px → 0, прозрачность 0 → 1, волна 21)',
+  },
+  {
+    name: 'волна 21: prefers-reduced-motion отключает анимацию влёта',
+    pattern:
+      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.diarystrip--enter \.diarystrip-chip\s*\{\s*animation:\s*none;/,
+    reason: 'при prefers-reduced-motion влёт чипов отключается (волна 21)',
+  },
+  {
+    name: 'волна 21: всплывашка наведения не ловит курсор',
+    pattern: /\.ui-popover\.diarystrip-tip\s*\{[^}]*pointer-events:\s*none;/,
+    reason: 'всплывашка .diarystrip-tip не перехватывает курсор (pointer-events: none, волна 21)',
+  },
+  {
+    name: 'волна 21: имя во всплывашке переносится',
+    pattern:
+      /\.diarystrip-tip-name\s*\{[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/,
+    reason:
+      'длинное полное имя во всплывашке переносится по строкам в пределах max-width 420 px (волна 21)',
   },
 ];
 
@@ -2393,15 +2542,45 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
       ),
   },
   {
+    name: 'волна 21: чип без периода — проверка краснеет при возврате периода',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          "const badge = span('', 'diarystrip-period');",
+          DIARY_MODULE_CHECKS.filter(
+            (check) => check.name === 'волна 21: в чипе нет периода и нативного title',
+          ),
+          'DIARY_MODULE_CHECKS',
+        ).length,
+        1,
+      ),
+  },
+  {
+    name: 'волна 21: кап 220 — проверка краснеет при возврате max-width 220px',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          '.diarystrip-chip { max-width: 220px; }',
+          DIARY_CSS_CHECKS.filter(
+            (check) => check.name === 'волна 21: у чипа нет постоянного max-width 220px',
+          ),
+          'DIARY_CSS_CHECKS',
+        ).length,
+        1,
+      ),
+  },
+  {
     name: 'волна 19: перечень классов полосы дневниковых записей не снят',
     run: () =>
       assert.deepEqual(EXPECTED_DIARY_CLASSES, [
         'diarystrip',
+        'diarystrip--enter',
         'diarystrip--playing',
         'diarystrip-chip',
-        'diarystrip-period',
         'diarystrip-row',
         'diarystrip-rows',
+        'diarystrip-tip',
+        'diarystrip-tip-name',
         'diarystrip-title',
         'diarystrip-window',
       ]),
@@ -2420,6 +2599,10 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
           'волна 19: порог обновления полосы на воспроизведении — 100 мс',
           'волна 19: data-атрибуты стенда полосы дневниковых записей',
           'волна 19: showDiary сохраняется в состоянии экрана',
+          'волна 21: подсветка целей чипа — внешняя подсветка движка',
+          'волна 21: data-атрибуты панорамы, наведения и анимации',
+          'волна 21: fullTitle в сравнении состава полосы',
+          'волна 21: скриншот гасит hover-слои полосы и предпросмотр',
         ],
       ),
   },
@@ -2431,15 +2614,28 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
         [
           'волна 19: чип — иконка календаря фасада svgIcon',
           'волна 19: чип — нейтральный стиль .chron-chip',
+          'волна 21: в чипе нет периода и нативного title',
+          'волна 21: чип помечен маркером Ctrl-предпросмотра',
           'волна 19: меню целей — showMenuAt у чипа без HOME',
           'волна 19: пункт меню цели — menuAction с именем мысли',
-          'волна 19: колесо гасится только при переполнении',
-          'волна 19: сброс прокрутки при смене периода показа',
-          'волна 19: сброс прокрутки при старте воспроизведения',
+          'волна 21: всплывашка наведения — openPopover по курсору',
+          'волна 21: задержка всплывашки 0,5 с — общий createDelayedOpen',
+          'волна 21: одно состояние на всплывашку и подсветку целей',
+          'волна 21: уход с полосы снимает наведение сразу',
+          'волна 21: Ctrl на чипе скрывает наведение',
+          'волна 21: колесо — плавная панорама с накоплением дельты',
+          'волна 21: колесо гасится только при переполнении',
+          'волна 21: сброс панорамы при смене периода показа',
+          'волна 21: сброс панорамы при старте воспроизведения',
           'волна 19: на воспроизведении обработчики клика и колеса не действуют',
           'волна 19: класс --playing переключается на корне',
           'волна 19: две видимые строки полосы',
-          'волна 19: буфер виртуализации — строка сверху и снизу',
+          'волна 21: раскладка полосы — layoutDiaryStrip по ширине окна',
+          'волна 21: окно рендера — видимые + запас ~1 экран',
+          'волна 21: ResizeObserver пересчитывает раскладку при смене ширины',
+          'волна 21: анимация влёта — порог и reduced-motion',
+          'волна 21: класс анимации влёта на корне',
+          'волна 21: clearHover гасит всплывашку и подсветку',
         ],
       ),
   },
@@ -2451,11 +2647,17 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
         [
           'волна 19: ряд полосы прозрачный, без рамок, высота 52 px',
           'волна 19: окно полосы 52 px без горизонтальной прокрутки',
-          'волна 19: строки — колонка с зазором 4 px',
-          'волна 19: строка — 24 px, nowrap, без горизонтального выхода',
-          'волна 19: чип — высота 24 px и max-width 220 px',
+          'волна 21: лента рядов — слой с абсолютными рядами',
+          'волна 21: ряд — абсолютный слой высотой 24 px',
+          'волна 19: чип — высота 24 px и абсолютная позиция',
+          'волна 21: у чипа нет постоянного max-width 220px',
           'волна 19: имя чипа усекается многоточием',
           'волна 19: pointer-events: none на воспроизведении',
+          'волна 21: влёт чипов — keyframes diary-chip-enter 200ms ease-out',
+          'волна 21: keyframes влёта справа-налево',
+          'волна 21: prefers-reduced-motion отключает анимацию влёта',
+          'волна 21: всплывашка наведения не ловит курсор',
+          'волна 21: имя во всплывашке переносится',
         ],
       ),
   },
@@ -2574,6 +2776,8 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'diaryStripClassViolations: лишний класс в модуле — красный',
   'diaryStripClassViolations: лишний класс в CSS — красный',
   'diaryStripClassViolations: классы согласованы — чисто',
+  'волна 21: чип без периода — проверка краснеет при возврате периода',
+  'волна 21: кап 220 — проверка краснеет при возврате max-width 220px',
   'волна 19: перечень классов полосы дневниковых записей не снят',
   'волна 19: проверки экрана полосы дневниковых записей не сняты',
   'волна 19: проверки модуля полосы дневниковых записей не сняты',
@@ -3042,7 +3246,7 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '607849c9ae30e853';
+const SELF_SOURCE_SKELETON_HASH = 'aba3d5d50ba614fa';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: '6337efa6f0ff1076' },
