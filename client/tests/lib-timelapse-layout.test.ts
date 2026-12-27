@@ -106,6 +106,7 @@ import {
   type IsolatedForceNode,
   HIGHLIGHT_SIZE_SCALE,
   LINK_STRENGTH_MIN,
+  linkArrowAlpha,
   linkStrengthFor,
   pointRadius,
   PLAYBACK_SOFT_ALPHA,
@@ -239,6 +240,59 @@ describe('cloudDetailFactor (мини ↔ обычное облачко, 7a6e7cd
       prev = f;
     }
     assert.equal(cloudDetailFactor(Number.NaN), 0);
+  });
+});
+
+describe('linkArrowAlpha (стрелки направления связей, волна 18, ошибка 37f1b0c7)', () => {
+  it('таблица ширин концов: ≥112 px полная, 48–112 затухание, ≤48 у любого конца — ноль', () => {
+    // Таблица кейсов: [ширина источника px, ширина цели px, ожидаемая альфа].
+    const table: ReadonlyArray<[string, number, number, number]> = [
+      ['оба конца детальные (112 и 112)', CLOUD_FULL_MIN_PX, CLOUD_FULL_MIN_PX, 1],
+      ['оба конца крупные (200 и 150)', 200, 150, 1],
+      ['середина зоны у источника (80 и 200)', 80, 200, 0.5],
+      ['середина зоны у цели (200 и 80)', 200, 80, 0.5],
+      ['оба в зоне затухания — минимум (64 и 96)', 64, 96, 0.15625],
+      ['оба в зоне затухания — минимум (96 и 64)', 96, 64, 0.15625],
+      ['источник на пороге мини (48 и 200)', CLOUD_MINI_MAX_PX, 200, 0],
+      ['цель на пороге мини (200 и 48)', 200, CLOUD_MINI_MAX_PX, 0],
+      ['источник меньше порога мини (47 и 200)', 47, 200, 0],
+      ['цель меньше порога мини (200 и 47)', 200, 47, 0],
+      ['оба конца — мини (48 и 48)', CLOUD_MINI_MAX_PX, CLOUD_MINI_MAX_PX, 0],
+      ['оба конца малы (30 и 30)', 30, 30, 0],
+      ['нечисло у конца (NaN и 200)', Number.NaN, 200, 0],
+    ];
+    for (const [label, sourceWidth, targetWidth, expected] of table) {
+      assert.ok(
+        Math.abs(linkArrowAlpha(sourceWidth, targetWidth) - expected) < 1e-9,
+        `${label}: альфа ${linkArrowAlpha(sourceWidth, targetWidth)} вместо ${expected}`,
+      );
+    }
+  });
+
+  it('монотонность по обоим концам, симметрия и границы [0, 1]', () => {
+    let prevSource = 0;
+    for (let w = 0; w <= 160; w += 4) {
+      const a = linkArrowAlpha(w, 200);
+      assert.ok(a >= prevSource - 1e-12, 'рост ширины источника не уменьшает альфу');
+      assert.ok(a >= 0 && a <= 1);
+      prevSource = a;
+      let prevTarget = 0;
+      for (let t = 0; t <= 160; t += 8) {
+        const v = linkArrowAlpha(w, t);
+        assert.ok(v >= prevTarget - 1e-12, 'рост ширины цели не уменьшает альфу');
+        assert.ok(v >= 0 && v <= 1);
+        prevTarget = v;
+        assert.equal(v, linkArrowAlpha(t, w), 'альфа симметрична по концам');
+      }
+    }
+  });
+
+  it('подсветка не влияет: альфа — функция только ширин концов, без признака подсветки', () => {
+    assert.equal(linkArrowAlpha.length, 2, 'у linkArrowAlpha ровно два аргумента — ширины концов');
+    // Подсвеченная связь с теми же ширинами концов получает ту же альфу, что обычная.
+    assert.equal(linkArrowAlpha(80, 120), linkArrowAlpha(80, 120));
+    assert.equal(linkArrowAlpha(80, 120), 0.5);
+    assert.equal(linkArrowAlpha(200, 48), 0);
   });
 });
 

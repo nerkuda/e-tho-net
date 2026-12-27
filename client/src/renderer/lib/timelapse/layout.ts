@@ -408,6 +408,20 @@ export function cloudDetailFactor(screenWidthPx: number): number {
   return t * t * (3 - 2 * t);
 }
 
+/**
+ * Альфа стрелки направления связи по экранным ширинам её концов (волна 18,
+ * ошибка 37f1b0c7): минимум `cloudDetailFactor` источника и цели. Оба конца
+ * ≥ {@link CLOUD_FULL_MIN_PX} (112 px) — стрелка полная (1); в зоне
+ * {@link CLOUD_MINI_MAX_PX}…{@link CLOUD_FULL_MIN_PX} (48–112 px) — плавное
+ * smoothstep-затухание той же формы, что наполнение облачка; любой конец
+ * ≤ 48 px (мини-облачко) — 0, стрелка не рисуется вовсе. Одна чистая функция
+ * для экрана, подсветки, экспорта и `probe()`; подсветка и цвет на альфу не
+ * влияют — только ширины концов.
+ */
+export function linkArrowAlpha(sourceScreenWidthPx: number, targetScreenWidthPx: number): number {
+  return Math.min(cloudDetailFactor(sourceScreenWidthPx), cloudDetailFactor(targetScreenWidthPx));
+}
+
 /** Режим облачков кадра (волна 16): имена над мини-облачками — только в облачках. */
 export type CloudNameCloudMode = 'clouds' | 'points' | 'none';
 
