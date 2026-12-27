@@ -1,0 +1,1098 @@
+{
+  "name": "9270fbc6-timelapse-search",
+  "description": "GUI-сценарий волны 22 (ошибка 9270fbc6, требование 094c58ee v2, элемент 76bf1cdc v9): вызов строки поиска на таймлапсе как на карте. Сид ui-probe.bf964f1d-timelapse-diary-seed.mjs раскладывает мысли Alpha/Beta и дневниковые записи; сценарий включает полосу дневниковых записей (настройки → showDiary, масштаб неделя). S1: Ctrl+Shift+F при пустом запросе ставит фокус в строку без текста и без подсказок; Ctrl+Shift+F с непустым запросом — фокус, прежний текст, подсказки; повторное Ctrl+Shift+F при сфокусированной строке после Esc снова открывает подсказки, текст не меняется. S2: печатное нажатие с холста и с ленты дневниковых записей (клик по чипу и ввод) активирует строку и заменяет содержимое ровно одним символом (без эха стенда); на воспроизведении ввод не блокируется. S3: выбор мысли из подсказок не заменяет и не очищает текст, закрывает список и снимает фокус; возврат Ctrl+Shift+F даёт прежний текст, подсказки и подсветку последнего выбранного; выбор другого варианта и выбор Enter — с сохранением запроса; выбор во время воспроизведения останавливает воспроизведение. S4: Esc при открытых подсказках закрывает их (фокус и текст остаются), повторный Esc снимает фокус и текст сохраняется (нативное очищение type=search отключено); Enter — как раньше. S5: запрос сохраняется в timelapse_state (ui_state per-network) и восстанавливается при перемонтировании вида; старая запись без searchQuery читается пустой строкой. S6: конфликты фокуса — редактор (CodeMirror), диалог настроек (включая Ctrl+Shift+F при модальном слое), палитра команд (строка панели поиска доступна на таймлапсе с названием «Перейти в поиск», свободный ввод не срабатывает), меню сети, поле панели условий отбора остаются нативными, строка поиска таймлапса не активируется. Карта без регрессии: Ctrl+Shift+F на карте по-прежнему фокусирует строку поиска карты. Запуск ru: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.9270fbc6-timelapse-search.scenario.json --server-language ru --out .tmp/9270fbc6/gui-timelapse-search-ru.",
+  "timeout": 240000,
+  "stand": {
+    "stubMain": true,
+    "scenarioSeed": "ui-probe.bf964f1d-timelapse-diary-seed.mjs"
+  },
+  "texts": {
+    "jumpSearch": {
+      "ru": "Перейти в поиск",
+      "en": "Go to search"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.view-switch') !== null"
+    },
+    {
+      "name": "switch-to-timelapse",
+      "key": "6",
+      "modifiers": [
+        "alt",
+        "shift"
+      ]
+    },
+    {
+      "name": "timelapse-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.timelapse-view[data-timelapse-history-state=\"ready\"]') !== null"
+    },
+    {
+      "name": "install-helpers",
+      "eval": "(() => { const q = { view: () => document.querySelector('.timelapse-view'), input: () => document.querySelector('.timelapse-search-input'), value: () => q.input()?.value ?? null, activeInput: () => q.input() !== null && document.activeElement === q.input(), listOpen: () => [...document.querySelectorAll('.type-combo-item')].some((r) => r.getBoundingClientRect().width > 0), rowWith: (text) => [...document.querySelectorAll('.type-combo-item')].find((r) => r.getBoundingClientRect().width > 0 && (r.textContent || '').includes(text)) ?? null, activeRowText: () => { const row = [...document.querySelectorAll('.type-combo-item.active')].find((r) => r.getBoundingClientRect().width > 0); return row ? row.textContent : null; }, pickRow: (text) => { const row = q.rowWith(text); if (row === null) return 'no-row'; row.click(); return 'ok'; }, center: () => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); return document.activeElement === document.body || document.activeElement === null; }, playing: () => q.view()?.dataset.timelapsePlaying === 'true', camera: () => q.view()?.dataset.timelapseCameraTarget ?? '', position: () => Number(q.view()?.dataset.timelapsePosition ?? 'NaN'), savedState: async () => { const raw = await window.etn.ui.getState('{{networkId}}', 'timelapse_state'); return typeof raw === 'string' ? JSON.parse(raw) : raw; }, paletteOpen: () => document.querySelector('.command-palette-search') !== null, dialogs: () => document.querySelectorAll('.dialog-backdrop').length, menuOpen: () => document.querySelector('.menu .menu-item') !== null, editorCm: () => document.querySelector('.ui-comment .md-field--editing .cm-content'), editorCmDoc: () => q.editorCm()?.cmTile?.root?.view?.state?.doc?.toString() ?? null, filterRoot: () => document.querySelector('.timelapse-filter-panel'), filterAdd: () => { const btns = [...(q.filterRoot()?.querySelectorAll('.ft-add-condition') ?? [])].filter((r) => r.getBoundingClientRect().width > 0); const b = btns.pop(); if (b === undefined) return 'no-button'; b.click(); return 'ok'; }, filterOpenWhat: () => { const rows = [...(q.filterRoot()?.querySelectorAll('.ft-row') ?? [])].filter((r) => r.getBoundingClientRect().width > 0); const row = rows[rows.length - 1]; const b = row?.querySelector('.ft-row__what'); if (b === null || b === undefined) return 'no-what'; b.click(); return 'ok'; }, filterPick: (key) => { const items = [...document.querySelectorAll('.ft-choice__item')].filter((r) => r.getAttribute('data-key') === key && r.getBoundingClientRect().width > 0); const item = items.pop(); if (item === undefined) return 'no-item'; item.click(); return 'ok'; }, filterKeywordInput: () => { const wraps = [...(q.filterRoot()?.querySelectorAll('.fv-keywords') ?? [])]; const wrap = wraps.pop(); return wrap?.querySelector('input[data-input=keywords]') ?? null; } }; window.__tlq = q; return true; })()"
+    },
+    {
+      "name": "open-settings",
+      "click": ".timelapse-toolbar .ui-btn--icon"
+    },
+    {
+      "name": "settings-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const box = document.querySelector('.dialog-timelapse-settings'); const row = box ? box.querySelector('.timelapse-settings-show-diary') : null; return box !== null && row !== null && row.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "set-playback-speed",
+      "eval": "(() => { const inp = document.querySelector('.dialog-timelapse-settings .timelapse-settings-speed-input'); if (inp === null) throw new Error('no-speed-input'); inp.value = '30'; inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true })); return inp.value; })()"
+    },
+    {
+      "name": "check-show-diary",
+      "click": ".timelapse-settings-show-diary input[type=checkbox]"
+    },
+    {
+      "name": "show-diary-checked",
+      "waitFor": "document.querySelector('.timelapse-settings-show-diary input[type=checkbox]')?.checked === true"
+    },
+    {
+      "name": "pick-week-scale",
+      "click": ".timelapse-settings-scale .ui-btn:nth-child(2)"
+    },
+    {
+      "name": "week-picked",
+      "waitFor": "document.querySelector('.timelapse-settings-scale .ui-btn:nth-child(2)')?.getAttribute('aria-pressed') === 'true'"
+    },
+    {
+      "name": "apply-settings",
+      "click": ".dialog-footer .ui-btn--primary"
+    },
+    {
+      "name": "diary-strip-ready",
+      "timeout": 30000,
+      "waitFor": "(() => { const v = document.querySelector('.timelapse-view'); const chip = document.querySelector('.diarystrip-chip'); return v?.dataset.timelapseShowDiary === 'true' && v.dataset.timelapseScale === 'week' && v.dataset.timelapseDiaryVisible === 'true' && v.dataset.timelapseDiaryLabels === 'ready' && chip !== null && chip.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "blur-init",
+      "eval": "window.__tlq.center()"
+    },
+    {
+      "name": "ctrl-shift-f-empty",
+      "key": {
+        "key": "f",
+        "code": "KeyF",
+        "keyCode": 70,
+        "modifiers": [
+          "ctrl",
+          "shift"
+        ]
+      }
+    },
+    {
+      "name": "empty-focus-wait",
+      "waitFor": "window.__tlq.activeInput() === true"
+    },
+    {
+      "name": "empty-focus-probe",
+      "probe": "({ active: window.__tlq.activeInput(), value: window.__tlq.value(), listOpen: window.__tlq.listOpen() })",
+      "expect": {
+        "active": true,
+        "value": "",
+        "listOpen": false
+      }
+    },
+    {
+      "name": "esc-empty-blur",
+      "key": "Escape"
+    },
+    {
+      "name": "empty-blur-wait",
+      "waitFor": "window.__tlq.activeInput() === false"
+    },
+    {
+      "name": "empty-blur-probe",
+      "probe": "({ active: window.__tlq.activeInput(), value: window.__tlq.value(), listOpen: window.__tlq.listOpen() })",
+      "expect": {
+        "active": false,
+        "value": "",
+        "listOpen": false
+      }
+    },
+    {
+      "name": "free-input-canvas-key",
+      "key": "D"
+    },
+    {
+      "name": "free-input-canvas-wait",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.value() === 'D' && window.__tlq.activeInput() === true"
+    },
+    {
+      "name": "free-input-canvas-probe",
+      "probe": "({ value: window.__tlq.value(), length: window.__tlq.value().length, active: window.__tlq.activeInput() })",
+      "expect": {
+        "value": "D",
+        "length": 1,
+        "active": true
+      }
+    },
+    {
+      "name": "type-query-rest",
+      "text": "iary alpha"
+    },
+    {
+      "name": "alpha-suggest-shown",
+      "timeout": 30000,
+      "waitFor": "window.__tlq.listOpen() === true && window.__tlq.rowWith('{{alphaTitle}}') !== null"
+    },
+    {
+      "name": "query-probe",
+      "probe": "({ value: window.__tlq.value(), length: window.__tlq.value().length, active: window.__tlq.activeInput(), listOpen: window.__tlq.listOpen(), alphaRow: window.__tlq.rowWith('{{alphaTitle}}') !== null })",
+      "expect": {
+        "value": "Diary alpha",
+        "length": 11,
+        "active": true,
+        "listOpen": true,
+        "alphaRow": true
+      }
+    },
+    {
+      "name": "esc-list-close",
+      "key": "Escape"
+    },
+    {
+      "name": "esc-list-closed",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.listOpen() === false && window.__tlq.activeInput() === true"
+    },
+    {
+      "name": "esc-list-probe",
+      "probe": "({ value: window.__tlq.value(), listOpen: window.__tlq.listOpen(), active: window.__tlq.activeInput() })",
+      "expect": {
+        "value": "Diary alpha",
+        "listOpen": false,
+        "active": true
+      }
+    },
+    {
+      "name": "esc-focus-release",
+      "key": "Escape"
+    },
+    {
+      "name": "esc-focus-released",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.activeInput() === false"
+    },
+    {
+      "name": "esc-focus-probe",
+      "probe": "({ value: window.__tlq.value(), listOpen: window.__tlq.listOpen(), active: window.__tlq.activeInput() })",
+      "expect": {
+        "value": "Diary alpha",
+        "listOpen": false,
+        "active": false
+      }
+    },
+    {
+      "name": "ctrl-shift-f-return",
+      "key": {
+        "key": "f",
+        "code": "KeyF",
+        "keyCode": 70,
+        "modifiers": [
+          "ctrl",
+          "shift"
+        ]
+      }
+    },
+    {
+      "name": "return-open",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.activeInput() === true && window.__tlq.listOpen() === true"
+    },
+    {
+      "name": "return-probe",
+      "probe": "({ value: window.__tlq.value(), active: window.__tlq.activeInput(), listOpen: window.__tlq.listOpen() })",
+      "expect": {
+        "value": "Diary alpha",
+        "active": true,
+        "listOpen": true
+      }
+    },
+    {
+      "name": "esc-close-for-refocus",
+      "key": "Escape"
+    },
+    {
+      "name": "closed-for-refocus",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.listOpen() === false && window.__tlq.activeInput() === true"
+    },
+    {
+      "name": "ctrl-shift-f-refocus",
+      "key": {
+        "key": "f",
+        "code": "KeyF",
+        "keyCode": 70,
+        "modifiers": [
+          "ctrl",
+          "shift"
+        ]
+      }
+    },
+    {
+      "name": "refocus-open",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.listOpen() === true && window.__tlq.activeInput() === true"
+    },
+    {
+      "name": "refocus-probe",
+      "probe": "({ value: window.__tlq.value(), active: window.__tlq.activeInput(), listOpen: window.__tlq.listOpen() })",
+      "expect": {
+        "value": "Diary alpha",
+        "active": true,
+        "listOpen": true
+      }
+    },
+    {
+      "name": "pick-alpha",
+      "probe": "(() => { window.__alphaPos = window.__tlq.position(); return window.__tlq.pickRow('{{alphaTitle}}'); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "alpha-picked",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.camera() === '{{alphaId}}' && window.__tlq.activeInput() === false && window.__tlq.listOpen() === false"
+    },
+    {
+      "name": "alpha-pick-probe",
+      "probe": "({ queryPreserved: window.__tlq.value() === 'Diary alpha', active: window.__tlq.activeInput(), listOpen: window.__tlq.listOpen(), cameraAlpha: window.__tlq.camera() === '{{alphaId}}', positionMoved: window.__tlq.position() !== window.__alphaPos })",
+      "expect": {
+        "queryPreserved": true,
+        "active": false,
+        "listOpen": false,
+        "cameraAlpha": true,
+        "positionMoved": true
+      }
+    },
+    {
+      "name": "ctrl-shift-f-after-pick",
+      "key": {
+        "key": "f",
+        "code": "KeyF",
+        "keyCode": 70,
+        "modifiers": [
+          "ctrl",
+          "shift"
+        ]
+      }
+    },
+    {
+      "name": "after-pick-open",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.activeInput() === true && window.__tlq.listOpen() === true"
+    },
+    {
+      "name": "after-pick-return-probe",
+      "probe": "({ value: window.__tlq.value(), active: window.__tlq.activeInput(), listOpen: window.__tlq.listOpen(), highlightedAlpha: (window.__tlq.activeRowText() ?? '').includes('{{alphaTitle}}') })",
+      "expect": {
+        "value": "Diary alpha",
+        "active": true,
+        "listOpen": true,
+        "highlightedAlpha": true
+      }
+    },
+    {
+      "name": "esc-before-new-query",
+      "key": "Escape"
+    },
+    {
+      "name": "closed-before-new",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.listOpen() === false && window.__tlq.activeInput() === true"
+    },
+    {
+      "name": "esc-blur-before-new",
+      "key": "Escape"
+    },
+    {
+      "name": "blurred-before-new",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.activeInput() === false"
+    },
+    {
+      "name": "free-input-new-prefix",
+      "key": "D"
+    },
+    {
+      "name": "new-prefix-wait",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.value() === 'D' && window.__tlq.activeInput() === true"
+    },
+    {
+      "name": "text-new-rest",
+      "text": "iary"
+    },
+    {
+      "name": "diary-rows-shown",
+      "timeout": 30000,
+      "waitFor": "window.__tlq.listOpen() === true && window.__tlq.rowWith('{{betaTitle}}') !== null && window.__tlq.rowWith('{{alphaTitle}}') !== null"
+    },
+    {
+      "name": "pick-beta",
+      "probe": "window.__tlq.pickRow('{{betaTitle}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "beta-picked",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.camera() === '{{betaId}}' && window.__tlq.activeInput() === false && window.__tlq.listOpen() === false"
+    },
+    {
+      "name": "beta-pick-probe",
+      "probe": "({ queryPreserved: window.__tlq.value() === 'Diary', queryNotLabel: window.__tlq.value() !== '{{betaTitle}}', active: window.__tlq.activeInput(), listOpen: window.__tlq.listOpen(), cameraBeta: window.__tlq.camera() === '{{betaId}}' })",
+      "expect": {
+        "queryPreserved": true,
+        "queryNotLabel": true,
+        "active": false,
+        "listOpen": false,
+        "cameraBeta": true
+      }
+    },
+    {
+      "name": "ctrl-shift-f-beta-return",
+      "key": {
+        "key": "f",
+        "code": "KeyF",
+        "keyCode": 70,
+        "modifiers": [
+          "ctrl",
+          "shift"
+        ]
+      }
+    },
+    {
+      "name": "beta-return-open",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.activeInput() === true && window.__tlq.listOpen() === true"
+    },
+    {
+      "name": "beta-return-probe",
+      "probe": "({ value: window.__tlq.value(), active: window.__tlq.activeInput(), listOpen: window.__tlq.listOpen(), highlightedBeta: (window.__tlq.activeRowText() ?? '').includes('{{betaTitle}}'), highlightedAlpha: (window.__tlq.activeRowText() ?? '').includes('{{alphaTitle}}') })",
+      "expect": {
+        "value": "Diary",
+        "active": true,
+        "listOpen": true,
+        "highlightedBeta": true,
+        "highlightedAlpha": false
+      }
+    },
+    {
+      "name": "esc-close-enter",
+      "key": "Escape"
+    },
+    {
+      "name": "closed-enter",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.listOpen() === false && window.__tlq.activeInput() === true"
+    },
+    {
+      "name": "esc-blur-enter",
+      "key": "Escape"
+    },
+    {
+      "name": "blurred-enter",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.activeInput() === false"
+    },
+    {
+      "name": "free-input-enter-prefix",
+      "key": "D"
+    },
+    {
+      "name": "enter-prefix-wait",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.value() === 'D' && window.__tlq.activeInput() === true"
+    },
+    {
+      "name": "text-enter-rest",
+      "text": "iary alpha"
+    },
+    {
+      "name": "alpha-row-enter",
+      "timeout": 30000,
+      "waitFor": "window.__tlq.listOpen() === true && window.__tlq.rowWith('{{alphaTitle}}') !== null"
+    },
+    {
+      "name": "press-enter",
+      "key": "Enter"
+    },
+    {
+      "name": "enter-picked",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.camera() === '{{alphaId}}' && window.__tlq.activeInput() === false && window.__tlq.listOpen() === false"
+    },
+    {
+      "name": "enter-probe",
+      "probe": "({ queryPreserved: window.__tlq.value() === 'Diary alpha', active: window.__tlq.activeInput(), listOpen: window.__tlq.listOpen(), cameraAlpha: window.__tlq.camera() === '{{alphaId}}' })",
+      "expect": {
+        "queryPreserved": true,
+        "active": false,
+        "listOpen": false,
+        "cameraAlpha": true
+      }
+    },
+    {
+      "name": "jump-to-start",
+      "click": ".timestrip-jump-start"
+    },
+    {
+      "name": "playback-enabled",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.timelapse-view')?.dataset.timelapsePlayDisabled === 'false'"
+    },
+    {
+      "name": "start-playback",
+      "click": ".timestrip-play"
+    },
+    {
+      "name": "playback-playing",
+      "timeout": 15000,
+      "waitFor": "window.__tlq.playing() === true"
+    },
+    {
+      "name": "playback-free-key",
+      "key": "P"
+    },
+    {
+      "name": "playback-free-wait",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.value() === 'P' && window.__tlq.activeInput() === true && window.__tlq.playing() === true"
+    },
+    {
+      "name": "playback-free-probe",
+      "probe": "({ value: window.__tlq.value(), length: window.__tlq.value().length, active: window.__tlq.activeInput(), playing: window.__tlq.playing() })",
+      "expect": {
+        "value": "P",
+        "length": 1,
+        "active": true,
+        "playing": true
+      }
+    },
+    {
+      "name": "esc-play-1",
+      "key": "Escape"
+    },
+    {
+      "name": "esc-play-2",
+      "key": "Escape"
+    },
+    {
+      "name": "blurred-play",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.activeInput() === false"
+    },
+    {
+      "name": "free-input-play-prefix",
+      "key": "D"
+    },
+    {
+      "name": "play-prefix-wait",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.value() === 'D' && window.__tlq.activeInput() === true && window.__tlq.playing() === true"
+    },
+    {
+      "name": "text-play-rest",
+      "text": "iary alpha"
+    },
+    {
+      "name": "alpha-row-play",
+      "timeout": 30000,
+      "waitFor": "window.__tlq.listOpen() === true && window.__tlq.rowWith('{{alphaTitle}}') !== null && window.__tlq.playing() === true"
+    },
+    {
+      "name": "pick-alpha-playing",
+      "probe": "window.__tlq.pickRow('{{alphaTitle}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "picked-while-playing",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.camera() === '{{alphaId}}' && window.__tlq.playing() === false && window.__tlq.activeInput() === false && window.__tlq.listOpen() === false"
+    },
+    {
+      "name": "play-pick-probe",
+      "probe": "({ queryPreserved: window.__tlq.value() === 'Diary alpha', active: window.__tlq.activeInput(), listOpen: window.__tlq.listOpen(), playing: window.__tlq.playing(), cameraAlpha: window.__tlq.camera() === '{{alphaId}}' })",
+      "expect": {
+        "queryPreserved": true,
+        "active": false,
+        "listOpen": false,
+        "playing": false,
+        "cameraAlpha": true
+      }
+    },
+    {
+      "name": "set-date-for-diary",
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '2026-09-15'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "diary-chip-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const chip = document.querySelector('.diarystrip-chip'); return chip !== null && chip.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "click-diary-chip",
+      "click": ".diarystrip-chip"
+    },
+    {
+      "name": "diary-click-wait",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.activeInput() === false && window.__tlq.listOpen() === false"
+    },
+    {
+      "name": "diary-click-probe",
+      "probe": "({ queryStill: window.__tlq.value() === 'Diary alpha', activeInput: window.__tlq.activeInput() })",
+      "expect": {
+        "queryStill": true,
+        "activeInput": false
+      }
+    },
+    {
+      "name": "free-input-ribbon",
+      "key": "R"
+    },
+    {
+      "name": "ribbon-wait",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.value() === 'R' && window.__tlq.activeInput() === true"
+    },
+    {
+      "name": "ribbon-probe",
+      "probe": "({ value: window.__tlq.value(), length: window.__tlq.value().length, active: window.__tlq.activeInput() })",
+      "expect": {
+        "value": "R",
+        "length": 1,
+        "active": true
+      }
+    },
+    {
+      "name": "editor-comment-view",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.ui-comment .md-field-view') !== null"
+    },
+    {
+      "name": "click-comment-view",
+      "click": ".ui-comment .md-field-view"
+    },
+    {
+      "name": "comment-edit-f2",
+      "key": {
+        "key": "F2",
+        "code": "F2",
+        "keyCode": 113
+      }
+    },
+    {
+      "name": "editor-editing",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.editorCm() !== null"
+    },
+    {
+      "name": "editor-select-all",
+      "key": {
+        "key": "a",
+        "code": "KeyA",
+        "keyCode": 65,
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "editor-type-char",
+      "key": "п"
+    },
+    {
+      "name": "editor-z",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.editorCmDoc() === 'п'"
+    },
+    {
+      "name": "editor-conflict-probe",
+      "probe": "({ editorDoc: window.__tlq.editorCmDoc(), queryUnchanged: window.__tlq.value() === 'R', activeInput: window.__tlq.activeInput(), activeInEditor: window.__tlq.editorCm()?.contains(document.activeElement) === true })",
+      "expect": {
+        "editorDoc": "п",
+        "queryUnchanged": true,
+        "activeInput": false,
+        "activeInEditor": true
+      }
+    },
+    {
+      "name": "editor-settle",
+      "timeout": 5000,
+      "waitFor": "(async () => { await new Promise((r) => setTimeout(r, 400)); return true; })()"
+    },
+    {
+      "name": "editor-exit",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "editor-closed",
+      "timeout": 1500,
+      "waitFor": "window.__tlq.editorCm() === null"
+    },
+    {
+      "name": "open-settings-dialog",
+      "click": ".timelapse-toolbar .ui-btn--icon"
+    },
+    {
+      "name": "settings-dialog-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const d = document.querySelector('.timelapse-settings'); const s = document.querySelector('.timelapse-settings-speed-input'); return d !== null && s !== null && s.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "dialog-char",
+      "key": "q"
+    },
+    {
+      "name": "dialog-probe",
+      "probe": "({ dialogOpen: window.__tlq.dialogs() > 0, queryUnchanged: window.__tlq.value() === 'R', activeInput: window.__tlq.activeInput() })",
+      "expect": {
+        "dialogOpen": true,
+        "queryUnchanged": true,
+        "activeInput": false
+      }
+    },
+    {
+      "name": "dialog-ctrl-shift-f",
+      "key": {
+        "key": "f",
+        "code": "KeyF",
+        "keyCode": 70,
+        "modifiers": [
+          "ctrl",
+          "shift"
+        ]
+      }
+    },
+    {
+      "name": "dialog-ctrl-probe",
+      "probe": "({ dialogOpen: window.__tlq.dialogs() > 0, queryUnchanged: window.__tlq.value() === 'R', activeInput: window.__tlq.activeInput() })",
+      "expect": {
+        "dialogOpen": true,
+        "queryUnchanged": true,
+        "activeInput": false
+      }
+    },
+    {
+      "name": "close-dialog",
+      "key": "Escape"
+    },
+    {
+      "name": "dialog-closed",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.dialogs() === 0"
+    },
+    {
+      "name": "center-before-palette",
+      "eval": "window.__tlq.center()"
+    },
+    {
+      "name": "open-palette",
+      "key": {
+        "key": "F1",
+        "code": "F1",
+        "keyCode": 112,
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "palette-open",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.paletteOpen() === true && document.querySelectorAll('.command-palette-row').length > 0"
+    },
+    {
+      "name": "palette-probe",
+      "probe": "(() => { const rows = [...document.querySelectorAll('.command-palette-row')]; const row = rows.find((r) => r.getAttribute('data-key') === 'action:panel.jump.search'); const ids = rows.map((r) => r.getAttribute('data-key')); return { searchRow: row !== undefined, searchTitle: row?.querySelector('.command-palette-title')?.textContent ?? '', hasMapFree: ids.includes('action:map.freeInput'), hasTlFree: ids.includes('action:timelapse.freeInput'), queryUnchanged: window.__tlq.value() === 'R' }; })()",
+      "expect": {
+        "searchRow": true,
+        "searchTitle": "{{text:jumpSearch}}",
+        "hasMapFree": false,
+        "hasTlFree": false,
+        "queryUnchanged": true
+      }
+    },
+    {
+      "name": "palette-char",
+      "key": "q"
+    },
+    {
+      "name": "palette-char-wait",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search')?.value === 'q'"
+    },
+    {
+      "name": "palette-char-probe",
+      "probe": "({ paletteOpen: window.__tlq.paletteOpen(), paletteValue: document.querySelector('.command-palette-search')?.value, queryUnchanged: window.__tlq.value() === 'R', activeInput: window.__tlq.activeInput() })",
+      "expect": {
+        "paletteOpen": true,
+        "paletteValue": "q",
+        "queryUnchanged": true,
+        "activeInput": false
+      }
+    },
+    {
+      "name": "close-palette",
+      "key": "Escape"
+    },
+    {
+      "name": "palette-closed",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.paletteOpen() === false"
+    },
+    {
+      "name": "open-net-menu",
+      "eval": "(() => { const buttons = [...document.querySelectorAll('.toolbar > button')]; const btn = buttons[buttons.length - 1]; if (!btn) throw new Error('no-net-menu-button'); btn.click(); return 'ok'; })()"
+    },
+    {
+      "name": "net-menu-open",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.menuOpen() === true"
+    },
+    {
+      "name": "menu-char",
+      "key": "q"
+    },
+    {
+      "name": "menu-probe",
+      "probe": "({ menu: window.__tlq.menuOpen(), queryUnchanged: window.__tlq.value() === 'R', activeInput: window.__tlq.activeInput() })",
+      "expect": {
+        "menu": true,
+        "queryUnchanged": true,
+        "activeInput": false
+      }
+    },
+    {
+      "name": "close-menu",
+      "key": "Escape"
+    },
+    {
+      "name": "menu-closed",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.menuOpen() === false"
+    },
+    {
+      "name": "open-filter-panel",
+      "click": ".timelapse-canvas-area > .fp-toggle"
+    },
+    {
+      "name": "filter-panel-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const p = document.querySelector('.timelapse-filter-panel'); if (p === null || p.hidden) return false; const b = p.querySelector('.ft-add-condition'); return b !== null && b.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "filter-add",
+      "probe": "window.__tlq.filterAdd()",
+      "expect": "ok"
+    },
+    {
+      "name": "filter-open-what",
+      "probe": "window.__tlq.filterOpenWhat()",
+      "expect": "ok"
+    },
+    {
+      "name": "filter-keywords-choice",
+      "timeout": 20000,
+      "waitFor": "[...document.querySelectorAll('.ft-choice__item')].some((x) => x.getAttribute('data-key') === 'keywords' && x.getBoundingClientRect().width > 0)"
+    },
+    {
+      "name": "filter-pick-keywords",
+      "probe": "window.__tlq.filterPick('keywords')",
+      "expect": "ok"
+    },
+    {
+      "name": "filter-keyword-input-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const input = window.__tlq.filterKeywordInput(); return input !== null && input.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "click-filter-keyword",
+      "click": ".timelapse-filter-panel .fv-keywords input[data-input=keywords]"
+    },
+    {
+      "name": "filter-input-char",
+      "key": "z"
+    },
+    {
+      "name": "filter-input-z",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.filterKeywordInput()?.value === 'z'"
+    },
+    {
+      "name": "filter-field-probe",
+      "probe": "({ inputValue: window.__tlq.filterKeywordInput()?.value, queryUnchanged: window.__tlq.value() === 'R', activeInput: window.__tlq.activeInput() })",
+      "expect": {
+        "inputValue": "z",
+        "queryUnchanged": true,
+        "activeInput": false
+      }
+    },
+    {
+      "name": "center-before-save",
+      "eval": "window.__tlq.center()"
+    },
+    {
+      "name": "free-input-save-prefix",
+      "key": "D"
+    },
+    {
+      "name": "save-prefix-wait",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.value() === 'D' && window.__tlq.activeInput() === true && window.__tlq.playing() === false"
+    },
+    {
+      "name": "text-save-rest",
+      "text": "iary beta"
+    },
+    {
+      "name": "beta-row-save",
+      "timeout": 30000,
+      "waitFor": "window.__tlq.listOpen() === true && window.__tlq.rowWith('{{betaTitle}}') !== null"
+    },
+    {
+      "name": "saved-state-wait",
+      "timeout": 15000,
+      "waitFor": "(async () => { const s = await window.__tlq.savedState(); return s !== null && s !== undefined && s.searchQuery === 'Diary beta'; })()"
+    },
+    {
+      "name": "saved-state-probe",
+      "probe": "(async () => { const s = await window.__tlq.savedState(); return { stateQuery: s?.searchQuery, value: window.__tlq.value(), active: window.__tlq.activeInput() }; })()",
+      "expect": {
+        "stateQuery": "Diary beta",
+        "value": "Diary beta",
+        "active": true
+      }
+    },
+    {
+      "name": "esc-map-1",
+      "key": "Escape"
+    },
+    {
+      "name": "closed-map-1",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.listOpen() === false && window.__tlq.activeInput() === true"
+    },
+    {
+      "name": "esc-map-2",
+      "key": "Escape"
+    },
+    {
+      "name": "blurred-map",
+      "timeout": 20000,
+      "waitFor": "window.__tlq.activeInput() === false"
+    },
+    {
+      "name": "switch-map",
+      "key": "1",
+      "modifiers": [
+        "alt",
+        "shift"
+      ]
+    },
+    {
+      "name": "map-ready",
+      "timeout": 30000,
+      "waitFor": "(() => { const host = document.querySelector('.timelapse-host'); const row = document.querySelector('.search-row'); const input = document.querySelector('.search-row .search-input'); return host !== null && host.classList.contains('hidden') && row !== null && !row.classList.contains('hidden') && input !== null; })()"
+    },
+    {
+      "name": "map-ctrl-shift-f",
+      "key": {
+        "key": "f",
+        "code": "KeyF",
+        "keyCode": 70,
+        "modifiers": [
+          "ctrl",
+          "shift"
+        ]
+      }
+    },
+    {
+      "name": "map-search-focused",
+      "timeout": 20000,
+      "waitFor": "document.activeElement === document.querySelector('.search-row .search-input')"
+    },
+    {
+      "name": "map-ctrl-probe",
+      "probe": "({ mapInputActive: document.activeElement === document.querySelector('.search-row .search-input'), timelapseHidden: document.querySelector('.timelapse-host')?.classList.contains('hidden') === true })",
+      "expect": {
+        "mapInputActive": true,
+        "timelapseHidden": true
+      }
+    },
+    {
+      "name": "blur-map",
+      "eval": "(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); return true; })()"
+    },
+    {
+      "name": "reload-after-save",
+      "eval": "(() => { window.__probeReload = 'pending'; setTimeout(() => location.reload(), 0); return true; })()"
+    },
+    {
+      "name": "app-ready-restore",
+      "timeout": 60000,
+      "waitFor": "window.__probeReload === undefined && window.etn?.ui !== undefined && document.readyState === 'complete' && (document.querySelector('#app > .workspace') !== null || document.querySelector('.networks-list .network-item') !== null)"
+    },
+    {
+      "name": "ensure-workspace-restore",
+      "eval": "(() => { if (document.querySelector('.view-switch') !== null) return 'workspace'; const item = document.querySelector('.networks-list .network-item'); if (item !== null) { item.click(); return 'clicked'; } return 'none'; })()"
+    },
+    {
+      "name": "workspace-restore-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.view-switch') !== null"
+    },
+    {
+      "name": "install-helpers-restore",
+      "eval": "(() => { const q = { view: () => document.querySelector('.timelapse-view'), input: () => document.querySelector('.timelapse-search-input'), value: () => q.input()?.value ?? null, activeInput: () => q.input() !== null && document.activeElement === q.input(), listOpen: () => [...document.querySelectorAll('.type-combo-item')].some((r) => r.getBoundingClientRect().width > 0), rowWith: (text) => [...document.querySelectorAll('.type-combo-item')].find((r) => r.getBoundingClientRect().width > 0 && (r.textContent || '').includes(text)) ?? null, activeRowText: () => { const row = [...document.querySelectorAll('.type-combo-item.active')].find((r) => r.getBoundingClientRect().width > 0); return row ? row.textContent : null; }, pickRow: (text) => { const row = q.rowWith(text); if (row === null) return 'no-row'; row.click(); return 'ok'; }, center: () => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); return document.activeElement === document.body || document.activeElement === null; }, playing: () => q.view()?.dataset.timelapsePlaying === 'true', camera: () => q.view()?.dataset.timelapseCameraTarget ?? '', position: () => Number(q.view()?.dataset.timelapsePosition ?? 'NaN'), savedState: async () => { const raw = await window.etn.ui.getState('{{networkId}}', 'timelapse_state'); return typeof raw === 'string' ? JSON.parse(raw) : raw; }, paletteOpen: () => document.querySelector('.command-palette-search') !== null, dialogs: () => document.querySelectorAll('.dialog-backdrop').length, menuOpen: () => document.querySelector('.menu .menu-item') !== null, editorCm: () => document.querySelector('.ui-comment .md-field--editing .cm-content'), editorCmDoc: () => q.editorCm()?.cmTile?.root?.view?.state?.doc?.toString() ?? null, filterRoot: () => document.querySelector('.timelapse-filter-panel'), filterAdd: () => { const btns = [...(q.filterRoot()?.querySelectorAll('.ft-add-condition') ?? [])].filter((r) => r.getBoundingClientRect().width > 0); const b = btns.pop(); if (b === undefined) return 'no-button'; b.click(); return 'ok'; }, filterOpenWhat: () => { const rows = [...(q.filterRoot()?.querySelectorAll('.ft-row') ?? [])].filter((r) => r.getBoundingClientRect().width > 0); const row = rows[rows.length - 1]; const b = row?.querySelector('.ft-row__what'); if (b === null || b === undefined) return 'no-what'; b.click(); return 'ok'; }, filterPick: (key) => { const items = [...document.querySelectorAll('.ft-choice__item')].filter((r) => r.getAttribute('data-key') === key && r.getBoundingClientRect().width > 0); const item = items.pop(); if (item === undefined) return 'no-item'; item.click(); return 'ok'; }, filterKeywordInput: () => { const wraps = [...(q.filterRoot()?.querySelectorAll('.fv-keywords') ?? [])]; const wrap = wraps.pop(); return wrap?.querySelector('input[data-input=keywords]') ?? null; } }; window.__tlq = q; return true; })()"
+    },
+    {
+      "name": "switch-timelapse-again",
+      "key": "6",
+      "modifiers": [
+        "alt",
+        "shift"
+      ]
+    },
+    {
+      "name": "timelapse-restored",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.timelapse-view[data-timelapse-history-state=\"ready\"]') !== null && window.__tlq.input() !== null && window.__tlq.value() === 'Diary beta'"
+    },
+    {
+      "name": "restore-probe",
+      "probe": "({ restored: window.__tlq.value() === 'Diary beta', active: window.__tlq.activeInput(), listOpen: window.__tlq.listOpen(), showDiary: window.__tlq.view()?.dataset.timelapseShowDiary ?? '', scale: window.__tlq.view()?.dataset.timelapseScale ?? '' })",
+      "expect": {
+        "restored": true,
+        "active": false,
+        "listOpen": false,
+        "showDiary": "true",
+        "scale": "week"
+      }
+    },
+    {
+      "name": "restore-state-probe",
+      "probe": "(async () => { const s = await window.__tlq.savedState(); return { stateQuery: s?.searchQuery ?? null }; })()",
+      "expect": {
+        "stateQuery": "Diary beta"
+      }
+    },
+    {
+      "name": "switch-map-old-state",
+      "key": "1",
+      "modifiers": [
+        "alt",
+        "shift"
+      ]
+    },
+    {
+      "name": "map-ready-old",
+      "timeout": 30000,
+      "waitFor": "(() => { const host = document.querySelector('.timelapse-host'); const row = document.querySelector('.search-row'); const input = document.querySelector('.search-row .search-input'); return host !== null && host.classList.contains('hidden') && row !== null && !row.classList.contains('hidden') && input !== null; })()"
+    },
+    {
+      "name": "strip-old-state",
+      "probe": "(async () => { const raw = await window.etn.ui.getState('{{networkId}}', 'timelapse_state'); const s = typeof raw === 'string' ? JSON.parse(raw) : raw; if (s === null || typeof s !== 'object') return { removed: false, scaleKept: false, showDiaryKept: false }; delete s.searchQuery; await window.etn.ui.setState('{{networkId}}', 'timelapse_state', JSON.stringify(s)); const back = await window.__tlq.savedState(); return { removed: back !== null && back !== undefined && !('searchQuery' in back), scaleKept: back?.scale === 'week', showDiaryKept: back?.showDiary === true }; })()",
+      "expect": {
+        "removed": true,
+        "scaleKept": true,
+        "showDiaryKept": true
+      }
+    },
+    {
+      "name": "reload-after-strip",
+      "eval": "(() => { window.__probeReload = 'pending'; setTimeout(() => location.reload(), 0); return true; })()"
+    },
+    {
+      "name": "app-ready-old",
+      "timeout": 60000,
+      "waitFor": "window.__probeReload === undefined && window.etn?.ui !== undefined && document.readyState === 'complete' && (document.querySelector('#app > .workspace') !== null || document.querySelector('.networks-list .network-item') !== null)"
+    },
+    {
+      "name": "ensure-workspace-old",
+      "eval": "(() => { if (document.querySelector('.view-switch') !== null) return 'workspace'; const item = document.querySelector('.networks-list .network-item'); if (item !== null) { item.click(); return 'clicked'; } return 'none'; })()"
+    },
+    {
+      "name": "workspace-old-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.view-switch') !== null"
+    },
+    {
+      "name": "install-helpers-old",
+      "eval": "(() => { const q = { view: () => document.querySelector('.timelapse-view'), input: () => document.querySelector('.timelapse-search-input'), value: () => q.input()?.value ?? null, activeInput: () => q.input() !== null && document.activeElement === q.input(), listOpen: () => [...document.querySelectorAll('.type-combo-item')].some((r) => r.getBoundingClientRect().width > 0), rowWith: (text) => [...document.querySelectorAll('.type-combo-item')].find((r) => r.getBoundingClientRect().width > 0 && (r.textContent || '').includes(text)) ?? null, activeRowText: () => { const row = [...document.querySelectorAll('.type-combo-item.active')].find((r) => r.getBoundingClientRect().width > 0); return row ? row.textContent : null; }, pickRow: (text) => { const row = q.rowWith(text); if (row === null) return 'no-row'; row.click(); return 'ok'; }, center: () => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); return document.activeElement === document.body || document.activeElement === null; }, playing: () => q.view()?.dataset.timelapsePlaying === 'true', camera: () => q.view()?.dataset.timelapseCameraTarget ?? '', position: () => Number(q.view()?.dataset.timelapsePosition ?? 'NaN'), savedState: async () => { const raw = await window.etn.ui.getState('{{networkId}}', 'timelapse_state'); return typeof raw === 'string' ? JSON.parse(raw) : raw; }, paletteOpen: () => document.querySelector('.command-palette-search') !== null, dialogs: () => document.querySelectorAll('.dialog-backdrop').length, menuOpen: () => document.querySelector('.menu .menu-item') !== null, editorCm: () => document.querySelector('.ui-comment .md-field--editing .cm-content'), editorCmDoc: () => q.editorCm()?.cmTile?.root?.view?.state?.doc?.toString() ?? null, filterRoot: () => document.querySelector('.timelapse-filter-panel'), filterAdd: () => { const btns = [...(q.filterRoot()?.querySelectorAll('.ft-add-condition') ?? [])].filter((r) => r.getBoundingClientRect().width > 0); const b = btns.pop(); if (b === undefined) return 'no-button'; b.click(); return 'ok'; }, filterOpenWhat: () => { const rows = [...(q.filterRoot()?.querySelectorAll('.ft-row') ?? [])].filter((r) => r.getBoundingClientRect().width > 0); const row = rows[rows.length - 1]; const b = row?.querySelector('.ft-row__what'); if (b === null || b === undefined) return 'no-what'; b.click(); return 'ok'; }, filterPick: (key) => { const items = [...document.querySelectorAll('.ft-choice__item')].filter((r) => r.getAttribute('data-key') === key && r.getBoundingClientRect().width > 0); const item = items.pop(); if (item === undefined) return 'no-item'; item.click(); return 'ok'; }, filterKeywordInput: () => { const wraps = [...(q.filterRoot()?.querySelectorAll('.fv-keywords') ?? [])]; const wrap = wraps.pop(); return wrap?.querySelector('input[data-input=keywords]') ?? null; } }; window.__tlq = q; return true; })()"
+    },
+    {
+      "name": "switch-timelapse-old",
+      "key": "6",
+      "modifiers": [
+        "alt",
+        "shift"
+      ]
+    },
+    {
+      "name": "old-state-restored",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.timelapse-view[data-timelapse-history-state=\"ready\"]') !== null && window.__tlq.input() !== null && window.__tlq.value() === ''"
+    },
+    {
+      "name": "old-state-probe",
+      "probe": "({ emptyRestored: window.__tlq.value() === '', active: window.__tlq.activeInput(), listOpen: window.__tlq.listOpen(), showDiary: window.__tlq.view()?.dataset.timelapseShowDiary ?? '', scale: window.__tlq.view()?.dataset.timelapseScale ?? '' })",
+      "expect": {
+        "emptyRestored": true,
+        "active": false,
+        "listOpen": false,
+        "showDiary": "true",
+        "scale": "week"
+      }
+    }
+  ]
+}

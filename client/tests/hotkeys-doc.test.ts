@@ -191,11 +191,14 @@ describe('hotkeys-doc: полнота реестра', () => {
     // `screen.timelapse` (Alt+Shift+6) и команда панели `timelapse.play`
     // (Ctrl+Alt+Space, новая область `panel-timelapse`) — 335 действий,
     // 331 строка, 56 областей, 38 глобальных, 297 локальных, сочетаний 326.
-    assert.equal(model.coverage.actions, 335);
-    assert.equal(model.coverage.rows, 331);
+    // +1 действие без сочетания `timelapse.freeInput` — свободный ввод на
+    // таймлапсе (волна 22, ошибка 9270fbc6): 336 действий, 332 строки,
+    // 39 глобальных, сочетаний по-прежнему 326, missing = 3.
+    assert.equal(model.coverage.actions, 336);
+    assert.equal(model.coverage.rows, 332);
     assert.equal(model.coverage.merged, 4);
     assert.equal(model.coverage.scopes, 56);
-    assert.equal(model.coverage.global, 38);
+    assert.equal(model.coverage.global, 39);
     assert.equal(model.coverage.local, 297);
     assert.equal(model.coverage.gestures, 4);
     assert.equal(model.coverage.withChords, 326);

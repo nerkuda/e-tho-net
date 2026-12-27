@@ -521,12 +521,14 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
       period: null,
       hideInactive: false,
       showDiary: false,
+      searchQuery: '',
       minNameWidthPx: TIMELAPSE_MIN_NAME_WIDTH_DEFAULT,
       maxNameWidthPx: TIMELAPSE_MAX_NAME_WIDTH_DEFAULT,
     });
     assert.equal(defaults.quality, '1080p');
     assert.equal(defaults.hideInactive, false);
     assert.equal(defaults.showDiary, false);
+    assert.equal(defaults.searchQuery, '');
     assert.equal(defaults.minNameWidthPx, 24);
     assert.equal(defaults.maxNameWidthPx, 160);
     assert.equal(clampSpeed(0), TIMELAPSE_SPEED_MIN);
@@ -588,6 +590,7 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
         period: { from: { kind: 'unbounded' }, to: { kind: 'date', date: '2024-06-30' } },
         hideInactive: true,
         showDiary: true,
+        searchQuery: 'запрос мысли',
         minNameWidthPx: TIMELAPSE_MIN_NAME_WIDTH_DEFAULT,
         maxNameWidthPx: TIMELAPSE_MAX_NAME_WIDTH_DEFAULT,
       }),
@@ -598,6 +601,7 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     assert.equal(round.linkFilter, null);
     assert.equal(round.hideInactive, true);
     assert.equal(round.showDiary, true);
+    assert.equal(round.searchQuery, 'запрос мысли');
     assert.deepEqual(round.period, {
       from: { kind: 'unbounded' },
       to: { kind: 'date', date: '2024-06-30' },
@@ -611,6 +615,12 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     assert.equal(parseTimelapseSavedState({ showDiary: 'yes' }).showDiary, false);
     assert.equal(parseTimelapseSavedState({ showDiary: 1 }).showDiary, false);
     assert.equal(parseTimelapseSavedState({ showDiary: true }).showDiary, true);
+    // Волна 22: запрос строки поиска по умолчанию пустой, старые записи без
+    // поля и битое значение читаются как пустая строка, строка сохраняется.
+    assert.equal(parseTimelapseSavedState({ hideInactive: true }).searchQuery, '');
+    assert.equal(parseTimelapseSavedState({ searchQuery: 123 }).searchQuery, '');
+    assert.equal(parseTimelapseSavedState({ searchQuery: null }).searchQuery, '');
+    assert.equal(parseTimelapseSavedState({ searchQuery: 'мысль' }).searchQuery, 'мысль');
     // Битый фильтр типов связей — как «все типы» (дефолт таймлапса).
     assert.equal(
       parseTimelapseSavedState({ linkFilter: 'garbage' }).linkFilter,
