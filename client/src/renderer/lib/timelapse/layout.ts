@@ -1486,6 +1486,58 @@ export function hoverHighlightActivate(
 }
 
 /**
+ * Цели внешней подсветки (волна 21, ошибка d6c99732): список id мыслей,
+ * подсвечиваемых «как при наведении на мысль» по наведению на чип полосы
+ * дневниковых записей, либо `null` — внешней подсветки нет.
+ */
+export type ExternalHoverTargets = readonly string[] | null;
+
+/**
+ * Нормализовать список целей внешней подсветки: `null`/пусто — `null`,
+ * нестроковые/пустые id и дубликаты отбрасываются, порядок сохраняется.
+ * Чистая функция (волна 21).
+ */
+export function normalizeExternalHover(
+  ids: readonly string[] | null | undefined,
+): ExternalHoverTargets {
+  if (ids === null || ids === undefined) return null;
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (typeof id !== 'string' || id === '' || seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+  }
+  return result.length === 0 ? null : result;
+}
+
+/** Равны ли два нормализованных списка внешней подсветки. Чистая функция. */
+export function sameExternalHover(
+  a: ExternalHoverTargets,
+  b: ExternalHoverTargets,
+): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * Следующее значение внешней подсветки: нормализованный список, а при
+ * равенстве — тот же объект (no-op без перерисовки). Сброс — `null`/пустой
+ * массив. Чистая функция (волна 21).
+ */
+export function externalHoverNext(
+  current: ExternalHoverTargets,
+  ids: readonly string[] | null | undefined,
+): ExternalHoverTargets {
+  const next = normalizeExternalHover(ids);
+  return sameExternalHover(current, next) ? current : next;
+}
+
+/**
  * Силы пружин связей по давности концов (fd469055): чем старше последнее
  * обращение к мысли относительно позиции таймлапса, тем слабее пружина и тем
  * дальше мысль от связанных. Данные связи при этом равны (2996b7d6).

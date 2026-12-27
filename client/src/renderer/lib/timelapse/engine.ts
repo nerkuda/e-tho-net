@@ -191,6 +191,7 @@ import {
   demoPackSchedule,
   demoPhaseAt,
   demoShowIcons,
+  externalHoverNext,
   hoverHighlightActivate,
   hoverHighlightHover,
   advanceCloudNameLayout,
@@ -206,6 +207,7 @@ import {
   type CloudNamePlacement,
   type CloudNameSuppressReason,
   type DemoPackLayout,
+  type ExternalHoverTargets,
   type HoverHighlightState,
   type HoverHighlightTarget,
   type IsolatedForce,
@@ -377,6 +379,16 @@ export interface TimelapseEngineHandle {
   fitNetwork(): void;
   /** Пометить мысль как текущую — открытую в редакторе (гало как на карте). */
   setCurrentThought(thoughtId: string | null): void;
+  /**
+   * Внешняя подсветка «как при наведении на мысль» (волна 21, ошибка
+   * d6c99732): цели — id мыслей (чип полосы дневниковых записей), `null` —
+   * снять. Объединяется с подсветкой наведения холста в
+   * `collectHoverHighlight` (цель + её видимые связи + видимые соседи; HOME
+   * вне индекса и невидимые цели пропускаются); сбрасывается на
+   * playback/setData/clear. На воспроизведении вызов игнорируется (подсветка
+   * выключена).
+   */
+  setExternalHover(targets: readonly string[] | null): void;
   /**
    * Сбросить кэш деталей мыслей (название/цвета/иконка/начертание) и
    * перечитать их с сервера — мгновенное отражение правок редактора
@@ -637,6 +649,8 @@ export interface TimelapseProbeHighlight {
   active: TimelapseProbeHighlightTarget | null;
   linkIds: string[];
   nodeIds: string[];
+  /** Внешняя подсветка (цели полосы дневниковых записей) — id целей или null (волна 21). */
+  externalIds: string[] | null;
 }
 
 /** Состояние демо-слоя преддемонстрации новых мыслей (волна 12). */
@@ -1246,6 +1260,8 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let hoverHighlight: HoverHighlightState = IDLE_HOVER_HIGHLIGHT;
   let hoverHighlightTimer: ReturnType<typeof setTimeout> | null = null;
   let hoverHighlightEpoch = 0;
+  /** Внешняя подсветка (волна 21): цели — id мыслей с полосы дневниковых записей. */
+  let externalHover: ExternalHoverTargets = null;
   let hoverAnchorNodeId: string | null = null;
   let ctrlHeld = false;
   let releaseHoverContext: (() => void) | null = null;
@@ -3550,6 +3566,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
           active: hoverHighlight.active,
           linkIds: hl.links.map((link) => link.id),
           nodeIds: [...hl.nodes].map((node) => node.id),
+          externalIds: externalHover === null ? null : [...externalHover],
         };
       })(),
       demo: {
@@ -3789,36 +3806,54 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   }
 
   /**
-   * Что подсвечивается сейчас: связь (наведение на связь) или все видимые
+   * Что подсвечивается сейчас: связь (наведение на связь), все видимые
    * входящие/исходящие связи мысли и мысли на их концах (наведение на мысль без
-   * Ctrl). Только на паузе; демо-связи не участвуют.
+   * Ctrl) и объединённая внешняя подсветка целей полосы дневниковых записей
+   * (волна 21: по каждой цели — цель + её видимые связи + видимые соседи, как
+   * при наведении на мысль). Только на паузе; демо-связи не участвуют;
+   * внеэкранные мысли не рисуются (`paintHighlightNodes`), невидимые цели и
+   * HOME вне индекса молча пропускаются.
    */
   function collectHoverHighlight(): { nodes: Set<TimelapseNode>; links: TimelapseGraphLink[] } {
     const hlNodes = new Set<TimelapseNode>();
     const hlLinks: TimelapseGraphLink[] = [];
-    if (playing || hoverHighlight.active === null) return { nodes: hlNodes, links: hlLinks };
+    if (playing) return { nodes: hlNodes, links: hlLinks };
     const at = demoNow();
     const active = hoverHighlight.active;
-    if (active.kind === 'link') {
-      for (const link of links) {
-        if (link.id !== active.id) continue;
-        if (!link.visible || isDemoActive(link.sNode, at) || isDemoActive(link.tNode, at)) break;
+    const centers = new Set<TimelapseNode>();
+    let activeLinkId: string | null = null;
+    if (active !== null) {
+      if (active.kind === 'link') {
+        activeLinkId = active.id;
+      } else {
+        const center = nodeById.get(active.id);
+        if (center !== undefined && center.visible && !isDemoActive(center, at)) {
+          centers.add(center);
+        }
+      }
+    }
+    if (externalHover !== null) {
+      for (const id of externalHover) {
+        const center = nodeById.get(id);
+        if (center === undefined || !center.visible || isDemoActive(center, at)) continue;
+        centers.add(center);
+      }
+    }
+    if (activeLinkId === null && centers.size === 0) return { nodes: hlNodes, links: hlLinks };
+    for (const center of centers) hlNodes.add(center);
+    let activeLinkDone = false;
+    for (const link of links) {
+      if (!link.visible) continue;
+      if (isDemoActive(link.sNode, at) || isDemoActive(link.tNode, at)) continue;
+      if (activeLinkId !== null && !activeLinkDone && link.id === activeLinkId) {
         hlLinks.push(link);
         hlNodes.add(link.sNode);
         hlNodes.add(link.tNode);
-        break;
+        activeLinkDone = true;
+        if (centers.size === 0) break;
+        continue;
       }
-      return { nodes: hlNodes, links: hlLinks };
-    }
-    const center = nodeById.get(active.id);
-    if (center === undefined || !center.visible || isDemoActive(center, at)) {
-      return { nodes: hlNodes, links: hlLinks };
-    }
-    hlNodes.add(center);
-    for (const link of links) {
-      if (!link.visible) continue;
-      if (link.sNode !== center && link.tNode !== center) continue;
-      if (isDemoActive(link.sNode, at) || isDemoActive(link.tNode, at)) continue;
+      if (!centers.has(link.sNode) && !centers.has(link.tNode)) continue;
       hlLinks.push(link);
       if (link.sNode.visible) hlNodes.add(link.sNode);
       if (link.tNode.visible) hlNodes.add(link.tNode);
@@ -4345,6 +4380,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     hoveredNodeId = null;
     hoveredLinkId = null;
     clearHoverHighlight();
+    externalHover = null;
     // Пауза/стоп во время показа (волна 12): пачка мгновенно приземляется.
     landAllDemo();
     updateHoverAnchor();
@@ -4362,6 +4398,9 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
 
     setData(nextIndex, opts) {
       if (destroyed) return;
+      // Смена данных/отбора/кадра (волна 21): внешняя подсветка целей
+      // полосы дневниковых записей снимается — цели могли измениться.
+      externalHover = null;
       const previous = index;
       index = nextIndex;
       positionMs = opts.positionMs;
@@ -4442,6 +4481,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       hoveredNodeId = null;
       hoveredLinkId = null;
       clearHoverHighlight();
+      externalHover = null;
       landAllDemo();
       hideLinkLabel();
       syncGestures();
@@ -4530,6 +4570,15 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       requestRedraw();
     },
 
+    setExternalHover(targets) {
+      if (destroyed) return;
+      // На воспроизведении наведение выключено — внешняя подсветка только снимается.
+      const next = playing ? null : externalHoverNext(externalHover, targets);
+      if (next === externalHover) return;
+      externalHover = next;
+      requestRedraw();
+    },
+
     refreshThoughts(thoughtIds) {
       if (destroyed) return;
       if (thoughtIds === undefined) {
@@ -4607,6 +4656,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       landAllDemo();
       hoveredLinkId = null;
       clearHoverHighlight();
+      externalHover = null;
       nodes = [];
       links = [];
       nodeById = new Map();
@@ -4670,6 +4720,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       pendingClickId = null;
       clearHoverHighlightTimer();
       hoverHighlight = IDLE_HOVER_HIGHLIGHT;
+      externalHover = null;
       hoveredLinkId = null;
       for (const node of nodes) node.demo = null;
       frameNow = 0;
