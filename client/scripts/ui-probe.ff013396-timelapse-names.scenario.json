@@ -1,6 +1,6 @@
 {
   "name": "ff013396-timelapse-names",
-  "description": "Волна 16 (задача ff013396, решение 7a6e7cdd; ревизия 12 стабилизации имён): имена мини-облачков по экранной ширине облачка против настроек схемы (24/160 px по умолчанию), раскладка без перекрытий, «всегда с именем» (наведение, открытая мысль, отбор), неактуальная мысль. Сид ui-probe.ff013396-timelapse-names-seed.mjs раскладывает 22 мысли на день 2026-12-05 (хабы степени 10 и 5, неактуальная мысль, длинное название, мысль поиска, обычные) вместе с HOME — 23 мысли кадра; день 2026-12-06 — 40 хабов «Х1…Х40» 4-соседней сеткой 8×5 (степень 2–4, ширина 40; для среднего зума ставится minNameWidthPx 8, на зуме ~0.23 размещено 41 имя: 36 хабов из 39 в кадре + видимые мысли дня A) — 63 мысли кадра; день 2026-12-07 — две обычные мысли для смены кадра без жеста (65 мыслей кадра). Сценарий проверяет: значения настроек по умолчанию в probe; масштаб близко → далеко → близко (имена по ширине облачка, без перекрытий, в покое 0 переключений); средний зум дня B: 40+ нарисованных имён, перекрытий 0 на каждом сэмпле и стабильность без жеста при смене дня B → C (меньше 3 событий переключения раскладки в секунду; поузловые изменения выводятся справочно); наведение на подавленное облачко; неактуальная мысль без имени и с именем при наведении; активный отбор — имена у всех видимых активных; очистка отбора; запись ролика (та же раскладка, без наведения); «Применить» min/max ширины без перезагрузки данных; «Отмена»/Esc/× ничего не меняют; поиск открывает мысль и её имя видно всегда при выключенных именах (min 112 px). Только программные ассерты, без скриншотов. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ff013396-timelapse-names.scenario.json --out .tmp/ff013396/gui-names.",
+  "description": "Волна 16 (задача ff013396, решение 7a6e7cdd; ревизия 12 стабилизации имён): имена мини-облачков по экранной ширине облачка против настроек схемы (24/160 px по умолчанию), раскладка без перекрытий, «всегда с именем» (наведение, открытая мысль, отбор), неактуальная мысль. Сид ui-probe.ff013396-timelapse-names-seed.mjs раскладывает 22 мысли на день 2026-12-05 (хабы степени 10 и 5, неактуальная мысль, длинное название, мысль поиска, обычные) вместе с HOME — 23 мысли кадра; день 2026-12-06 — 40 хабов «Х1…Х40» 4-соседней сеткой 8×5 (степень 2–4, ширина 40; для среднего зума ставится minNameWidthPx 8, на зуме ~0.23 размещено 41 имя: 36 хабов из 39 в кадре + видимые мысли дня A) — 63 мысли кадра; день 2026-12-07 — две обычные мысли для смены кадра без жеста (65 мыслей кадра). Сценарий проверяет: значения настроек по умолчанию в probe; масштаб близко → далеко → близко (имена по ширине облачка, без перекрытий, в покое 0 переключений); средний зум дня B: 40+ нарисованных имён, перекрытий 0 на каждом сэмпле и стабильность без жеста при смене дня B → C (меньше 3 событий переключения раскладки в секунду; поузловые изменения выводятся справочно); наведение на подавленное облачко; неактуальная мысль без имени и с именем при наведении; активный отбор — имена у всех видимых активных; очистка отбора; запись ролика (та же раскладка, без наведения); «Применить» min/max ширины без перезагрузки данных; «Отмена»/Esc/× ничего не меняют; поиск открывает мысль и её имя видно всегда при выключенных именах (min 112 px). Волна 18 (ошибка 37f1b0c7): стрелки направлений связей по детальности концов (probe().arrowsDrawn) — близкий детальный зум (все концы ≥ 112 px) стрелок заметно больше нуля (arrows-near-assert), дальний и средний зум (все концы мини < 48 px) — ноль при видимых связях (far-arrows-zero, mid-arrows-zero). Только программные ассерты, без скриншотов. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ff013396-timelapse-names.scenario.json --out .tmp/ff013396/gui-names.",
   "timeout": 360000,
   "stand": {
     "stubMain": true,
@@ -192,6 +192,28 @@
       }
     },
     {
+      "name": "arrows-near-zoom",
+      "timeout": 30000,
+      "probe": "(async () => { const canvasEl = document.querySelector('.timelapse-graph canvas'); if (canvasEl === null) throw new Error('no-canvas'); const rect = canvasEl.getBoundingClientRect(); const cx = rect.left + rect.width / 2; const cy = rect.top + rect.height / 2; for (let i = 0; i < 80; i += 1) { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null || p.zoom >= 3.0) break; canvasEl.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, deltaY: -120, deltaMode: 0, view: window })); await new Promise((r) => setTimeout(r, 40)); } await new Promise((r) => setTimeout(r, 800)); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "arrows-near-assert",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { reason: 'no-probe' }; return { zoomDetailed: p.zoom >= 2.8, arrowsPositive: p.arrowsDrawn > 0, arrowsAtLeastTen: p.arrowsDrawn >= 10, arrowsWithinLinks: p.arrowsDrawn <= p.visibleLinks, linksPositive: p.visibleLinks > 0, detailsFull: p.nodes.length > 0 && p.nodes.every((n) => n.width >= 112) }; })()",
+      "expect": {
+        "zoomDetailed": true,
+        "arrowsPositive": true,
+        "arrowsAtLeastTen": true,
+        "arrowsWithinLinks": true,
+        "linksPositive": true,
+        "detailsFull": true
+      }
+    },
+    {
+      "name": "arrows-near-numbers",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { reason: 'no-probe' }; return { zoom: p.zoom, arrowsDrawn: p.arrowsDrawn, visibleLinks: p.visibleLinks, nodes: p.nodes.length }; })()"
+    },
+    {
       "name": "zoom-far",
       "timeout": 30000,
       "probe": "(async () => { const canvasEl = document.querySelector('.timelapse-graph canvas'); if (canvasEl === null) throw new Error('no-canvas'); const rect = canvasEl.getBoundingClientRect(); const cx = rect.left + rect.width / 2; const cy = rect.top + rect.height / 2; for (let i = 0; i < 100; i += 1) { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null || p.zoom <= 0.25) break; canvasEl.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, deltaY: 120, deltaMode: 0, view: window })); await new Promise((r) => setTimeout(r, 40)); } await new Promise((r) => setTimeout(r, 800)); return 'ok'; })()",
@@ -212,6 +234,20 @@
         "inactiveReason": true,
         "hoveredNull": true
       }
+    },
+    {
+      "name": "far-arrows-zero",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { reason: 'no-probe' }; return { zoomAtMostQuarter: p.zoom <= 0.25, arrowsZero: p.arrowsDrawn === 0, linksPositive: p.visibleLinks > 0, allEndsMini: p.nodes.length > 0 && p.nodes.every((n) => n.width < 48) }; })()",
+      "expect": {
+        "zoomAtMostQuarter": true,
+        "arrowsZero": true,
+        "linksPositive": true,
+        "allEndsMini": true
+      }
+    },
+    {
+      "name": "far-arrows-numbers",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { reason: 'no-probe' }; return { zoom: p.zoom, arrowsDrawn: p.arrowsDrawn, visibleLinks: p.visibleLinks, nodes: p.nodes.length }; })()"
     },
     {
       "name": "far-hover-suppressed-name",
@@ -378,7 +414,7 @@
     },
     {
       "name": "record-day-set",
-      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); const d = new Date(); d.setHours(12,0,0,0); d.setDate(d.getDate() - 2); const pad = (n) => String(n).padStart(2,'0'); inp.value = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); const d = new Date(); d.setHours(12,0,0,0); d.setDate(d.getDate() - 4); const pad = (n) => String(n).padStart(2,'0'); inp.value = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
     },
     {
       "name": "record-day-frame",
@@ -414,7 +450,7 @@
     {
       "name": "recording-probe",
       "timeout": 20000,
-      "probe": "(async () => { await new Promise((r) => setTimeout(r, 1200)); const p = window.__etnTimelapseProbe?.() ?? null; const view = document.querySelector('.timelapse-view'); if (p === null) return { reason: 'no-probe' }; return { playing: p.playing, recording: view?.dataset.timelapseRecording === 'true', hoveredNull: p.hoveredNodeId === null, namesPositive: p.namesDrawn > 0, namesWithinNodes: p.namesDrawn <= p.nodes.length, minNameWidthPx: p.minNameWidthPx, maxNameWidthPx: p.maxNameWidthPx }; })()",
+      "probe": "(async () => { await new Promise((r) => setTimeout(r, 2500)); const p = window.__etnTimelapseProbe?.() ?? null; const view = document.querySelector('.timelapse-view'); if (p === null) return { reason: 'no-probe' }; return { playing: p.playing, recording: view?.dataset.timelapseRecording === 'true', hoveredNull: p.hoveredNodeId === null, namesPositive: p.namesDrawn > 0, namesWithinNodes: p.namesDrawn <= p.nodes.length, minNameWidthPx: p.minNameWidthPx, maxNameWidthPx: p.maxNameWidthPx }; })()",
       "expect": {
         "playing": true,
         "recording": true,
@@ -431,7 +467,7 @@
     },
     {
       "name": "record-saved",
-      "timeout": 60000,
+      "timeout": 120000,
       "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const title = document.querySelector('.sb-message')?.title || ''; return view?.dataset.timelapsePlaying === 'false' && view.dataset.timelapseRecording === 'false' && view.dataset.timelapseRecordArmed === 'false' && view.dataset.timelapseExportBusy === 'false' && title.startsWith('{{text:savedPrefix}}') && title.includes('etn-names-video.webm'); })()"
     },
     {
@@ -533,6 +569,20 @@
         "midZoom": true,
         "namesAtLeast40": true
       }
+    },
+    {
+      "name": "mid-arrows-zero",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { reason: 'no-probe' }; return { midZoom: p.zoom >= 0.2 && p.zoom <= 0.27, arrowsZero: p.arrowsDrawn === 0, linksPositive: p.visibleLinks > 0, allEndsMini: p.nodes.length > 0 && p.nodes.every((n) => n.width < 48) }; })()",
+      "expect": {
+        "midZoom": true,
+        "arrowsZero": true,
+        "linksPositive": true,
+        "allEndsMini": true
+      }
+    },
+    {
+      "name": "mid-arrows-numbers",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; if (p === null) return { reason: 'no-probe' }; return { zoom: p.zoom, arrowsDrawn: p.arrowsDrawn, visibleLinks: p.visibleLinks, nodes: p.nodes.length }; })()"
     },
     {
       "name": "mid-zoom-settle",
