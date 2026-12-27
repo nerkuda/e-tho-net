@@ -142,6 +142,7 @@ import { invalidateHistoryBar } from './screens/history-bar.js';
 import { refreshTabAccessibility } from './screens/tabs/tab-accessibility.js';
 import { cycleNetworkTab, requestCloseActiveTab } from './screens/tabs/tabs.js';
 import { refreshSearchIfVisible, typeIntoSearch } from './search/search.js';
+import { focusTimelapseSearch, typeIntoTimelapseSearch } from './screens/timelapse/timelapse.js';
 import {
   invalidateStructuresThought,
   scheduleStructuresRefresh,
@@ -1349,13 +1350,14 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     scope: GLOBAL_ACTION_SCOPE,
     class: 'navigation',
     defaultChords: ['Ctrl+Shift+F', 'Shift+Meta+F'],
-    // Прежняя клавиша поиска, доработанная до прыжка: строка поиска живёт
-    // только на «Карте» (§15.1); скрытие зоны видит `canJumpToPanel`.
-    enabled: mapSearchRowAvailable,
-    // Строка поиска есть только на «Карте»; на других экранах команды в
-    // палитре нет (решение оркестратора 2026-12-05 по правилу заказчика о
-    // переходах, ошибка a2163636). Сочетание и исполнение не меняются.
-    paletteScreens: ['map'],
+    // Прежняя клавиша поиска, доработанная до прыжка: строка поиска есть на
+    // «Карте» (§15.1) и на «Таймлапсе» (волна 22, ошибка 9270fbc6); скрытие
+    // зоны карты видит `canJumpToPanel`. Обработчик ветвится по активному виду.
+    enabled: searchRowAvailable,
+    // Строка поиска есть на «Карте» и «Таймлапсе»; на остальных экранах
+    // команды в палитре нет (решение оркестратора 2026-12-05, ошибка a2163636;
+    // «Таймлапс» добавлен волной 22). Сочетание не меняется.
+    paletteScreens: ['map', 'timelapse'],
   },
   {
     // Свободный ввод на карте (задача 06c04fd7, требование b2ac6837, ADR
@@ -1375,6 +1377,22 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     defaultChords: [],
     palette: false,
     enabled: mapSearchRowAvailable,
+  },
+  {
+    // Свободный ввод на таймлапсе (волна 22, ошибка 9270fbc6): та же форма
+    // клавиатурного механизма, что у `map.freeInput`, отдельная запись реестра
+    // (арбитраж волны 22: `map.freeInput` не переиспользуется). Печатное
+    // нажатие на активном виде «Таймлапс» вне полей и открытых слоёв заменяет
+    // текст строки поиска нажатым символом; воспроизведение ввод не блокирует.
+    // Класс `text` — в поле ввода печать остаётся нативной.
+    id: 'timelapse.freeInput',
+    titleKey: 'action.timelapse.freeInput',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'text',
+    defaultChords: [],
+    palette: false,
+    enabled: timelapseSearchRowAvailable,
   },
   {
     id: 'panel.jump.filters',
@@ -1671,6 +1689,24 @@ function mapSearchRowAvailable(): boolean {
   );
 }
 
+/**
+ * Строка поиска вида «Таймлапс» доступна: активный рабочий стол и вид
+ * «Таймлапс» (волна 22, ошибка 9270fbc6). Своей F6-панели у строки пока нет —
+ * фокус ставит действие `panel.jump.search`.
+ */
+function timelapseSearchRowAvailable(): boolean {
+  return store.state.screen === 'workspace' && store.state.activeView === 'timelapse';
+}
+
+/**
+ * Строка поиска активного вида: «Карта» или «Таймлапс» — условие доступности
+ * прыжка `Ctrl+Shift+F` (волна 22). Свободный ввод по-прежнему ветвится по
+ * виду своими записями (`map.freeInput` / `timelapse.freeInput`).
+ */
+function searchRowAvailable(): boolean {
+  return mapSearchRowAvailable() || timelapseSearchRowAvailable();
+}
+
 /** Регистрирует глобальные действия в реестре (идемпотентно). */
 function registerGlobalActions(): void {
   defineActions(GLOBAL_ACTIONS);
@@ -1709,13 +1745,19 @@ function globalKeyBindings(): KeyBindingDef[] {
     binding('panel.jump.editor', () => jumpToPanel('workspace.editor')),
     binding('panel.jump.plex', () => jumpToPlex()),
     binding('panel.jump.feed', () => jumpToPanel('screen.chronicle')),
-    // Прежний Ctrl+Shift+F — теперь прыжок в строку поиска карты с фокусом в поле
-    // (текст сохраняется; закрытие — Esc/клик вне, как раньше). Вход — с начала
-    // Tab-обхода панели (`tabFirst` → `firstFocusable` = поле): после клика по
-    // воронке фильтра панель помнит её последним элементом, иначе обычный вход
-    // вернул бы фокус на кнопку, не открыв панель (задача 4c1d1fa6, сценарий A3
-    // `7087dec5`: «активный элемент — поле ввода, не кнопка-воронка»).
-    binding('panel.jump.search', () => jumpToPanel('workspace.search', 'tabFirst')),
+    // Ctrl+Shift+F — прыжок в строку поиска активного вида (волна 22, ошибка
+    // 9270fbc6): на карте прежний вход в панель `workspace.search` с фокуса в
+    // поле (`tabFirst` → `firstFocusable`; текст сохраняется; закрытие — Esc/клик
+    // вне, задача 4c1d1fa6); на таймлапсе — фокус строки и переоткрытие
+    // подсказок при непустом запросе (своей F6-панели у строки нет, панельный
+    // уровень снимаем сами).
+    binding('panel.jump.search', () => {
+      if (store.state.activeView === 'timelapse') {
+        resetPanelLevel();
+        return focusTimelapseSearch();
+      }
+      return jumpToPanel('workspace.search', 'tabFirst');
+    }),
     // Прежний Ctrl+Shift+O — прыжок в отборы: скрытую панель показать и войти.
     binding('panel.jump.filters', () => jumpToFilterPanels()),
     // Переходы к комментарию/дневнику ТЕКУЩЕЙ мысли (задача fd1ed139, п. 1–5
@@ -1816,6 +1858,16 @@ function globalKeyBindings(): KeyBindingDef[] {
       'map.freeInput',
       isPrintableKeyEvent,
       (event) => typeIntoSearch(event.key),
+      () => !hasOpenKeyOverlay(),
+    ),
+    // Свободный ввод на таймлапсе (волна 22, ошибка 9270fbc6): та же форма
+    // предикатной привязки, что у `map.freeInput`; `enabled` записи разводит
+    // виды (карта/таймлапс), `when` отсекает открытые всплывающие слои,
+    // модальность и класс `text` проверяет диспетчер.
+    predicateBinding(
+      'timelapse.freeInput',
+      isPrintableKeyEvent,
+      (event) => typeIntoTimelapseSearch(event.key),
       () => !hasOpenKeyOverlay(),
     ),
     // Тестовый шов GUI-стенда (задача c81342e0): обработчик действия без

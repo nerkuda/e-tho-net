@@ -144,7 +144,7 @@
       "name": "search-camera-clear",
       "eval": "(() => { const inp = document.querySelector('.timelapse-search-input'); const view = document.querySelector('.timelapse-view'); if (inp === null || view === null) throw new Error('no-search-input'); window.__alphaPos = Number(view.dataset.timelapsePosition); inp.focus(); inp.value = ''; inp.dispatchEvent(new Event('input', { bubbles: true })); return 'ok'; })()"
     },
-    { "name": "search-camera-text", "text": "{{alphaTitle}}" },
+    { "name": "search-camera-text", "text": "alphaword" },
     {
       "name": "search-camera-suggest",
       "timeout": 30000,
@@ -162,8 +162,8 @@
     },
     {
       "name": "search-camera-result",
-      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const inp = document.querySelector('.timelapse-search-input'); return { positionUnchanged: Number(view.dataset.timelapsePosition) === window.__alphaPos, cameraIsAlpha: view.dataset.timelapseCameraTarget === '{{alphaId}}', inputLabelSet: inp.value === '{{alphaTitle}}' }; })()",
-      "expect": { "positionUnchanged": true, "cameraIsAlpha": true, "inputLabelSet": true }
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const inp = document.querySelector('.timelapse-search-input'); return { positionUnchanged: Number(view.dataset.timelapsePosition) === window.__alphaPos, cameraIsAlpha: view.dataset.timelapseCameraTarget === '{{alphaId}}', queryPreserved: inp.value === 'alphaword', focusReleased: document.activeElement !== inp, listClosed: document.querySelector('.type-combo-list') === null }; })()",
+      "expect": { "positionUnchanged": true, "cameraIsAlpha": true, "queryPreserved": true, "focusReleased": true, "listClosed": true }
     },
     { "name": "open-settings", "click": ".timelapse-toolbar .ui-btn--icon" },
     {

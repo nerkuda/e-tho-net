@@ -506,6 +506,45 @@ describe('suggest-dropdown: результаты живого поиска (when
     assert.deepEqual(w.picked, [catalogue[1]]);
     assert.ok(openList(w.body) === undefined, 'список закрыт после выбора');
   });
+
+  it('selectedValue подсвечивает последнее выбранное при открытии (волна 22)', async () => {
+    const { input, body } = installShim();
+    let selected: string | null = 'v2';
+    const picked: SuggestEntry[] = [];
+    const handle = wireSuggest(input as unknown as HTMLInputElement, {
+      sources: [source()],
+      selectedValue: () => selected,
+      onPick: (entry) => {
+        picked.push(entry);
+        selected = entry.value;
+      },
+    });
+    input.value = 'м';
+    await openBy(() => input.emit('focus'));
+    let rows = itemRows(body);
+    assert.ok(rows[1]?.classList.contains('active'), 'последнее выбранное подсвечено');
+    assert.ok(!rows[0]?.classList.contains('active'), 'остальные строки не выделены');
+
+    input.emit('keydown', key('ArrowUp'));
+    input.emit('keydown', key('Enter'));
+    assert.deepEqual(picked, [catalogue[0]]);
+    assert.ok(openList(body) === undefined, 'выбор закрыл список');
+
+    await openBy(() => input.emit('focus'));
+    rows = itemRows(body);
+    assert.ok(rows[0]?.classList.contains('active'), 'новое последнее выбранное подсвечено');
+    assert.ok(!rows[1]?.classList.contains('active'));
+
+    selected = null;
+    handle.close();
+    await openBy(() => input.emit('focus'));
+    rows = itemRows(body);
+    assert.ok(
+      !rows.some((row) => row.classList.contains('active')),
+      'без значения `selectedValue` выделения нет',
+    );
+    handle.dispose();
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -74,6 +74,13 @@ import { t } from '../../lib/i18n.js';
 import { onRoutedRealtimeEvent } from '../../lib/live/index.js';
 import { notice } from '../../lib/notice.js';
 import { dayClock } from '../../lib/today.js';
+import { writeFreeInput } from '../../lib/free-input.js';
+import {
+  binding,
+  defineKeyContext,
+  pushKeyContext,
+  undefineKeyContext,
+} from '../../lib/keymap.js';
 import {
   searchSuggestSource,
   wireSuggest,
@@ -203,11 +210,18 @@ let playbackDriver: TimelapsePlaybackDriver | null = null;
 /** Рукоятка смонтированного экрана для команд и ленивой инициализации. */
 let activeScreen: TimelapseScreenHandle | null = null;
 
+/** Счётчик контекстов клавиш строки поиска (у каждого монтажа свой id). */
+let timelapseSearchContextSeq = 0;
+
 interface TimelapseScreenHandle {
   ensureLoaded(): Promise<void>;
   canTogglePlay(): boolean;
   togglePlay(): boolean;
   stopPlayback(): void;
+  /** Ctrl+Shift+F (волна 22): фокус в строку поиска, текст не меняется. */
+  focusSearch(): boolean;
+  /** Свободный ввод (волна 22): заменить запрос нажатым символом. */
+  typeIntoSearch(text: string): boolean;
   teardown(): void;
 }
 
@@ -266,6 +280,24 @@ export function timelapsePlaybackAvailable(): boolean {
 /** «Старт»/«Стоп» вида — делегат команды `timelapse.play`. */
 export function toggleTimelapsePlayback(): boolean {
   return activeScreen?.togglePlay() ?? false;
+}
+
+/**
+ * Ctrl+Shift+F на таймлапсе (волна 22, ошибка 9270fbc6): фокус в строку
+ * поиска; при непустом запросе переоткрываются подсказки. Текст запроса не
+ * меняется; `false` — экран не смонтирован.
+ */
+export function focusTimelapseSearch(): boolean {
+  return activeScreen?.focusSearch() ?? false;
+}
+
+/**
+ * Свободный ввод на таймлапсе (волна 22, ошибка 9270fbc6): печатное нажатие
+ * на холсте или ленте дневниковых записей заменяет текст строки поиска нажатым
+ * символом. Воспроизведение ввод не блокирует.
+ */
+export function typeIntoTimelapseSearch(text: string): boolean {
+  return activeScreen?.typeIntoSearch(text) ?? false;
 }
 
 /** Хуки сценария скриншота — тестовые подмены боевых зависимостей экрана. */
@@ -582,15 +614,58 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       }
     },
   });
+  // Волна 22 (ошибка 9270fbc6): выбор мысли не заменяет и не очищает набранный
+  // в строке запрос; список закрывается, фокус с поля снимается. Возврат к
+  // строке (`Ctrl+Shift+F` или клик) показывает прежний текст и переоткрывает
+  // подсказки; последнее выбранное подсвечивается через `selectedValue` (аналог
+  // `refreshOnActivation` карты).
+  let lastPickedValue: string | null = null;
+  let searchEditSeq = 0;
   const suggest: SuggestHandle = wireSuggest(searchInput, {
     sources: [searchSource],
     pickFirstOnEnter: true,
     minWidth: 260,
+    selectedValue: () => lastPickedValue,
     onPick: (entry) => {
-      searchInput.value = entry.label;
+      lastPickedValue = entry.value;
+      searchInput.blur();
       handleSearchPick(entry.value);
     },
   });
+
+  // Esc как на карте (волна 22): при открытых подсказках их закрывает
+  // capture-привязка `suggest.close` (wireSuggest); при закрытом списке Esc
+  // снимает фокус с поля, текст запроса сохраняется — диспетчер гасит событие
+  // (`preventDefault`), поэтому нативное очищение `input type=search` молчит.
+  const searchContextId = `timelapse-search-${(timelapseSearchContextSeq += 1)}`;
+  defineKeyContext({
+    id: searchContextId,
+    bindings: [
+      binding('search.escape', () => {
+        searchInput.blur();
+        return true;
+      }),
+    ],
+  });
+  let releaseSearchContext: (() => void) | null = null;
+  const onSearchFocus = (): void => {
+    releaseSearchContext ??= pushKeyContext(searchContextId);
+  };
+  const onSearchBlur = (): void => {
+    releaseSearchContext?.();
+    releaseSearchContext = null;
+  };
+  searchInput.addEventListener('focus', onSearchFocus);
+  searchInput.addEventListener('blur', onSearchBlur);
+
+  // Текст запроса сохраняется в `timelapse_state` (волна 22): каждый ввод
+  // обновляет снимок и пишет его отложенно, как остальные поля состояния.
+  const onSearchInput = (): void => {
+    searchEditSeq += 1;
+    saved.searchQuery = searchInput.value;
+    persistState('debounced');
+  };
+  searchInput.addEventListener('input', onSearchInput);
 
   // Экранная панель F6-обхода (`screen.timelapse`).
   const screenPanel = declarePanel({
@@ -1625,6 +1700,32 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     engine.setPosition(clamped);
   }
 
+  /**
+   * Ctrl+Shift+F на таймлапсе: фокус в строку поиска, текст не меняется. При
+   * непустом запросе подсказки переоткрываются принудительно (`suggest.open`)
+   * — это важно и при уже сфокусированном поле после Esc или выбора.
+   */
+  function focusSearch(): boolean {
+    if (destroyed) return false;
+    searchInput.focus();
+    if (searchInput.value.trim() !== '') suggest.open();
+    return true;
+  }
+
+  /**
+   * Свободный ввод на таймлапсе: печатный символ заменяет текст запроса и
+   * начинает новый поиск (эхо стенда гасит общий helper `writeFreeInput`).
+   * Воспроизведение ввод не блокирует — выбор мысли останавливает его позже.
+   */
+  function typeIntoSearch(text: string): boolean {
+    if (destroyed) return false;
+    if (text.length !== 1) return false;
+    lastPickedValue = null;
+    writeFreeInput(searchInput, text);
+    searchInput.focus();
+    return true;
+  }
+
   function handleSearchPick(thoughtId: string): void {
     if (range === null || positionMs === null || history === null) return;
     const target = searchTargetForThought(thoughtId, appearance, positionMs, range, scale, fdw());
@@ -1769,6 +1870,9 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     key: string,
   ): Promise<void> {
     const seq = ++loadSeq;
+    // Волна 22: правки строки поиска, сделанные во время загрузки, главнее
+    // восстановленного из `ui_state` запроса (см. ниже).
+    const searchEditAtStart = searchEditSeq;
     flushPersist();
     loadingKey = key;
     failedKey = null;
@@ -1793,6 +1897,11 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     positionMs = null;
     appearance = new Map();
     saved = parseTimelapseSavedState(null);
+    lastPickedValue = null;
+    suggest.close();
+    // Строка поиска очищается при загрузке/смене сети; сохранённый запрос
+    // своей сети восстанавливается ниже после ответа `ui_state` (волна 22).
+    searchInput.value = '';
     filterIds = null;
     filtered = null;
     appliedFilter = null;
@@ -1832,6 +1941,15 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
             ? computedRange.startMs
             : clampPosition(parsed.positionMs, computedRange, effectiveScale, fdw());
       saved = parsed;
+      // Волна 22: текст строки поиска восстанавливается из `timelapse_state`
+      // своей сети; старые записи без поля дают пустую строку. Если
+      // пользователь успел набрать текст во время загрузки — он главнее и уже
+      // записан в `saved.searchQuery` обработчиком ввода.
+      if (searchEditSeq === searchEditAtStart) {
+        searchInput.value = saved.searchQuery;
+      } else {
+        saved.searchQuery = searchInput.value;
+      }
       // Фильтр типов связей нормализуем по каталогу сети: «выбраны все» → `null`
       // (дефолт таймлапса — видны все типы связей).
       saved.linkFilter = normalizeTimelapseLinkFilter(saved.linkFilter, store.state.linkTypes);
@@ -2022,6 +2140,8 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     canTogglePlay,
     togglePlay,
     stopPlayback: stopPlaybackInternal,
+    focusSearch,
+    typeIntoSearch,
     teardown: () => {
       if (destroyed) return;
       flushPersist();
@@ -2051,6 +2171,12 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       }
       cancelDiaryThrottle();
       diaryLabelsSeq++;
+      searchInput.removeEventListener('focus', onSearchFocus);
+      searchInput.removeEventListener('blur', onSearchBlur);
+      searchInput.removeEventListener('input', onSearchInput);
+      releaseSearchContext?.();
+      releaseSearchContext = null;
+      undefineKeyContext(searchContextId);
       suggest.dispose();
       diaryStrip.destroy();
       strip.destroy();

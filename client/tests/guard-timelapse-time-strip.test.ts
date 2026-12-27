@@ -567,6 +567,50 @@ const SCREEN_WIRING_CHECKS: readonly RequirementCheck[] = [
     reason:
       'движок получает признак «конец диапазона — сегодня»: граница «по» в прошлом выключает живой срез (задача 8c67e1ef)',
   },
+  {
+    name: 'волна 22: Ctrl+Shift+F — фокус и переоткрытие подсказок',
+    pattern:
+      /function focusSearch\(\): boolean \{[\s\S]*?searchInput\.focus\(\);[\s\S]*?if \(searchInput\.value\.trim\(\) !== ''\) suggest\.open\(\);/,
+    reason:
+      'Ctrl+Shift+F на таймлапсе ставит фокус в строку поиска и при непустом запросе переоткрывает подсказки (волна 22, ошибка 9270fbc6)',
+  },
+  {
+    name: 'волна 22: свободный ввод — общий helper и замена текста',
+    pattern:
+      /function typeIntoSearch\(text: string\): boolean \{[\s\S]*?writeFreeInput\(searchInput, text\);[\s\S]*?searchInput\.focus\(\);/,
+    reason:
+      'свободный ввод на таймлапсе пишет символ общим помощником writeFreeInput (эхо стенда) и фокусирует поле (волна 22)',
+  },
+  {
+    name: 'волна 22: выбор мысли не подменяет текст запроса',
+    pattern: /^(?![\s\S]*searchInput\.value = entry\.label)/,
+    reason:
+      'выбор строки подсказки не заменяет набранный запрос названием мысли — текст сохраняется (волна 22, ошибка 9270fbc6)',
+  },
+  {
+    name: 'волна 22: выбор мысли снимает фокус и подсвечивает последнее выбранное',
+    pattern:
+      /selectedValue: \(\) => lastPickedValue,[\s\S]*?onPick: \(entry\) => \{[\s\S]*?lastPickedValue = entry\.value;\s*searchInput\.blur\(\);[\s\S]*?handleSearchPick\(entry\.value\);/,
+    reason:
+      'после выбора список закрыт и фокус снят; возврат подсвечивает последнее выбранное через selectedValue (волна 22)',
+  },
+  {
+    name: 'волна 22: Esc при закрытых подсказках снимает фокус, текст сохраняется',
+    pattern: /binding\('search\.escape', \(\) => \{\s*searchInput\.blur\(\);\s*return true;\s*\}\)/,
+    reason:
+      'Esc в строке поиска таймлапса снимает фокус через диспетчер (preventDefault блокирует нативное очищение type=search) (волна 22)',
+  },
+  {
+    name: 'волна 22: запрос сохраняется в timelapse_state',
+    pattern: /saved\.searchQuery = searchInput\.value;\s*persistState\('debounced'\);/,
+    reason: 'текст строки поиска пишется в timelapse_state (ui_state per-network) (волна 22)',
+  },
+  {
+    name: 'волна 22: запрос восстанавливается из timelapse_state',
+    pattern: /searchInput\.value = saved\.searchQuery;/,
+    reason:
+      'при загрузке/смене сети текст строки поиска восстанавливается из сохранённого состояния (волна 22)',
+  },
 ];
 
 /** Фасады диалога настроек: сегменты, числовое поле скорости, фильтр связей. */
@@ -1352,6 +1396,22 @@ const DIARY_STATE_CHECKS: readonly RequirementCheck[] = [
       /export function filterTimelapseHistory\(\s*history: TimelapseHistory,\s*selectedIds: ReadonlySet<string> \| null,\s*homeId: string \| null = null,?\s*\): TimelapseHistory \{[\s\S]*?const thoughts = history\.thoughts\.filter\(\(row\) => selectedIds\.has\(row\[0\]\)\);[\s\S]*?const diary = history\.diary\.filter\(\s*\(row\) =>\s*thoughtIds\.has\(row\[1\]\) \|\|\s*linkIds\.has\(row\[1\]\) \|\|\s*\(homeId !== null && row\[1\] === homeId\),?\s*\);/,
     reason:
       'HOME всегда проходит отбор: filterTimelapseHistory сохраняет дневниковые строки HOME, не добавляя мысль и связи HOME в кадр (подсветка облачков HOME не меняется) (волна 19)',
+  },
+  {
+    name: 'волна 22: searchQuery по умолчанию — пустая строка',
+    pattern:
+      /maxNameWidthPx: TIMELAPSE_MAX_NAME_WIDTH_DEFAULT,\s*showDiary: false,\s*searchQuery: '',/,
+    reason: 'по умолчанию строка поиска таймлапса пустая (волна 22)',
+  },
+  {
+    name: 'волна 22: старые записи без searchQuery читаются как пустая строка',
+    pattern: /searchQuery: typeof record\.searchQuery === 'string' \? record\.searchQuery : '',/,
+    reason: 'сохранения без поля searchQuery читаются как пустая строка (волна 22)',
+  },
+  {
+    name: 'волна 22: сериализация searchQuery — строка',
+    pattern: /searchQuery: state\.searchQuery,/,
+    reason: 'searchQuery сохраняется в ui_state строкой (волна 22)',
   },
 ];
 
@@ -2686,6 +2746,9 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
           'волна 19: старые записи без showDiary читаются как false',
           'волна 19: сериализация showDiary — boolean',
           'волна 19: filterTimelapseHistory сохраняет HOME',
+          'волна 22: searchQuery по умолчанию — пустая строка',
+          'волна 22: старые записи без searchQuery читаются как пустая строка',
+          'волна 22: сериализация searchQuery — строка',
         ],
       ),
   },
@@ -2700,6 +2763,126 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
           'волна 19: опция «Показывать дневниковые записи» — штатный checkboxRow после «Скрывать неактуальные мысли»',
           'волна 19: «Применить» передаёт showDiary',
         ],
+      ),
+  },
+  {
+    name: 'волна 22: перечень проверок строки поиска не снят',
+    run: () =>
+      assert.deepEqual(
+        SCREEN_WIRING_CHECKS.map((check) => check.name).filter((name) =>
+          name.startsWith('волна 22:'),
+        ),
+        [
+          'волна 22: Ctrl+Shift+F — фокус и переоткрытие подсказок',
+          'волна 22: свободный ввод — общий helper и замена текста',
+          'волна 22: выбор мысли не подменяет текст запроса',
+          'волна 22: выбор мысли снимает фокус и подсвечивает последнее выбранное',
+          'волна 22: Esc при закрытых подсказках снимает фокус, текст сохраняется',
+          'волна 22: запрос сохраняется в timelapse_state',
+          'волна 22: запрос восстанавливается из timelapse_state',
+        ],
+      ),
+  },
+  {
+    name: 'волна 22: Ctrl+Shift+F — проверка краснеет без фокуса и подсказок',
+    run: () =>
+      assert.equal(
+        requirementCheckViolations(
+          'function focusSearch(): boolean { return true; }',
+          SCREEN_WIRING_CHECKS.filter(
+            (check) => check.name === 'волна 22: Ctrl+Shift+F — фокус и переоткрытие подсказок',
+          ),
+          'SCREEN_WIRING_CHECKS',
+        ).length,
+        1,
+      ),
+  },
+  {
+    name: 'волна 22: свободный ввод — проверка краснеет без writeFreeInput',
+    run: () =>
+      assert.equal(
+        requirementCheckViolations(
+          'function typeIntoSearch(text: string): boolean { searchInput.value = text; searchInput.focus(); return true; }',
+          SCREEN_WIRING_CHECKS.filter(
+            (check) => check.name === 'волна 22: свободный ввод — общий helper и замена текста',
+          ),
+          'SCREEN_WIRING_CHECKS',
+        ).length,
+        1,
+      ),
+  },
+  {
+    name: 'волна 22: выбор мысли — проверка краснеет при возврате подмены текста',
+    run: () =>
+      assert.equal(
+        requirementCheckViolations(
+          'const row = { onPick: (entry) => { searchInput.value = entry.label; } };',
+          SCREEN_WIRING_CHECKS.filter(
+            (check) => check.name === 'волна 22: выбор мысли не подменяет текст запроса',
+          ),
+          'SCREEN_WIRING_CHECKS',
+        ).length,
+        1,
+      ),
+  },
+  {
+    name: 'волна 22: выбор мысли — проверка краснеет без снятия фокуса и подсветки',
+    run: () =>
+      assert.equal(
+        requirementCheckViolations(
+          'const suggest = wireSuggest(searchInput, { onPick: (entry) => { handleSearchPick(entry.value); } });',
+          SCREEN_WIRING_CHECKS.filter(
+            (check) =>
+              check.name ===
+              'волна 22: выбор мысли снимает фокус и подсвечивает последнее выбранное',
+          ),
+          'SCREEN_WIRING_CHECKS',
+        ).length,
+        1,
+      ),
+  },
+  {
+    name: 'волна 22: Esc — проверка краснеет без снятия фокуса',
+    run: () =>
+      assert.equal(
+        requirementCheckViolations(
+          "defineKeyContext({ id: 'x', bindings: [binding('search.escape', () => true)] });",
+          SCREEN_WIRING_CHECKS.filter(
+            (check) =>
+              check.name ===
+              'волна 22: Esc при закрытых подсказках снимает фокус, текст сохраняется',
+          ),
+          'SCREEN_WIRING_CHECKS',
+        ).length,
+        1,
+      ),
+  },
+  {
+    name: 'волна 22: сохранение — проверка краснеет без записи searchQuery',
+    run: () =>
+      assert.equal(
+        requirementCheckViolations(
+          'saved.searchQuery = searchInput.value;',
+          SCREEN_WIRING_CHECKS.filter(
+            (check) => check.name === 'волна 22: запрос сохраняется в timelapse_state',
+          ),
+          'SCREEN_WIRING_CHECKS',
+        ).length,
+        1,
+      ),
+  },
+  {
+    name: 'волна 22: восстановление — проверка краснеет без searchQuery из состояния',
+    run: () =>
+      assert.equal(
+        requirementCheckViolations(
+          'searchInput.value = "";',
+          SCREEN_WIRING_CHECKS.filter(
+            (check) => check.name === 'волна 22: запрос восстанавливается из timelapse_state',
+          ),
+          'SCREEN_WIRING_CHECKS',
+        ).length,
+        1,
       ),
   },
 ];
@@ -2785,6 +2968,14 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'волна 19: проверки модели полосы дневниковых записей не сняты',
   'волна 19: проверки состояния showDiary не сняты',
   'волна 19: проверки диалога настроек не сняты',
+  'волна 22: перечень проверок строки поиска не снят',
+  'волна 22: Ctrl+Shift+F — проверка краснеет без фокуса и подсказок',
+  'волна 22: свободный ввод — проверка краснеет без writeFreeInput',
+  'волна 22: выбор мысли — проверка краснеет при возврате подмены текста',
+  'волна 22: выбор мысли — проверка краснеет без снятия фокуса и подсветки',
+  'волна 22: Esc — проверка краснеет без снятия фокуса',
+  'волна 22: сохранение — проверка краснеет без записи searchQuery',
+  'волна 22: восстановление — проверка краснеет без searchQuery из состояния',
 ];
 
 /**
@@ -3246,7 +3437,7 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'aba3d5d50ba614fa';
+const SELF_SOURCE_SKELETON_HASH = 'a401822142b786d7';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: '6337efa6f0ff1076' },
