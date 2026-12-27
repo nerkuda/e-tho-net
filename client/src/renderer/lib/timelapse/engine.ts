@@ -162,7 +162,6 @@ import {
   FIT_ZOOM_MAX,
   HOVER_HIGHLIGHT_DELAY_MS,
   IDLE_HOVER_HIGHLIGHT,
-  LINK_HIGHLIGHT_EXTRA_WIDTH_PX,
   linkArrowAlpha,
   HIGHLIGHT_BORDER_DETAIL_EXTRA,
   HIGHLIGHT_BORDER_WIDTH,
@@ -3828,9 +3827,10 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   }
 
   /**
-   * Подсвеченная копия линии поверх облачков (волна 12, как верхний слой карты
-   * `links.ts`): цвет `--warn`, толщина базовая +2 CSS px, непрозрачность 1,
-   * штрих сохраняется; линия обрезана по границам облачков/точек концов.
+   * Подсвеченная копия линии поверх облачков (волна 12): цвет `--warn`,
+   * толщина как у обычной связи (без утолщения — волна 20, ошибка e696e23f),
+   * непрозрачность 1, штрих сохраняется; линия обрезана по границам
+   * облачков/точек концов.
    */
   function paintHighlightLine(
     link: TimelapseGraphLink,
@@ -3868,7 +3868,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     const sourceClear = clearance(s);
     const targetClear = clearance(t);
     if (!(dist - sourceClear - targetClear > 0)) return;
-    const lineWidth = (linkWidthPx(link) + LINK_HIGHLIGHT_EXTRA_WIDTH_PX) / scale;
+    const lineWidth = linkWidthPx(link) / scale;
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(sx + ux * sourceClear, sy + uy * sourceClear);

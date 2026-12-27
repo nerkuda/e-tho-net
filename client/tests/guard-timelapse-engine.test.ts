@@ -298,6 +298,20 @@ const FOLLOW_DEMO_CAMERA_REASON =
 const FOLLOW_DEMO_CAMERA_PATTERN =
   /function followDemoCamera\(dtMs = 0\): void \{\s*if \(graph === null \|\| !ready \|\| frame === null \|\| !playing\) return;\s*if \(!hasActiveDemo\(\)\) return;[\s\S]*?if \(fitAnim !== null \|\| fitDot\.untilMs > nowMs\(\) \|\| fitDot\.pending\) \{[\s\S]*?fitAnim = null;[\s\S]*?fitDot = IDLE_FIT_DOT;[\s\S]*?pendingFitView = null;[\s\S]*?\}[\s\S]*?const target = computeFitView\(\);[\s\S]*?if \(target === null\) return;[\s\S]*?const nextZoom = fitTrackZoom\(zoom, target\.zoom,[\s\S]*?const nextView: FitView = \{ cx: target\.cx, cy: target\.cy, zoom: nextZoom \};[\s\S]*?if \(!fitTrackNeeded\(current, nextView\)\) return;[\s\S]*?cameraFollowCount \+= 1;[\s\S]*?fitNetwork\(0, nextView\);\s*\}/;
 
+/**
+ * Запись `ENGINE_WIRING_CHECKS` о линии подсветки наведения (волна 20, ошибка
+ * e696e23f): подсветка связи — только цвет `--warn` и стрелка, толщина линии
+ * как у обычной связи (`linkWidthPx(link) / scale`, без добавки). Имя и
+ * причина общие для записи и кейсов самопроверки: пропажа записи или возврат
+ * утолщения (константой или литералом) краснят кейс.
+ */
+const HIGHLIGHT_LINE_NAME =
+  'волна 20: линия подсветки — цвет --warn, толщина как у обычной связи, непрозрачность 1';
+const HIGHLIGHT_LINE_REASON =
+  'подсветка связи — только цвет --warn и стрелка; толщина линии как у обычной связи (без утолщения, волна 20, e696e23f), непрозрачность 1';
+const HIGHLIGHT_LINE_PATTERN =
+  /const lineWidth = linkWidthPx\(link\) \/ scale;[\s\S]*?ctx\.strokeStyle = warnCss;[\s\S]*?ctx\.globalAlpha = 1;/;
+
 /** Вызовы адаптера движка force-graph (`lib/timelapse/engine.ts`). */
 const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
   {
@@ -852,9 +866,9 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
     reason: 'воспроизведение и Ctrl над мыслью (предпросмотр) отключают подсветку соседей (волна 12)',
   },
   {
-    name: 'волна 12: линия подсветки — цвет --warn, толщина +2 CSS px, непрозрачность 1',
-    pattern: /const lineWidth = \(linkWidthPx\(link\) \+ LINK_HIGHLIGHT_EXTRA_WIDTH_PX\) \/ scale;[\s\S]*?ctx\.strokeStyle = warnCss;[\s\S]*?ctx\.globalAlpha = 1;/,
-    reason: 'подсветка связи как верхний слой карты: --warn, базовая толщина +2 px, непрозрачность 1 (волна 12)',
+    name: HIGHLIGHT_LINE_NAME,
+    pattern: HIGHLIGHT_LINE_PATTERN,
+    reason: HIGHLIGHT_LINE_REASON,
   },
   {
     name: 'волна 12: цвета подсветки из токенов темы --warn / --warn-glow',
@@ -2362,6 +2376,16 @@ const LINK_ARROW_GOOD_ENGINE = [
 /** Фикстура экспорта (волна 18): композитор кладёт канвас движка в кадр ролика. */
 const LINK_ARROW_GOOD_EXPORT = 'ctx.drawImage(snapshot.graphCanvas, 0, 0, cssWidth, cssHeight);';
 
+/** Фикстура линии подсветки (волна 20): толщина как у обычной связи, без добавки. */
+const HIGHLIGHT_LINE_GOOD_ENGINE = [
+  'const lineWidth = linkWidthPx(link) / scale;',
+  'ctx.save();',
+  'ctx.beginPath();',
+  'ctx.strokeStyle = warnCss;',
+  'ctx.lineWidth = lineWidth;',
+  'ctx.globalAlpha = 1;',
+].join('\n');
+
 /** Фикстура `followDemoCamera` (волна 12) для кейса раннего `return;`. */
 const FOLLOW_DEMO_GOOD_ENGINE = [
   '  function followDemoCamera(dtMs = 0): void {',
@@ -3237,6 +3261,34 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
         [],
       ),
   },
+  // --- Линия подсветки без утолщения (волна 20, ошибка e696e23f) ---
+  {
+    name: 'подсветка связи: толщина с добавкой — красный (волна 20)',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          HIGHLIGHT_LINE_GOOD_ENGINE.replace(
+            'const lineWidth = linkWidthPx(link) / scale;',
+            'const lineWidth = (linkWidthPx(link) + LINK_HIGHLIGHT_EXTRA_WIDTH_PX) / scale;',
+          ),
+          ENGINE_WIRING_CHECKS.filter((check) => check.name === HIGHLIGHT_LINE_NAME),
+          'HIGHLIGHT_LINE',
+        ),
+        [`${HIGHLIGHT_LINE_NAME}: ${HIGHLIGHT_LINE_REASON}`],
+      ),
+  },
+  {
+    name: 'подсветка связи: толщина как у обычной линии — чисто (волна 20)',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          HIGHLIGHT_LINE_GOOD_ENGINE,
+          ENGINE_WIRING_CHECKS.filter((check) => check.name === HIGHLIGHT_LINE_NAME),
+          'HIGHLIGHT_LINE',
+        ),
+        [],
+      ),
+  },
   // --- Проводка раскладки имён волны 16: раскладка, гейт, экспорт, probe, setData ---
   {
     name: 'cloudNameWiringViolations: probe без записи раскладки — красный',
@@ -3882,6 +3934,8 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'CLOUD_NAME_LAYOUT_CHECKS: все записи на месте — чисто',
   'камера: ранний return в followDemoCamera — красный (волна 12)',
   'камера: followDemoCamera без раннего return — чисто (волна 12)',
+  'подсветка связи: толщина с добавкой — красный (волна 20)',
+  'подсветка связи: толщина как у обычной линии — чисто (волна 20)',
   'cloudNameWiringViolations: probe без записи раскладки — красный',
   'cloudNameWiringViolations: без stabilize — красный',
   'cloudNameWiringViolations: отменённые решения волны 14 вернулись — красный',
@@ -4344,7 +4398,7 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '348d50c1268f3b3e';
+const SELF_SOURCE_SKELETON_HASH = '84b302bde79adf16';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '5c662e23579f8fd6' },

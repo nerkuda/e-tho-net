@@ -65,7 +65,6 @@ import {
   DRAG_VELOCITY_DECAY,
   HOVER_HIGHLIGHT_DELAY_MS,
   IDLE_HOVER_HIGHLIGHT,
-  LINK_HIGHLIGHT_EXTRA_WIDTH_PX,
   cloudChargeStrength,
   cloudCornerRadius,
   cloudDetailFactor,
@@ -750,7 +749,6 @@ describe('константы движка', () => {
 describe('волна 12: преддемонстрация новых мыслей и подсветка наведения', () => {
   it('цикл пачки: короткий показ 0.4 с на всех скоростях и заметный перелёт 0.3–0.8 с', () => {
     assert.equal(HOVER_HIGHLIGHT_DELAY_MS, 500);
-    assert.equal(LINK_HIGHLIGHT_EXTRA_WIDTH_PX, 2);
     assert.equal(DEMO_CLOUD_WIDTH_PX, 120);
     assert.equal(DEMO_CLOUD_HEIGHT_PX, 44);
     assert.ok(DEMO_HOLD_MS >= 300 && DEMO_HOLD_MS <= 500, 'показ 0.3–0.5 с на всех скоростях');
