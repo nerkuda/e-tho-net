@@ -455,6 +455,7 @@ export const EDITOR_GROUP_DEFS: readonly EditorGroupDef[] = Object.freeze([
   }),
   // «Таймлапс» (волна 23, ошибка 909ebbf3): команды поверхности вида и
   // настраиваемые тогглы вида — переназначаются в редакторе сочетаний.
+  // Волна 26: `timelapse.screenshot` убрана (скриншот — глобальная команда).
   Object.freeze({
     id: 'timelapse-commands',
     titleKey: 'shortcutEditor.group.timelapse',
@@ -463,12 +464,19 @@ export const EDITOR_GROUP_DEFS: readonly EditorGroupDef[] = Object.freeze([
       'timelapse.jumpStart',
       'timelapse.jumpEnd',
       'timelapse.recordToggle',
-      'timelapse.screenshot',
       'timelapse.settings',
       'timelapse.fitNetwork',
       'timelapse.toggleHideInactive',
       'timelapse.toggleShowDiary',
     ]),
+  }),
+  // Группа приложения (волна 26, задача 9ad1ea8d): общеприложенческая
+  // команда скриншота окна `app.screenshot` (умолчание Ctrl+F3, ряд
+  // глобальных F-клавиш продолжается) — редактируется отдельной группой.
+  Object.freeze({
+    id: 'app-commands',
+    titleKey: 'shortcutEditor.group.app',
+    actions: Object.freeze(['app.screenshot']),
   }),
 ]);
 
