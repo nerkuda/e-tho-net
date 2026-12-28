@@ -1,6 +1,6 @@
 {
   "name": "a1b2ea26-timelapse-wave24",
-  "description": "Волна 24а (ошибка a1b2ea26, пункты 1–6, 8): таймлапс. (1) Панель отборов — overlay поверх холста, ленты и хоста полосы до нижнего края вида: позиционирована абсолютно от левого/верхнего/нижнего края stage, ширины stage/холста/хоста/полосы и место полосы не меняются, клики в области панели над холстом и над полосой перехватывает панель, кнопка панели поверх всего. (2) Индикатор отбора: с применённым условием и скрытой панелью кнопка fp-toggle--indicator 36×36 (иконка 24), открытая панель индикатор снимает, очистка — гасит. (4) Поле точной даты полосы — dateField: type=text/numeric/pattern/maxlength 10, кнопки календаря и очистки, нативных input[type=date] в полосе нет; невалидный ввод откатывается без смены позиции, валидный применяется, очистка чистит поле без смены позиции, выбор в календаре применяется. (5) Порядок полосы: перемотка в начало → ось → перемотка в конец → поле даты → «Старт»/«Стоп» → переключатель записи; визуально слева направо. (6) Волна 26 (задача 9ad1ea8d): кнопки «Скриншот» в строке над холстом нет — снимок окна стал глобальной командой `app.screenshot`; проба проверяет отсутствие кнопки и атрибута `data-timelapse-screenshot-disabled`. (8) Флажок «Предварительный показ новых мыслей» в группе «Параметры воспроизведения» включён по умолчанию (старое сохранение без поля → включено); при включённом воспроизведение показывает новые мысли через demo-слой и подсвечивает playbackNew; при выключенном — сразу в места вставки (demo-батчи/показанные не растут), подсветка playbackNew сохраняется; выбор записывается в timelapse_state; на воспроизведении Ctrl-предпросмотра нет. (3) Ctrl-наведение на иконку мысли-картинки в детальном облачке открывает предпросмотр вложения (лупа, data-zoom-attachment), Ctrl-наведение на текст облачка — предпросмотр постоянного комментария; отпускание Ctrl/уход закрывают. Лента дневниковых записей (доводка волны 24а): showDiary включается в настройках; при включённой ленте overlay-панель покрывает .diarystrip, hit-test в точке ленты под панелью — элемент панели, вне панели — лента, ширины холста/ленты/хоста и top ленты не меняются; после закрытия панели клик по чипу ленты открывает мысль записи (cameraTarget = homeId). Сид ui-probe.17938f0d-timelapse-seed.mjs (Alpha alphaword 17938f0d и др.). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.a1b2ea26-timelapse-wave24.scenario.json --server-language ru --out .tmp/a1b2ea26/gui-wave24.",
+  "description": "Волна 24а (ошибка a1b2ea26, пункты 1–6, 8) + волна 27 (ошибка 4341a02a, сегментная маска поля даты): таймлапс. (1) Панель отборов — overlay поверх холста, ленты и хоста полосы до нижнего края вида: позиционирована абсолютно от левого/верхнего/нижнего края stage, ширины stage/холста/хоста/полосы и место полосы не меняются, клики в области панели над холстом и над полосой перехватывает панель, кнопка панели поверх всего. (2) Индикатор отбора: с применённым условием и скрытой панелью кнопка fp-toggle--indicator 36×36 (иконка 24), открытая панель индикатор снимает, очистка — гасит. (4) Поле точной даты полосы — dateField: type=text/numeric/pattern/maxlength 10, кнопки календаря и очистки, нативных input[type=date] в полосе нет; невалидный ввод откатывается без смены позиции, валидный применяется, очистка чистит поле без смены позиции, выбор в календаре применяется. Волна 27: внутри поля даты — сегментная маска yyyy-MM-dd (три сегмента year/month/day через «-», aria-hidden, один input-фокус, активный сегмент подсвечен, цифры и стрелки/Tab ходят по сегментам, на краю маски Tab не гасится, частичный ввод откатывается, полный формат не обрезается по ширине, пустые сегменты — подсказка). (5) Порядок полосы: перемотка в начало → ось → перемотка в конец → поле даты → «Старт»/«Стоп» → переключатель записи; визуально слева направо. (6) Волна 26 (задача 9ad1ea8d): кнопки «Скриншот» в строке над холстом нет — снимок окна стал глобальной командой `app.screenshot`; проба проверяет отсутствие кнопки и атрибута `data-timelapse-screenshot-disabled`. (8) Флажок «Предварительный показ новых мыслей» в группе «Параметры воспроизведения» включён по умолчанию (старое сохранение без поля → включено); при включённом воспроизведение показывает новые мысли через demo-слой и подсвечивает playbackNew; при выключенном — сразу в места вставки (demo-батчи/показанные не растут), подсветка playbackNew сохраняется; выбор записывается в timelapse_state; на воспроизведении Ctrl-предпросмотра нет. (3) Ctrl-наведение на иконку мысли-картинки в детальном облачке открывает предпросмотр вложения (лупа, data-zoom-attachment), Ctrl-наведение на текст облачка — предпросмотр постоянного комментария; отпускание Ctrl/уход закрывают. Лента дневниковых записей (доводка волны 24а): showDiary включается в настройках; при включённой ленте overlay-панель покрывает .diarystrip, hit-test в точке ленты под панелью — элемент панели, вне панели — лента, ширины холста/ленты/хоста и top ленты не меняются; после закрытия панели клик по чипу ленты открывает мысль записи (cameraTarget = homeId). Сид ui-probe.17938f0d-timelapse-seed.mjs (Alpha alphaword 17938f0d и др.). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.a1b2ea26-timelapse-wave24.scenario.json --server-language ru --out .tmp/a1b2ea26/gui-wave24.",
   "timeout": 30000,
   "stand": {
     "stubMain": true,
@@ -444,6 +444,63 @@
       "waitFor": "(() => { const strip = document.querySelector('.timestrip'); const inp = document.querySelector('.timestrip-date input'); const view = document.querySelector('.timelapse-view'); return inp?.value === '2026-09-07' && strip !== null && Number(strip.getAttribute('data-timelapse-position')) === new Date(2026, 8, 7).getTime() && view?.dataset.timelapseHistoryState === 'ready'; })()"
     },
     {
+      "name": "date-mask-probe",
+      "probe": "(() => { const root = document.querySelector('.timestrip-date'); if (!root) return { reason: 'no-root' }; const mask = root.querySelector('.date-field-mask'); const overlay = root.querySelector('.date-field-segments'); const segs = [...root.querySelectorAll('.date-field-segment')]; const seps = [...root.querySelectorAll('.date-field-sep')]; const inp = root.querySelector('.date-field-input'); const pick = root.querySelector('.date-field-pick'); const r = (el) => el ? el.getBoundingClientRect() : null; const mr = r(mask), sr = r(overlay), yr = r(segs[0]), dr = r(segs[2]); const cs = overlay ? getComputedStyle(overlay) : null; const fieldW = Math.round(r(root)?.width ?? 0); return { maskExists: mask !== null && overlay !== null && mask.contains(overlay), overlayAriaHidden: overlay?.getAttribute('aria-hidden') === 'true', segmentsOrder: segs.map((s) => s.getAttribute('data-segment')).join(','), segments3: segs.length === 3, separators2: seps.length === 2 && seps.every((s) => s.textContent === '-'), singleInput: root.querySelectorAll('input').length === 1, segmentTexts: segs.map((s) => s.textContent).join('-'), matchesValue: seps.length === 2 && segs.map((s) => s.textContent).join('-') === (inp?.value ?? ''), noClip: overlay !== null && overlay.scrollWidth <= overlay.clientWidth + 1, segmentsInsideMask: sr !== null && mr !== null && sr.left >= mr.left - 1 && sr.right <= mr.right + 1, yearInside: yr !== null && sr !== null && yr.left >= sr.left - 1 && yr.right <= sr.right + 1, dayInside: dr !== null && sr !== null && dr.left >= sr.left - 1 && dr.right <= sr.right + 1, overlayOverflow: cs?.overflow ?? '', fieldWidthAtLeast176: fieldW >= 176, pickVisible: (r(pick)?.width ?? 0) > 0, clearExists: root.querySelector('.date-field-clear') !== null }; })()",
+      "expect": {
+        "maskExists": true,
+        "overlayAriaHidden": true,
+        "segmentsOrder": "year,month,day",
+        "segments3": true,
+        "separators2": true,
+        "singleInput": true,
+        "segmentTexts": "2026-09-07",
+        "matchesValue": true,
+        "noClip": true,
+        "segmentsInsideMask": true,
+        "yearInside": true,
+        "dayInside": true,
+        "overlayOverflow": "hidden",
+        "fieldWidthAtLeast176": true,
+        "pickVisible": true,
+        "clearExists": true
+      }
+    },
+    {
+      "name": "date-mask-keyboard",
+      "probe": "(() => { const inp = document.querySelector('.timestrip-date input'); const strip = document.querySelector('.timestrip'); const root = document.querySelector('.timestrip-date'); if (!inp || !strip || !root) return 'no-input'; const active = () => root.querySelector('.date-field-segment--active')?.getAttribute('data-segment') ?? ''; const fire = (key, opts = {}) => { const ev = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, shiftKey: opts.shiftKey === true }); inp.dispatchEvent(ev); return ev.defaultPrevented; }; inp.focus(); const st = { focusActive: active() }; fire('ArrowRight'); st.afterRight = active(); fire('ArrowLeft'); st.afterLeft = active(); st.tabFromYear = fire('Tab'); st.atMonth = active(); st.tabFromMonth = fire('Tab'); st.atDay = active(); st.tabAtDayPrevented = fire('Tab'); st.afterEdgeTab = active(); st.shiftTabAtDay = fire('Tab', { shiftKey: true }); st.backMonth = active(); fire('Tab', { shiftKey: true }); st.backYear = active(); st.shiftTabAtYearPrevented = fire('Tab', { shiftKey: true }); inp.focus(); for (const ch of '20260907') fire(ch); st.typedValue = inp.value; st.typedActive = active(); inp.dispatchEvent(new Event('change', { bubbles: true })); st.afterChangeValue = inp.value; st.segmentsAfterChange = [...root.querySelectorAll('.date-field-segment')].map((s) => s.textContent).join('-'); st.posMatches = (strip.getAttribute('data-timelapse-position') ?? '') === String(new Date(2026, 8, 7).getTime()); return st; })()",
+      "expect": {
+        "focusActive": "year",
+        "afterRight": "month",
+        "afterLeft": "year",
+        "tabFromYear": true,
+        "atMonth": "month",
+        "tabFromMonth": true,
+        "atDay": "day",
+        "tabAtDayPrevented": false,
+        "afterEdgeTab": "day",
+        "shiftTabAtDay": true,
+        "backMonth": "month",
+        "backYear": "year",
+        "shiftTabAtYearPrevented": false,
+        "typedValue": "2026-09-07",
+        "typedActive": "day",
+        "afterChangeValue": "2026-09-07",
+        "segmentsAfterChange": "2026-09-07",
+        "posMatches": true
+      }
+    },
+    {
+      "name": "date-mask-partial",
+      "probe": "(() => { const inp = document.querySelector('.timestrip-date input'); const root = document.querySelector('.timestrip-date'); const strip = document.querySelector('.timestrip'); if (!inp || !root || !strip) return 'no-input'; const fire = (key) => { const ev = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }); inp.dispatchEvent(ev); }; const texts = () => [...root.querySelectorAll('.date-field-segment')].map((s) => s.textContent).join('-'); inp.blur(); inp.focus(); for (const ch of '202') fire(ch); const partialValue = inp.value; const partialSegments = texts(); const posBefore = strip.getAttribute('data-timelapse-position') ?? ''; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return { partialValue, partialSegments, revertedValue: inp.value, revertedSegments: texts(), posKept: (strip.getAttribute('data-timelapse-position') ?? '') === posBefore && posBefore !== '' }; })()",
+      "expect": {
+        "partialValue": "202-09-07",
+        "partialSegments": "202-09-07",
+        "revertedValue": "2026-09-07",
+        "revertedSegments": "2026-09-07",
+        "posKept": true
+      }
+    },
+    {
       "name": "date-clear-click",
       "click": ".timestrip-date .date-field-clear"
     },
@@ -454,11 +511,13 @@
     },
     {
       "name": "date-cleared-probe",
-      "probe": "(() => { const inp = document.querySelector('.timestrip-date input'); const strip = document.querySelector('.timestrip'); const clear = document.querySelector('.timestrip-date .date-field-clear'); return { cleared: inp?.value === '', clearHidden: clear?.hidden === true, posKept: Number(strip.getAttribute('data-timelapse-position')) === new Date(2026, 8, 7).getTime() }; })()",
+      "probe": "(() => { const inp = document.querySelector('.timestrip-date input'); const strip = document.querySelector('.timestrip'); const clear = document.querySelector('.timestrip-date .date-field-clear'); const segs = [...document.querySelectorAll('.timestrip-date .date-field-segment')]; return { cleared: inp?.value === '', clearHidden: clear?.hidden === true, posKept: Number(strip.getAttribute('data-timelapse-position')) === new Date(2026, 8, 7).getTime(), emptySegments: segs.length === 3 && segs.every((s) => s.classList.contains('date-field-segment--empty')), placeholderShown: segs.length === 3 && segs.every((s) => s.textContent !== '') && segs.map((s) => s.textContent).join('-') === 'ГГГГ-ММ-ДД' }; })()",
       "expect": {
         "cleared": true,
         "clearHidden": true,
-        "posKept": true
+        "posKept": true,
+        "emptySegments": true,
+        "placeholderShown": true
       }
     },
     {
