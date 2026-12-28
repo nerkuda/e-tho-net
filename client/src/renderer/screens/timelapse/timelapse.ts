@@ -95,13 +95,9 @@ import { fieldInput } from '../../lib/ui/field.js';
 import { svgIcon } from '../../lib/ui/icon.js';
 import { declarePanel, registerFilterPanelsControl } from '../../lib/ui/panel-nav.js';
 import { menuAction } from '../../lib/menu.js';
-import {
-  saveBinaryResultFailure,
-  screenshotDialogLabels,
-  videoDialogLabels,
-} from '../../lib/main-failure.js';
-import { dataUrlToBase64, suggestExportFilename } from '../../lib/timelapse/export.js';
-import { composeScreenshotWithLogo, ensureLogoLoaded } from '../../lib/timelapse/export-canvas.js';
+import { saveBinaryResultFailure, videoDialogLabels } from '../../lib/main-failure.js';
+import { suggestExportFilename } from '../../lib/timelapse/export.js';
+import { ensureLogoLoaded } from '../../lib/timelapse/export-canvas.js';
 import {
   blobToBase64,
   startTimelapseRecording,
@@ -158,7 +154,6 @@ import {
 } from './filter-panel.js';
 import { store } from '../../state.js';
 import { createDiaryStrip } from './diary-strip.js';
-import { closeHoverPreview } from '../../lib/hover-preview.js';
 import { openTimelapseSettingsDialog } from './settings-dialog.js';
 
 /** Предел страниц серверного id-набора (2000 id на страницу, как у структур). */
@@ -228,9 +223,8 @@ interface TimelapseScreenHandle {
   /** Волна 23: переключатель записи ролика (`timelapse.recordToggle`). */
   canToggleRecord(): boolean;
   toggleRecord(): boolean;
-  /** Волна 23: скриншот (`timelapse.screenshot`). */
-  canScreenshot(): boolean;
-  screenshot(): boolean;
+  /** Волна 26: идёт запись ролика или её финализация/сохранение. */
+  isExportActive(): boolean;
   /** Волна 23: настройки таймлапса (`timelapse.settings`). */
   settingsAvailable(): boolean;
   openSettings(): boolean;
@@ -341,14 +335,12 @@ export function toggleTimelapseRecord(): boolean {
   return activeScreen?.toggleRecord() ?? false;
 }
 
-/** Доступен ли скриншот — `timelapse.screenshot`. */
-export function timelapseScreenshotAvailable(): boolean {
-  return activeScreen?.canScreenshot() ?? false;
-}
-
-/** Скриншот таймлапса — делегат `timelapse.screenshot`. */
-export function takeTimelapseScreenshot(): boolean {
-  return activeScreen?.screenshot() ?? false;
+/**
+ * Идёт ли запись ролика или её финализация/сохранение (волна 26): пока да,
+ * глобальная команда скриншота недоступна (решение заказчика c968a91b).
+ */
+export function timelapseExportActive(): boolean {
+  return activeScreen?.isExportActive() ?? false;
 }
 
 /** Доступны ли настройки таймлапса — `timelapse.settings`. */
@@ -381,72 +373,6 @@ export function toggleTimelapseShowDiary(): boolean {
   return activeScreen?.toggleShowDiary() ?? false;
 }
 
-/** Хуки сценария скриншота — тестовые подмены боевых зависимостей экрана. */
-export interface ScreenshotExportHooks {
-  /** Композиция логотипа ETN; по умолчанию `composeScreenshotWithLogo`. */
-  compose?: (pageDataUrl: string) => Promise<string | null>;
-  /** Уведомление пользователя; по умолчанию `notice`. */
-  notify?: (message: string, kind: 'success' | 'error') => void;
-  /** Экран ещё жив после `await`; по умолчанию — жив. */
-  isAlive?: () => boolean;
-}
-
-/**
- * Сценарий скриншота таймлапса (de752e56, требования a67559cb, 81e1bff8):
- * снимок страницы `capturePage` → логотип ETN в левом нижнем углу →
- * `writeClipboardImage` (буфер обмена) → `saveBinaryFile` (диалог сохранения
- * PNG). Целиком на клиенте, без обращений к серверу.
- *
- * Логотип ставится всегда (запрет ADR `648922f3`): если композиция не
- * удалась (`compose` вернул `null`), копирования и сохранения нет — только
- * уведомление об ошибке снимка.
- */
-export async function runScreenshotExport(hooks: ScreenshotExportHooks = {}): Promise<void> {
-  const notify = hooks.notify ?? notice;
-  const notifyError = (message: string): void => notify(message, 'error');
-  const notifySuccess = (message: string): void => notify(message, 'success');
-  const isAlive = hooks.isAlive ?? (() => true);
-
-  const capture = await etn.system.capturePage();
-  if (!isAlive()) return;
-  if (capture.status !== 'ok') {
-    notifyError(t('timelapse.export.captureFailed'));
-    return;
-  }
-  const composed =
-    hooks.compose !== undefined
-      ? await hooks.compose(capture.dataUrl)
-      : await composeScreenshotWithLogo(capture.dataUrl);
-  if (!isAlive()) return;
-  if (composed === null) {
-    notifyError(t('timelapse.export.captureFailed'));
-    return;
-  }
-  const dataUrl = composed;
-  const dataBase64 = dataUrlToBase64(dataUrl);
-  if (dataBase64 === null) {
-    notifyError(t('timelapse.export.captureFailed'));
-    return;
-  }
-  const clipped = await etn.system.writeClipboardImage(dataUrl);
-  if (!isAlive()) return;
-  if (clipped.status === 'ok') notifySuccess(t('timelapse.export.copied'));
-  else notifyError(t('timelapse.export.clipboardFailed'));
-  const saved = await etn.system.saveBinaryFile({
-    suggestedFilename: suggestExportFilename('screenshot', 'png', dayClock.nowMs()),
-    dataBase64,
-    extensions: ['png'],
-    labels: screenshotDialogLabels(),
-  });
-  if (!isAlive()) return;
-  if (saved.status === 'cancelled') return;
-  const failure = saveBinaryResultFailure(saved);
-  if (failure !== null) notifyError(t('timelapse.export.saveFailed', failure));
-  else if (saved.status === 'saved') {
-    notifySuccess(t('timelapse.export.saved', saved.saved_path));
-  }
-}
-
 /**
  * Монтирует экран вида в хост рабочего стола; возвращает teardown (снимает
  * экранную панель из обхода F6 — `guard-screen-panels`).
@@ -473,18 +399,6 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     role: 'ghost',
     onClick: () => openSettings(),
   });
-  // Волна 24 (требование 44ab45ce): кнопка «Скриншот» — иконочная (камера),
-  // без текста; подпись — только во всплывающей подсказке/aria-label.
-  const screenshotBtn = iconButton({
-    icon: svgIcon('camera'),
-    title: t('timelapse.action.screenshot'),
-    role: 'secondary',
-    disabled: true,
-    onClick: () => {
-      void takeScreenshot();
-    },
-  });
-  screenshotBtn.classList.add('timelapse-screenshot-btn');
   // Ревизия 6: вписать всю показанную сеть в видимую область холста.
   // Ревизия 8 (волна 8, ошибка 24bd993c): кнопка — только иконка, подпись
   // только во всплывающей подсказке (title/aria-label).
@@ -502,7 +416,9 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   // левом верхнем углу полотна (волна 9, ошибка 24bd993c), как на «Структурах
   // мыслей» и прочих столах; индикатор активного отбора при скрытой панели
   // включает каркас (`setIndicator`, сигнал «показаны не все мысли»).
-  toolbar.append(searchWrap, toolbarSpacer, settingsBtn, screenshotBtn, fitBtn);
+  // Волна 26: кнопка «Скриншот» убрана — снимок окна стал глобальной
+  // командой `app.screenshot` (меню «Мыслесеть», палитра, Ctrl+F3).
+  toolbar.append(searchWrap, toolbarSpacer, settingsBtn, fitBtn);
 
   const canvasArea = div('timelapse-canvas-area');
   // Центральная область вида — заглушка/подсказка (волна 3) и холст движка
@@ -908,11 +824,6 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     canvasRoot.classList.toggle('hidden', hideStub);
   }
 
-  /** Доступен ли скриншот: история на экране, не идёт запись/экспорт. */
-  function canTakeScreenshot(): boolean {
-    return canExport() && !exportBusy && recordingSession === null;
-  }
-
   /** Можно ли трогать переключатель записи (идёт запись или экспорт — нет). */
   function canArmRecord(): boolean {
     return canExport() && !exportBusy && recordingSession === null;
@@ -928,9 +839,8 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     return canExport() && engine !== null && engine.available;
   }
 
-  /** Синхронизация верхних кнопок экспорта и вписывания сети. */
+  /** Синхронизация верхней кнопки вписывания сети. */
   function syncExportControls(): void {
-    screenshotBtn.disabled = !canTakeScreenshot();
     fitBtn.disabled = !canFitNetwork();
   }
 
@@ -1051,10 +961,6 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     view.setAttribute(
       'data-timelapse-record-disabled',
       !canArmRecord() ? 'true' : 'false',
-    );
-    view.setAttribute(
-      'data-timelapse-screenshot-disabled',
-      screenshotBtn.disabled ? 'true' : 'false',
     );
     view.setAttribute('data-timelapse-fit-disabled', fitBtn.disabled ? 'true' : 'false');
     view.setAttribute('data-timelapse-export-busy', exportBusy ? 'true' : 'false');
@@ -1684,34 +1590,6 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     syncAttrs();
   }
 
-  /**
-   * Скриншот таймлапса: снимок страницы из main (`capturePage`) → логотип ETN
-   * в левом нижнем углу → буфер обмена (новый канал записи изображения) →
-   * диалог сохранения PNG. Целиком на клиенте, без обращений к серверу.
-   */
-  async function takeScreenshot(): Promise<void> {
-    if (!canTakeScreenshot() || exportBusy) return;
-    exportBusy = true;
-    // Волна 21: перед снимком гасим транзиентные hover-слои — всплывашку и
-    // подсветку целей полосы записей и Ctrl-предпросмотр (в кадр не попадают).
-    diaryStrip.clearHover();
-    engine?.setExternalHover(null);
-    closeHoverPreview();
-    syncStrip();
-    syncAttrs();
-    try {
-      await runScreenshotExport({ isAlive: () => !destroyed });
-    } catch (err) {
-      if (!destroyed) notice(t('timelapse.export.saveFailed', errText(err)), 'error');
-    } finally {
-      exportBusy = false;
-      if (!destroyed) {
-        syncStrip();
-        syncAttrs();
-      }
-    }
-  }
-
   /** Старт записи ролика вместе со «Стартом» воспроизведения. */
   function startRecording(): boolean {
     if (recordingSession !== null) return true;
@@ -1931,13 +1809,6 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   function toggleRecord(): boolean {
     if (!canArmRecord()) return false;
     handleRecordToggle(!(recordingSession !== null || recordArmed));
-    return true;
-  }
-
-  /** Скриншот — делегат команды `timelapse.screenshot` (тот же путь, что кнопка). */
-  function screenshotCommand(): boolean {
-    if (!canTakeScreenshot()) return false;
-    void takeScreenshot();
     return true;
   }
 
@@ -2350,8 +2221,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     jumpToEdge: jumpEdge,
     canToggleRecord: canArmRecord,
     toggleRecord,
-    canScreenshot: canTakeScreenshot,
-    screenshot: screenshotCommand,
+    isExportActive: () => recordingSession !== null || exportBusy,
     settingsAvailable: () => store.state.networkId !== null,
     openSettings,
     canFit: canFitNetwork,

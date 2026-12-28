@@ -257,7 +257,7 @@ export function suggestExportFilename(
   extension: string,
   nowMs: number,
 ): string {
-  const base = kind === 'screenshot' ? 'etn-timelapse-screenshot' : 'etn-timelapse-video';
+  const base = kind === 'screenshot' ? 'etn-screenshot' : 'etn-timelapse-video';
   return `${base}-${localStamp(nowMs)}.${normalizeExportExtension(extension)}`;
 }
 

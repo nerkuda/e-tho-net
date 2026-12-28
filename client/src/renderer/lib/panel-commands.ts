@@ -63,12 +63,10 @@ import {
   fitTimelapseNetwork,
   jumpTimelapseToEdge,
   openTimelapseSettings,
-  takeTimelapseScreenshot,
   timelapseFitAvailable,
   timelapseJumpAvailable,
   timelapsePlaybackAvailable,
   timelapseRecordAvailable,
-  timelapseScreenshotAvailable,
   timelapseSettingsAvailable,
   toggleTimelapseHideInactive,
   toggleTimelapsePlayback,
@@ -370,13 +368,9 @@ export const PANEL_COMMAND_DEFS: readonly ActionDef[] = Object.freeze([
     ['Ctrl+Alt+V'],
     () => currentNetworkId() !== null && timelapseRecordAvailable(),
   ),
-  panelCommand(
-    'timelapse.screenshot',
-    'action.timelapse.screenshot',
-    'timelapse',
-    ['Ctrl+Alt+P'],
-    () => currentNetworkId() !== null && timelapseScreenshotAvailable(),
-  ),
+  // Волна 26: панельная команда `timelapse.screenshot` (Ctrl+Alt+P) удалена —
+  // снимок окна стал глобальной командой `app.screenshot` (Ctrl+F3, меню
+  // «Мыслесеть», палитра), решение заказчика c968a91b.
   panelCommand(
     'timelapse.settings',
     'action.timelapse.settings',
@@ -584,7 +578,6 @@ const PANEL_COMMAND_HANDLERS: Readonly<Record<string, () => boolean>> = Object.f
   'timelapse.jumpStart': () => jumpTimelapseToEdge('start'),
   'timelapse.jumpEnd': () => jumpTimelapseToEdge('end'),
   'timelapse.recordToggle': () => toggleTimelapseRecord(),
-  'timelapse.screenshot': () => takeTimelapseScreenshot(),
   'timelapse.settings': () => openTimelapseSettings(),
   'timelapse.fitNetwork': () => fitTimelapseNetwork(),
   'timelapse.toggleHideInactive': () => toggleTimelapseHideInactive(),

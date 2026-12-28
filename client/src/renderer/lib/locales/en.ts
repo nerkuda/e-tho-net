@@ -127,6 +127,8 @@ export const en = {
   'action.app.shortcutEditor': 'Keyboard shortcuts editor',
   /** Action name "open the command palette" (Ctrl+F1, project 1f6dd64f). */
   'action.app.commandPalette': 'Command palette',
+  /** Action name "take a window screenshot" (Ctrl+F3, wave 26). */
+  'action.app.screenshot': 'Take screenshot',
   /** Action name "configure the shortcut of the current action" (F2). */
   'action.palette.configureShortcut': 'Configure shortcut',
   /** Action name "zoom the canvas in". */
@@ -1184,6 +1186,8 @@ export const en = {
   'shortcutEditor.group.activity': 'Events',
   /** Timelapse group (wave 23, issue 909ebbf3). */
   'shortcutEditor.group.timelapse': 'Timelapse',
+  /** Application group (wave 26, task 9ad1ea8d). */
+  'shortcutEditor.group.app': 'Application',
   /** Group «editor commands» (требование 1a4dbd86, задача d4286655). */
   'shortcutEditor.group.editor': 'Editor commands',
   /** Подписи строк вкладок: «Tab N»; реестр и палитра остаются на «контейнере». */
@@ -1957,6 +1961,8 @@ export const en = {
   'netMenu.showEditor': 'Show thought editor',
   /** Скрыть показанный редактор мысли. */
   'netMenu.hideEditor': 'Hide thought editor',
+  /** Take a window screenshot (wave 26, task 9ad1ea8d). */
+  'netMenu.screenshot': 'Take screenshot',
 
   // -- Пользовательское меню (screens/workspace-menus.ts) ------------------
   /** Админ-панель (только для админа). */
@@ -3231,12 +3237,8 @@ export const en = {
   'timelapse.action.fitNetwork': 'Fit network',
   'timelapse.filter.failed': 'Failed to load the thought filter: %1',
   'timelapse.engine.unavailable': 'The timelapse engine failed to start.',
-  'timelapse.action.screenshot': 'Take screenshot',
   'timelapse.record.label': 'Record',
   'timelapse.record.toggle': 'Record video during playback',
-  'timelapse.export.copied': 'Screenshot copied to clipboard',
-  'timelapse.export.clipboardFailed': 'Could not copy the screenshot to clipboard',
-  'timelapse.export.captureFailed': 'Could not capture the timelapse screenshot',
   'timelapse.export.saveFailed': 'Could not save the file: %1',
   'timelapse.export.saved': 'File saved: %1',
   'timelapse.export.recordStartFailed': 'Could not start video recording',
@@ -3245,11 +3247,16 @@ export const en = {
   'action.timelapse.jumpStart': 'Jump to range start',
   'action.timelapse.jumpEnd': 'Jump to range end',
   'action.timelapse.recordToggle': 'Toggle video recording',
-  'action.timelapse.screenshot': 'Take timelapse screenshot',
   'action.timelapse.settings': 'Open timelapse settings',
   'action.timelapse.fitNetwork': 'Fit network to canvas',
   'action.timelapse.toggleHideInactive': 'Hide or show inactive thoughts',
   'action.timelapse.toggleShowDiary': 'Show or hide diary entries',
+  // Window screenshot — global command `app.screenshot` (wave 26, task 9ad1ea8d).
+  'screenshot.copied': 'Screenshot copied to clipboard',
+  'screenshot.clipboardFailed': 'Could not copy the screenshot to clipboard',
+  'screenshot.captureFailed': 'Could not capture the window screenshot',
+  'screenshot.saveFailed': 'Could not save the file: %1',
+  'screenshot.saved': 'File saved: %1',
 
   // ------------------------------------------------------------------------
   // Литералы экранов, панелей и меню (задача 3c9f23dc)

@@ -24,6 +24,7 @@ import { currentThoughtIdForView, initPanelCommands } from './lib/panel-commands
 import { errorDialog, hasOpenDialog } from './lib/dialog.js';
 import { flushLiveEdits } from './lib/field-exit.js';
 import { openShortcutEditor } from './lib/shortcut-editor.js';
+import { screenshotCommandAvailable, takeWindowScreenshot } from './lib/screenshot.js';
 import { errText, hasTextSelection } from './lib/dom.js';
 import { openResultFailure } from './lib/main-failure.js';
 import { describeConnectFailure } from './lib/connect-failure.js';
@@ -1630,6 +1631,21 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     class: 'navigation',
     defaultChords: ['Ctrl+F1'],
   },
+  // Скриншот окна (волна 26, задача 9ad1ea8d; решение заказчика 28.12.2026):
+  // умолчание Ctrl+F3 продолжает ряд глобальных F-клавиш (Ctrl+F1 палитра,
+  // Ctrl+F2 редактор сочетаний). Класс `navigation` — работает и при фокусе в
+  // поле ввода; доступно на любом экране и без открытой сети, пока не идёт
+  // снимок и таймлапс не пишет/не сохраняет ролик. Модальность — общее правило
+  // диспетчера (4cf6e0b3), своей проверки у действия нет.
+  {
+    id: 'app.screenshot',
+    titleKey: 'action.app.screenshot',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+F3'],
+    enabled: () => screenshotCommandAvailable(),
+  },
 ];
 
 /**
@@ -1844,6 +1860,10 @@ function globalKeyBindings(): KeyBindingDef[] {
       });
       return true;
     }),
+    // Ctrl+F3 — скриншот окна (волна 26, задача 9ad1ea8d): один вход для
+    // сочетания, палитры и меню «Мыслесеть» (`takeWindowScreenshot`). Доступность
+    // (single-flight и запись ролика) — `enabled` записи, модальность — диспетчер.
+    binding('app.screenshot', () => takeWindowScreenshot()),
     // Свободный ввод на карте (задача 06c04fd7, требование b2ac6837, ADR
     // eb39f13f): совпадение — предикат печатного нажатия, сочетания у действия
     // нет. Стоит последним: настоящие сочетания глобальных команд выигрывают у

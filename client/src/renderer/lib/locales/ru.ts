@@ -133,6 +133,8 @@ export const ru = {
   'action.app.shortcutEditor': 'Редактор сочетаний клавиш',
   /** Название действия «открыть палитру команд» (Ctrl+F1, ТП 1f6dd64f). */
   'action.app.commandPalette': 'Палитра команд',
+  /** Название действия «сделать скриншот окна» (Ctrl+F3, волна 26). */
+  'action.app.screenshot': 'Сделать скриншот',
   /** Название действия палитры «настроить сочетание текущего действия» (F2). */
   'action.palette.configureShortcut': 'Настроить сочетание',
   /** Название действия «увеличить масштаб холста». */
@@ -1194,6 +1196,8 @@ export const ru = {
   'shortcutEditor.group.activity': 'События',
   /** Группа «Таймлапс» (волна 23, ошибка 909ebbf3). */
   'shortcutEditor.group.timelapse': 'Таймлапс',
+  /** Группа «Приложение» (волна 26, задача 9ad1ea8d). */
+  'shortcutEditor.group.app': 'Приложение',
   /** Группа команд редактора мысли (требование 1a4dbd86, задача d4286655). */
   'shortcutEditor.group.editor': 'Команды редактора',
   /** Подписи строк вкладок: «Вкладка N»; реестр и палитра остаются на «контейнере». */
@@ -1982,6 +1986,8 @@ export const ru = {
   'netMenu.showEditor': 'Показать редактор мысли',
   /** Скрыть показанный редактор мысли. */
   'netMenu.hideEditor': 'Скрыть редактор мысли',
+  /** Сделать скриншот окна (волна 26, задача 9ad1ea8d). */
+  'netMenu.screenshot': 'Сделать скриншот',
 
   // -- Пользовательское меню (screens/workspace-menus.ts) ------------------
   /** Админ-панель (только для админа). */
@@ -3291,12 +3297,8 @@ export const ru = {
   'timelapse.action.fitNetwork': 'Вписать сеть',
   'timelapse.filter.failed': 'Не удалось получить отбор мыслей: %1',
   'timelapse.engine.unavailable': 'Не удалось запустить движок таймлапса.',
-  'timelapse.action.screenshot': 'Сделать скриншот',
   'timelapse.record.label': 'Запись',
   'timelapse.record.toggle': 'Записывать ролик при воспроизведении',
-  'timelapse.export.copied': 'Скриншот скопирован в буфер обмена',
-  'timelapse.export.clipboardFailed': 'Не удалось скопировать скриншот в буфер обмена',
-  'timelapse.export.captureFailed': 'Не удалось снять скриншот таймлапса',
   'timelapse.export.saveFailed': 'Не удалось сохранить файл: %1',
   'timelapse.export.saved': 'Файл сохранён: %1',
   'timelapse.export.recordStartFailed': 'Не удалось начать запись ролика',
@@ -3305,11 +3307,17 @@ export const ru = {
   'action.timelapse.jumpStart': 'Перейти к началу диапазона',
   'action.timelapse.jumpEnd': 'Перейти к концу диапазона',
   'action.timelapse.recordToggle': 'Переключить запись ролика',
-  'action.timelapse.screenshot': 'Сделать скриншот таймлапса',
   'action.timelapse.settings': 'Открыть настройки таймлапса',
   'action.timelapse.fitNetwork': 'Вписать сеть в холст',
   'action.timelapse.toggleHideInactive': 'Скрывать или показать неактуальные мысли',
   'action.timelapse.toggleShowDiary': 'Показывать или скрыть дневниковые записи',
+  // Скриншот окна — глобальная команда `app.screenshot` (волна 26, задача
+  // 9ad1ea8d): тексты нейтральные, без слова «таймлапс».
+  'screenshot.copied': 'Скриншот скопирован в буфер обмена',
+  'screenshot.clipboardFailed': 'Не удалось скопировать скриншот в буфер обмена',
+  'screenshot.captureFailed': 'Не удалось снять скриншот окна',
+  'screenshot.saveFailed': 'Не удалось сохранить файл: %1',
+  'screenshot.saved': 'Файл сохранён: %1',
 
   // ------------------------------------------------------------------------
   // Литералы экранов, панелей и меню (задача 3c9f23dc)

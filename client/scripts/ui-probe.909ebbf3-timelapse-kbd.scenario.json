@@ -1,6 +1,6 @@
 {
   "name": "909ebbf3-timelapse-kbd",
-  "description": "Волна 23 (ошибка 909ebbf3, требование a78dabe1): клавиатурная доступность вида «Таймлапс». Сид ui-probe.bf964f1d-timelapse-diary-seed.mjs: история с HOME-записью 15.08.2026 (начальный период — неделя с одним чипом) и сегодняшней записью на мысли стенда. Сценарий проверяет: панели F6 (тулбар → холст → отборы → лента → полоса) и выпадение скрытых панелей; вход в панели (строка поиска, фокус-стоп движка tabIndex=0, первый чип, ползунок); Ctrl+Shift+O — показать и войти в панель отборов; команды Ctrl+F1 (палитра: состав и доступность, исполнение тоггла через палитру) и сочетания Ctrl+Alt+* (старт/стоп, перемотка к границам, запись, скриншот, настройки, вписать, тогглы); нативные стрелки ползунка на элементном уровне и геометрия панельного уровня; чипы ленты — кнопки, Enter и Space открывают запись; фильтр-команды timelapse (палитра, filter.save, filter.saved). Язык-независим: подписи через словарь texts.",
+  "description": "Волна 23 (ошибка 909ebbf3, требование a78dabe1): клавиатурная доступность вида «Таймлапс». Сид ui-probe.bf964f1d-timelapse-diary-seed.mjs: история с HOME-записью 15.08.2026 (начальный период — неделя с одним чипом) и сегодняшней записью на мысли стенда. Сценарий проверяет: панели F6 (тулбар → холст → отборы → лента → полоса) и выпадение скрытых панелей; вход в панели (строка поиска, фокус-стоп движка tabIndex=0, первый чип, ползунок); Ctrl+Shift+O — показать и войти в панель отборов; команды Ctrl+F1 (палитра: состав и доступность — 12 команд поверхности таймлапса и глобальный `app.screenshot`, исполнение тоггла через палитру) и сочетания Ctrl+Alt+* (старт/стоп, перемотка к границам, запись, настройки, вписать, тогглы); волна 26 (задача 9ad1ea8d): скриншот — глобальная команда Ctrl+F3 (панельной `timelapse.screenshot` и кнопки в тулбаре нет), вызов со вида «Таймлапс» даёт снимок окна; нативные стрелки ползунка на элементном уровне и геометрия панельного уровня; чипы ленты — кнопки, Enter и Space открывают запись; фильтр-команды timelapse (палитра, filter.save, filter.saved). Язык-независим: подписи через словарь texts.",
   "timeout": 240000,
   "stand": {
     "stubMain": true,
@@ -188,13 +188,12 @@
     { "name": "close-settings", "key": "Escape" },
     { "name": "settings-closed", "waitFor": "document.querySelector('.dialog-timelapse-settings') === null", "timeout": 15000 },
 
-    { "name": "take-screenshot", "key": "p", "modifiers": ["ctrl", "alt"] },
+    { "name": "take-screenshot-chord", "key": "F3", "modifiers": ["ctrl"] },
     { "name": "screenshot-copied", "waitFor": "(document.querySelector('.sb-message')?.getAttribute('title') || '') === '{{text:copied}}'", "timeout": 30000 },
-    { "name": "screenshot-idle", "waitFor": "document.querySelector('.timelapse-view')?.dataset.timelapseExportBusy === 'false'", "timeout": 30000 },
     {
       "name": "screenshot-probe",
-      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const m = document.querySelector('.sb-message'); const shot = document.querySelector('.timelapse-screenshot-btn'); return { statusCopied: (m?.getAttribute('title') || '') === '{{text:copied}}', errorNotices: document.querySelectorAll('.notice').length, screenshotEnabled: shot !== null && shot.disabled === false, exportIdle: v?.dataset.timelapseExportBusy === 'false' }; })()",
-      "expect": { "statusCopied": true, "errorNotices": 0, "screenshotEnabled": true, "exportIdle": true }
+      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const m = document.querySelector('.sb-message'); const errors = [...document.querySelectorAll('.notice')].map((n) => (n.querySelector('.notice-text')?.textContent || '').trim()); return { statusCopied: (m?.getAttribute('title') || '') === '{{text:copied}}', errorNotices: errors.length, noScreenshotButton: document.querySelector('.timelapse-screenshot-btn') === null, exportIdle: v?.dataset.timelapseExportBusy === 'false' }; })()",
+      "expect": { "statusCopied": true, "errorNotices": 0, "noScreenshotButton": true, "exportIdle": true }
     },
     { "name": "screenshot-dialog-log", "fileLog": { "file": "{{dialogLog}}", "expect": [{ "kind": "showSaveDialog", "title": "{{text:saveScreenshotTitle}}", "filterNames": ["{{text:saveScreenshotFilter}}"] }] } },
 
@@ -239,8 +238,8 @@
     { "name": "palette-visible", "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null", "timeout": 15000 },
     {
       "name": "palette-commands",
-      "probe": "(() => { const rows = new Map([...document.querySelectorAll('.command-palette-row')].map((n) => [n.getAttribute('data-key'), n.dataset.available])); const need = ['timelapse.play', 'timelapse.jumpStart', 'timelapse.jumpEnd', 'timelapse.recordToggle', 'timelapse.screenshot', 'timelapse.settings', 'timelapse.fitNetwork', 'timelapse.toggleHideInactive', 'timelapse.toggleShowDiary', 'filter.apply', 'filter.clear', 'filter.save', 'filter.saved']; const missing = need.filter((id) => !rows.has('action:' + id)); const unavailable = need.filter((id) => rows.get('action:' + id) !== 'true'); return { missing, unavailable }; })()",
-      "expect": { "missing": [], "unavailable": [] }
+      "probe": "(() => { const rows = new Map([...document.querySelectorAll('.command-palette-row')].map((n) => [n.getAttribute('data-key'), n.dataset.available])); const need = ['app.screenshot', 'timelapse.play', 'timelapse.jumpStart', 'timelapse.jumpEnd', 'timelapse.recordToggle', 'timelapse.settings', 'timelapse.fitNetwork', 'timelapse.toggleHideInactive', 'timelapse.toggleShowDiary', 'filter.apply', 'filter.clear', 'filter.save', 'filter.saved']; const missing = need.filter((id) => !rows.has('action:' + id)); const unavailable = need.filter((id) => rows.get('action:' + id) !== 'true'); const removed = ['action:timelapse.screenshot'].filter((key) => rows.has(key)); return { missing, unavailable, removed }; })()",
+      "expect": { "missing": [], "unavailable": [], "removed": [] }
     },
     { "name": "palette-search-click", "click": ".command-palette-search" },
     { "name": "palette-query", "text": "{{text:toggleDiary}}" },

@@ -5,7 +5,7 @@
  * заказчика от 2026-11-28 по составу списка.
  *
  * Проверяем закрытый контракт библиотечного модуля `lib/shortcut-editor.ts`:
- *   • в диалоге 65 переназначаемых действий в 13 группах; стандартные
+ *   • в диалоге 65 переназначаемых действий в 14 группах; стандартные
  *     сочетания (буфер, F6/панельный уровень, Ctrl+W/Tab сетей, конвенции
  *     полей, механизмы диалогов/меню/полос/подсказок) и жесты (`gesture`) в
  *     список не попадают — состав задаёт таблица групп, а не весь реестр;
@@ -113,9 +113,11 @@ const {
 const { formatChord, chordLabelInternals } = await import('../src/renderer/lib/chord-label.js');
 
 /**
- * Состав редактора — 65 переназначаемых действий в 13 группах: 56 прежних
- * (52 до волны 23 плюс четыре команды вставки меню поля, ошибка d90a5e64) и
- * девять команд поверхности «Таймлапс» (волна 23, ошибка 909ebbf3).
+ * Состав редактора — 65 переназначаемых действий в 14 группах: 56 прежних
+ * (52 до волны 23 плюс четыре команды вставки меню поля, ошибка d90a5e64),
+ * восемь команд поверхности «Таймлапс» (волна 23, ошибка 909ebbf3; в волне 26
+ * `timelapse.screenshot` убрана — скриншот стал глобальной командой) и одна
+ * команда приложения «Сделать скриншот» (волна 26, задача 9ad1ea8d).
  * Таблица повторяет `EDITOR_GROUP_DEFS` модуля и служит независимым ожиданием:
  * id, ключи названий и наборы умолчаний совпадают с продакшн-реестром
  * (`app.ts`, `COMMENT_ACTION_DEFS`, `PUBLICATION_DOCUMENT_ACTION_DEFS`,
@@ -302,12 +304,17 @@ const EXPECTED_GROUPS: readonly FixtureGroup[] = [
       action('timelapse.jumpStart', 'action.timelapse.jumpStart', ['Ctrl+Alt+Home']),
       action('timelapse.jumpEnd', 'action.timelapse.jumpEnd', ['Ctrl+Alt+End']),
       action('timelapse.recordToggle', 'action.timelapse.recordToggle', ['Ctrl+Alt+V']),
-      action('timelapse.screenshot', 'action.timelapse.screenshot', ['Ctrl+Alt+P']),
       action('timelapse.settings', 'action.timelapse.settings', ['Ctrl+Alt+,']),
       action('timelapse.fitNetwork', 'action.timelapse.fitNetwork', ['Ctrl+Alt+F']),
       action('timelapse.toggleHideInactive', 'action.timelapse.toggleHideInactive', ['Ctrl+Alt+H']),
       action('timelapse.toggleShowDiary', 'action.timelapse.toggleShowDiary', ['Ctrl+Alt+D']),
     ],
+  },
+  // Волна 26 (задача 9ad1ea8d): группа приложения — снимок окна.
+  {
+    id: 'app-commands',
+    titleKey: 'shortcutEditor.group.app',
+    actions: [action('app.screenshot', 'action.app.screenshot', ['Ctrl+F3'])],
   },
 ];
 
@@ -766,7 +773,7 @@ beforeEach(() => {
 });
 
 describe('shortcut-editor: состав и группы (решение 2026-11-28)', () => {
-  it('65 переназначаемых действий в 13 группах, стандартные и жесты исключены', () => {
+  it('65 переназначаемых действий в 14 группах, стандартные и жесты исключены', () => {
     openShortcutEditor();
     const backdrop = editorBackdrop();
     const rows = rowsOf(backdrop);
@@ -783,7 +790,7 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
     assert.deepEqual(
       groups.map((group) => group.getAttribute('data-key')),
       EXPECTED_GROUPS.map((group) => `group:${group.id}`),
-      '13 групп в порядке решения',
+      '14 групп в порядке решения',
     );
     assert.deepEqual(
       groups.map((group) => groupTitleOf(group)),

@@ -1174,13 +1174,11 @@ const DIARY_SCREEN_CHECKS: readonly RequirementCheck[] = [
     reason:
       'пересборка полосы замечает смену полного имени записи (строка 2 всплывашки, волна 21)',
   },
-  {
-    name: 'волна 21: скриншот гасит hover-слои полосы и предпросмотр',
-    pattern:
-      /diaryStrip\.clearHover\(\);\s*engine\?\.setExternalHover\(null\);\s*closeHoverPreview\(\);/,
-    reason:
-      'перед снимком экрана всплывашка и подсветка целей полосы, Ctrl-предпросмотр гасятся — в кадр не попадают (волна 21)',
-  },
+  // Волна 26 (задача 9ad1ea8d): проверка «скриншот гасит hover-слои полосы и
+  // предпросмотр» снята вместе с кнопкой и панельной командой скриншота:
+  // снимок окна стал глобальной командой `app.screenshot`, сценарий которого
+  // живёт в `lib/screenshot.ts`, а решение заказчика (c968a91b) — снимать
+  // немодальные слои «как есть», ничего не скрывая.
 ];
 
 /**
@@ -2788,7 +2786,6 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
           'волна 21: подсветка целей чипа — внешняя подсветка движка',
           'волна 21: data-атрибуты панорамы, наведения и анимации',
           'волна 21: fullTitle в сравнении состава полосы',
-          'волна 21: скриншот гасит hover-слои полосы и предпросмотр',
         ],
       ),
   },
@@ -3832,7 +3829,7 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '0c05a70a4ff601e3';
+const SELF_SOURCE_SKELETON_HASH = '470740a8a6b3ff08';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: '6337efa6f0ff1076' },

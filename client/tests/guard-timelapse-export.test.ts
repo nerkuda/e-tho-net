@@ -25,13 +25,18 @@
  *  6. Композитор (`export-canvas.ts`), рекордер (`export-recorder.ts`) и
  *     движок (`engine.ts`) дают кадр ролика: логотип ETN, `captureStream(30)`,
  *     `MediaRecorder`, снимок `exportSnapshot` с облачками и полотном.
- *  7. Экран таймлапса собирает кнопку «Скриншот» фасадом `uiButton`, вызывает
- *     `etn.system.*` и
- *     `startTimelapseRecording`/`composeScreenshotWithLogo`, сбрасывает
- *     переключатель записи (`recordArmed`) и держит «Старт» на «сегодня»
- *     (310a577c). Ревизия 6 (B2): верхняя кнопка «Запись» с текстом убрана —
- *     переключатель записи с иконкой видеокамеры живёт у полосы времени
- *     (его разметку и стили держит сторож `guard-timelapse-time-strip`).
+ *  7. Экран таймлапса ведёт запись ролика (`startTimelapseRecording`),
+ *     сбрасывает переключатель записи (`recordArmed`) и держит «Старт» на
+ *     «сегодня» (310a577c). Ревизия 6 (B2): верхняя кнопка «Запись» с
+ *     текстом убрана — переключатель записи с иконкой видеокамеры живёт у
+ *     полосы времени (его разметку и стили держит сторож
+ *     `guard-timelapse-time-strip`). Волна 26 (задача 9ad1ea8d): кнопка
+ *     «Скриншот» и панельная команда `timelapse.screenshot` убраны, снимок
+ *     окна перенесён в `lib/screenshot.ts` — отдельная линия
+ *     `SCREENSHOT_EXPORT_CHECKS` (глобальная команда `app.screenshot`); экран
+ *     отдаёт наружу `timelapseExportActive` (`isExportActive`). Предзагрузка
+ *     логотипа ETN на монтировании (`ensureLogoLoaded`) держит логотип в
+ *     первом кадре ролика (блокер верификатора — предзагрузка возвращена).
  *  8. Ключи экспорта (кнопки, диалоги, уведомления, `mainFailure.invalidData`)
  *     есть во всех трёх словарях (`ru.ts`, `en.ts`, `zh.ts`).
  *
@@ -50,8 +55,8 @@
  * (`EXPORT_REQUIREMENT_CONSTANTS`, `EXPORT_OFFLINE_MODULES`, `IPC_CHANNELS`,
  * `CONTRACT_CHECKS`, `CLIPBOARD_WRITE_CHECKS`, `EXPORT_IO_CHECKS`,
  * `HANDLERS_EXPORT_CHECKS`, `CANVAS_CHECKS`, `RECORDER_CHECKS`,
- * `ENGINE_EXPORT_CHECKS`, `SCREEN_EXPORT_CHECKS`, `CSS_CHECKS`,
- * `EXPORT_LOCALE_FILES`, `EXPORT_LOCALE_KEYS`, `SELF_CHECK_BASELINE`)
+ * `ENGINE_EXPORT_CHECKS`, `SCREEN_EXPORT_CHECKS`, `SCREENSHOT_EXPORT_CHECKS`,
+ * `CSS_CHECKS`, `EXPORT_LOCALE_FILES`, `EXPORT_LOCALE_KEYS`, `SELF_CHECK_BASELINE`)
  * есть кейс «линия пуста — красный»; `assertNonEmptyLines` проверяет
  * непустоту всех линий отдельно. Позитивы-мета `GUARD_POSITIVE_CHECKS`
  * (таблица `GUARD_POSITIVE_BASELINE`) удерживают счётчик, цикл самопроверки,
@@ -495,9 +500,10 @@ const RECORDER_CHECKS: readonly RequirementCheck[] = [
     reason: 'битрейт берётся по качеству из настроек (65e4d452)',
   },
   {
-    name: 'ensureLogoLoaded',
-    pattern: /ensureLogoLoaded\(\)/,
-    reason: 'логотип готов к первому кадру ролика',
+    name: 'ensureLogoLoaded из общего растрового кэша',
+    pattern: /import \{ drawRecordingFrame, ensureLogoLoaded \} from '\.\/export-canvas\.js';/,
+    reason:
+      'рекордер стартует загрузку логотипа в общий кэш композитора; готовность к первому кадру обеспечивает предзагрузка на монтировании вида (SCREEN_EXPORT_CHECKS)',
   },
 ];
 
@@ -549,7 +555,7 @@ const ICON_RASTER_CHECKS: readonly RequirementCheck[] = [
   },
 ];
 
-/** Экран таймлапса: кнопка скриншота, запись ролика и сброс переключателя. */
+/** Экран таймлапса: запись ролика и сброс переключателя (без кнопки скриншота — волна 26). */
 const SCREEN_EXPORT_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'верхняя кнопка «Запись» убрана',
@@ -562,56 +568,15 @@ const SCREEN_EXPORT_CHECKS: readonly RequirementCheck[] = [
     reason: 'переключатель записи у полосы взводит запись до ближайшего «Старта» (ревизия 6)',
   },
   {
-    name: 'волна 24: кнопка «Скриншот» — иконочная кнопка камеры без текста',
-    pattern:
-      /const screenshotBtn = iconButton\(\{\s*icon: svgIcon\('camera'\),\s*title: t\('timelapse\.action\.screenshot'\),\s*role: 'secondary',\s*disabled: true,/,
+    name: 'волна 26: кнопка «Скриншот» и панельная команда убраны',
+    pattern: /^(?![\s\S]*timelapse-screenshot-btn)(?![\s\S]*timelapse\.action\.screenshot)/,
     reason:
-      'кнопка «Скриншот» — иконка фотоаппарата без текста, подпись только в подсказке/aria (волна 24, требование 44ab45ce)',
-  },
-  {
-    name: 'класс timelapse-screenshot-btn',
-    pattern: /screenshotBtn\.classList\.add\('timelapse-screenshot-btn'\)/,
-    reason: 'кнопка «Скриншот» носит класс timelapse-screenshot-btn (селектор стенда)',
-  },
-  {
-    name: 'ключ timelapse.action.screenshot',
-    pattern: /t\('timelapse\.action\.screenshot'\)/,
-    reason: 'подпись-подсказка кнопки — из словаря',
-  },
-  {
-    name: 'etn.system.capturePage',
-    pattern: /etn\.system\.capturePage\(\)/,
-    reason: 'скриншот — снимок страницы через новый канал',
-  },
-  {
-    name: 'composeScreenshotWithLogo',
-    pattern: /composeScreenshotWithLogo\(capture\.dataUrl\)/,
-    reason: 'в скриншот докладывается логотип ETN',
-  },
-  {
-    name: 'etn.system.writeClipboardImage',
-    pattern: /etn\.system\.writeClipboardImage\(dataUrl\)/,
-    reason: 'скриншот кладётся в буфер новым каналом записи изображения',
-  },
-  {
-    name: 'отказ без логотипа ETN',
-    pattern: /if \(composed === null\) \{\s*notifyError\(t\('timelapse\.export\.captureFailed'\)\);\s*return;\s*\}/,
-    reason: 'без логотипа ETN скриншот не копируется и не сохраняется (запрет ADR)',
-  },
-  {
-    name: 'порядок буфер → диалог',
-    pattern: /etn\.system\.writeClipboardImage\(dataUrl\)[\s\S]*etn\.system\.saveBinaryFile\(\{/,
-    reason: 'буфер обмена заполняется до диалога сохранения (81e1bff8)',
+      'волна 26 (задача 9ad1ea8d): кнопки «Скриншот» в панели таймлапса и ключа timelapse.action.screenshot больше нет — снимок окна стал глобальной командой',
   },
   {
     name: 'etn.system.saveBinaryFile',
     pattern: /etn\.system\.saveBinaryFile\(\{/,
     reason: 'файл экспорта сохраняется через showSaveDialog-контракт',
-  },
-  {
-    name: 'screenshotDialogLabels',
-    pattern: /labels: screenshotDialogLabels\(\)/,
-    reason: 'подписи диалога скриншота — из рендерера',
   },
   {
     name: 'videoDialogLabels',
@@ -634,6 +599,13 @@ const SCREEN_EXPORT_CHECKS: readonly RequirementCheck[] = [
     reason: 'включённый переключатель записи запускает запись с ближайшего «Старта»',
   },
   {
+    name: 'волна 26: предзагрузка логотипа на монтировании',
+    pattern:
+      /syncCurrentThought\(\);\s*\n(?:[ \t]*\/\/[^\n]*\n)*[ \t]*void ensureLogoLoaded\(\);\s*\n[ \t]*if \(engine\.available\) setTimelapsePlaybackDriver\(localDriver\);/,
+    reason:
+      'логотип ETN грузится заранее на монтировании вида — к первому кадру ролика растровый кэш готов (ADR 648922f3: ни одного кадра без логотипа; предзагрузка возвращена после потери в волне 26)',
+  },
+  {
     name: 'конец записи на остановке',
     pattern: /if \(recordingSession !== null\) void finishRecording\(true\);/,
     reason: 'запись завершается и предлагает сохранение при остановке/достижении «сегодня»',
@@ -644,20 +616,10 @@ const SCREEN_EXPORT_CHECKS: readonly RequirementCheck[] = [
     reason: 'переключатель записи сбрасывается в любом исходе (7579ae3e)',
   },
   {
-    name: 'имя файла скриншота',
-    pattern: /suggestExportFilename\('screenshot', 'png', dayClock\.nowMs\(\)\)/,
-    reason: 'имя PNG — с меткой времени (время — из общего источника «сегодня», задача 8c67e1ef)',
-  },
-  {
     name: 'имя файла ролика',
     pattern: /suggestExportFilename\('video', result\.extension, dayClock\.nowMs\(\)\)/,
     reason:
       'имя ролика — по фактическому расширению (mp4/webm); время — из общего источника «сегодня» (задача 8c67e1ef)',
-  },
-  {
-    name: 'предзагрузка логотипа',
-    pattern: /void ensureLogoLoaded\(\);/,
-    reason: 'логотип ETN грузится заранее',
   },
   {
     name: 'атрибуты стенда записи',
@@ -665,9 +627,86 @@ const SCREEN_EXPORT_CHECKS: readonly RequirementCheck[] = [
     reason: 'состояние записи доступно стенду',
   },
   {
-    name: 'атрибуты стенда скриншота',
-    pattern: /'data-timelapse-screenshot-disabled'/,
-    reason: 'доступность скриншота доступна стенду',
+    name: 'волна 26: атрибут стенда скриншота убран',
+    pattern: /^(?![\s\S]*data-timelapse-screenshot-disabled)/,
+    reason: 'доступность скриншота больше не относится к панели таймлапса — атрибут снят',
+  },
+  {
+    name: 'волна 26: isExportActive в рукоятке экрана',
+    pattern: /isExportActive: \(\) => recordingSession !== null \|\| exportBusy/,
+    reason: 'скриншот недоступен при записи ролика или её финализации/сохранении (волна 26)',
+  },
+  {
+    name: 'волна 26: timelapseExportActive экспортирована',
+    pattern: /export function timelapseExportActive\(\): boolean \{\s*return activeScreen\?\.isExportActive\(\) \?\? false;\s*\}/,
+    reason: 'состояние записи ролика читается глобальной командой скриншота (волна 26)',
+  },
+];
+
+/** Модуль снимка окна `lib/screenshot.ts` (волна 26, задача 9ad1ea8d). */
+const SCREENSHOT_EXPORT_CHECKS: readonly RequirementCheck[] = [
+  {
+    name: 'etn.system.capturePage',
+    pattern: /etn\.system\.capturePage\(\)/,
+    reason: 'скриншот — снимок страницы через новый канал',
+  },
+  {
+    name: 'composeScreenshotWithLogo',
+    pattern: /composeScreenshotWithLogo\(capture\.dataUrl\)/,
+    reason: 'в скриншот докладывается логотип ETN',
+  },
+  {
+    name: 'etn.system.writeClipboardImage',
+    pattern: /etn\.system\.writeClipboardImage\(dataUrl\)/,
+    reason: 'скриншот кладётся в буфер новым каналом записи изображения',
+  },
+  {
+    name: 'отказ без логотипа ETN',
+    pattern: /if \(composed === null\) \{\s*notifyError\(t\('screenshot\.captureFailed'\)\);\s*return;\s*\}/,
+    reason: 'без логотипа ETN скриншот не копируется и не сохраняется (запрет ADR)',
+  },
+  {
+    name: 'порядок буфер → диалог',
+    pattern: /etn\.system\.writeClipboardImage\(dataUrl\)[\s\S]*etn\.system\.saveBinaryFile\(\{/,
+    reason: 'буфер обмена заполняется до диалога сохранения (81e1bff8)',
+  },
+  {
+    name: 'etn.system.saveBinaryFile',
+    pattern: /etn\.system\.saveBinaryFile\(\{/,
+    reason: 'файл экспорта сохраняется через showSaveDialog-контракт',
+  },
+  {
+    name: 'screenshotDialogLabels',
+    pattern: /labels: screenshotDialogLabels\(\)/,
+    reason: 'подписи диалога скриншота — из рендерера',
+  },
+  {
+    name: 'имя файла скриншота',
+    pattern: /suggestExportFilename\('screenshot', 'png', dayClock\.nowMs\(\)\)/,
+    reason:
+      'имя PNG — etn-screenshot-* с меткой времени (время — из общего источника «сегодня», задача 8c67e1ef; волна 26)',
+  },
+  {
+    name: 'ключи уведомлений скриншота',
+    pattern:
+      /t\('screenshot\.captureFailed'\)[\s\S]*t\('screenshot\.copied'\)[\s\S]*t\('screenshot\.clipboardFailed'\)[\s\S]*t\('screenshot\.saveFailed'[\s\S]*t\('screenshot\.saved'/,
+    reason: 'нейтральные тексты ошибок и успеха без «таймлапса» — из словаря (волна 26)',
+  },
+  {
+    name: 'single-flight latch',
+    pattern: /let inFlight = false;[\s\S]*!inFlight && !timelapseExportActive\(\)/,
+    reason:
+      'пока снимок идёт — повторный вызов no-op; при записи ролика таймлапса команда недоступна (волна 26)',
+  },
+  {
+    name: 'экспорт takeWindowScreenshot',
+    pattern: /export function takeWindowScreenshot\(\): boolean \{/,
+    reason: 'синхронный запуск занимает latch до первого await (волна 26)',
+  },
+  {
+    name: 'timelapseExportActive из timelapse.ts',
+    pattern: /import \{ timelapseExportActive \} from '\.\.\/screens\/timelapse\/timelapse\.js';/,
+    reason: 'недоступность при записи ролика — по состоянию экрана таймлапса (волна 26)',
   },
 ];
 
@@ -688,23 +727,29 @@ const CSS_CHECKS: readonly RequirementCheck[] = [
 /** Словари, в которых обязаны быть ключи экспорта. */
 const EXPORT_LOCALE_FILES: readonly string[] = ['ru.ts', 'en.ts', 'zh.ts'];
 
-/** Ключи волны 5: экспорт таймлапса. */
+/**
+ * Ключи экспорта: ролик таймлапса (волна 5) и снимок окна (волна 26 —
+ * нейтральные `screenshot.*`, меню и редактор сочетаний).
+ */
 const EXPORT_LOCALE_KEYS: readonly string[] = [
   'mainFailure.invalidData',
   'dialog.saveScreenshot.title',
   'dialog.saveScreenshot.filter',
   'dialog.saveVideo.title',
   'dialog.saveVideo.filter',
-  'timelapse.action.screenshot',
   'timelapse.record.label',
   'timelapse.record.toggle',
-  'timelapse.export.copied',
-  'timelapse.export.clipboardFailed',
-  'timelapse.export.captureFailed',
   'timelapse.export.saveFailed',
   'timelapse.export.saved',
   'timelapse.export.recordStartFailed',
   'timelapse.export.recordFailed',
+  'screenshot.captureFailed',
+  'screenshot.copied',
+  'screenshot.clipboardFailed',
+  'screenshot.saveFailed',
+  'screenshot.saved',
+  'action.app.screenshot',
+  'netMenu.screenshot',
 ];
 
 // ---------------------------------------------------------------------------
@@ -887,6 +932,7 @@ function assertNonEmptyLines(): void {
   assert.ok(ENGINE_EXPORT_CHECKS.length > 0, 'линия ENGINE_EXPORT_CHECKS пуста');
   assert.ok(ICON_RASTER_CHECKS.length > 0, 'линия ICON_RASTER_CHECKS пуста');
   assert.ok(SCREEN_EXPORT_CHECKS.length > 0, 'линия SCREEN_EXPORT_CHECKS пуста');
+  assert.ok(SCREENSHOT_EXPORT_CHECKS.length > 0, 'линия SCREENSHOT_EXPORT_CHECKS пуста');
   assert.ok(CSS_CHECKS.length > 0, 'линия CSS_CHECKS пуста');
   assert.ok(EXPORT_LOCALE_FILES.length > 0, 'линия EXPORT_LOCALE_FILES пуста');
   assert.ok(EXPORT_LOCALE_KEYS.length > 0, 'линия EXPORT_LOCALE_KEYS пуста');
@@ -911,7 +957,7 @@ const FIXTURE_CHECKS: readonly RequirementCheck[] = [
   { name: 'ключ', pattern: /const KEY = 'ok';/, reason: 'ключ пропал' },
 ];
 
-const FIXTURE_LOCALE_CLEAN = "'timelapse.action.screenshot': 'x',";
+const FIXTURE_LOCALE_CLEAN = "'screenshot.copied': 'x',";
 
 /**
  * Таблица самопроверки: кейсы «должно краснить» и «должно быть чисто» на
@@ -1226,7 +1272,7 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
   {
     name: 'линии включения: assertNonEmptyLines проверяет все линии',
     pattern:
-      /function assertNonEmptyLines\(\): void \{[\s\S]*?EXPORT_REQUIREMENT_CONSTANTS\.length > 0[\s\S]*?EXPORT_OFFLINE_MODULES\.length > 0[\s\S]*?IPC_CHANNELS\.length > 0[\s\S]*?CONTRACT_CHECKS\.length > 0[\s\S]*?CLIPBOARD_WRITE_CHECKS\.length > 0[\s\S]*?EXPORT_IO_CHECKS\.length > 0[\s\S]*?HANDLERS_EXPORT_CHECKS\.length > 0[\s\S]*?CANVAS_CHECKS\.length > 0[\s\S]*?RECORDER_CHECKS\.length > 0[\s\S]*?ENGINE_EXPORT_CHECKS\.length > 0[\s\S]*?ICON_RASTER_CHECKS\.length > 0[\s\S]*?SCREEN_EXPORT_CHECKS\.length > 0[\s\S]*?CSS_CHECKS\.length > 0[\s\S]*?EXPORT_LOCALE_FILES\.length > 0[\s\S]*?EXPORT_LOCALE_KEYS\.length > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0/,
+      /function assertNonEmptyLines\(\): void \{[\s\S]*?EXPORT_REQUIREMENT_CONSTANTS\.length > 0[\s\S]*?EXPORT_OFFLINE_MODULES\.length > 0[\s\S]*?IPC_CHANNELS\.length > 0[\s\S]*?CONTRACT_CHECKS\.length > 0[\s\S]*?CLIPBOARD_WRITE_CHECKS\.length > 0[\s\S]*?EXPORT_IO_CHECKS\.length > 0[\s\S]*?HANDLERS_EXPORT_CHECKS\.length > 0[\s\S]*?CANVAS_CHECKS\.length > 0[\s\S]*?RECORDER_CHECKS\.length > 0[\s\S]*?ENGINE_EXPORT_CHECKS\.length > 0[\s\S]*?ICON_RASTER_CHECKS\.length > 0[\s\S]*?SCREEN_EXPORT_CHECKS\.length > 0[\s\S]*?SCREENSHOT_EXPORT_CHECKS\.length > 0[\s\S]*?CSS_CHECKS\.length > 0[\s\S]*?EXPORT_LOCALE_FILES\.length > 0[\s\S]*?EXPORT_LOCALE_KEYS\.length > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0/,
     reason: 'проверка непустоты линий включения ослаблена или снята',
   },
   {
@@ -1256,7 +1302,7 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
   {
     name: 'якорь: экран, композитор, рекордер и стили',
     pattern:
-      /it\(\s*'экран таймлапса: кнопка «Скриншот», тумблер записи, сохранение через etn\.system',\s*\(\)\s*=>\s*\{[\s\S]*?SCREEN_EXPORT_CHECKS[\s\S]*?CSS_CHECKS[\s\S]*?CANVAS_CHECKS[\s\S]*?RECORDER_CHECKS[\s\S]*?ENGINE_EXPORT_CHECKS[\s\S]*?ICON_RASTER_CHECKS/,
+      /it\(\s*'экран таймлапса: тумблер записи, снимок окна через etn\.system',\s*\(\)\s*=>\s*\{[\s\S]*?SCREEN_EXPORT_CHECKS[\s\S]*?SCREENSHOT_EXPORT_CHECKS[\s\S]*?CSS_CHECKS[\s\S]*?CANVAS_CHECKS[\s\S]*?RECORDER_CHECKS[\s\S]*?ENGINE_EXPORT_CHECKS[\s\S]*?ICON_RASTER_CHECKS/,
     reason: 'it проверки экрана, композитора, рекордера и стилей снят или его вызовы изменены',
   },
   {
@@ -1369,13 +1415,19 @@ describe('guard: экспорт таймлапса — скриншот и ро�
     );
   });
 
-  it('экран таймлапса: кнопка «Скриншот», тумблер записи, сохранение через etn.system', () => {
+  it('экран таймлапса: тумблер записи, снимок окна через etn.system', () => {
     const screen = directRead('renderer/screens/timelapse/timelapse.ts');
+    const screenshot = directRead('renderer/lib/screenshot.ts');
     const css = directRead('renderer/styles/screens/timelapse.css');
     assert.equal(
       source('renderer/screens/timelapse/timelapse.ts'),
       screen,
       'общее чтение timelapse.ts разошлось с прямым',
+    );
+    assert.equal(
+      source('renderer/lib/screenshot.ts'),
+      screenshot,
+      'общее чтение screenshot.ts разошлось с прямым',
     );
     assert.equal(
       source('renderer/styles/screens/timelapse.css'),
@@ -1384,6 +1436,10 @@ describe('guard: экспорт таймлапса — скриншот и ро�
     );
     assert.deepEqual(
       requirementCheckViolations(screen, SCREEN_EXPORT_CHECKS, 'SCREEN_EXPORT_CHECKS'),
+      [],
+    );
+    assert.deepEqual(
+      requirementCheckViolations(screenshot, SCREENSHOT_EXPORT_CHECKS, 'SCREENSHOT_EXPORT_CHECKS'),
       [],
     );
     assert.deepEqual(requirementCheckViolations(css, CSS_CHECKS, 'CSS_CHECKS'), []);
@@ -1485,12 +1541,12 @@ describe('guard: экспорт таймлапса — скриншот и ро�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'bdf50f66a20f43cd';
+const SELF_SOURCE_SKELETON_HASH = '0514136cf95b1f13';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'экспорт чист: без DOM, Electron и сервера; константы и форматы на месте', hash: '90cd960c644d0ba6' },
   { name: 'IPC экспорта: каналы в contract, preload и handlers, новые модули main', hash: '823ae7a2d1632a1f' },
-  { name: 'экран таймлапса: кнопка «Скриншот», тумблер записи, сохранение через etn.system', hash: 'f281a3200b32b2f5' },
+  { name: 'экран таймлапса: тумблер записи, снимок окна через etn.system', hash: '214eb11e92b0e181' },
   { name: 'словари: ключи экспорта во всех трёх локалях', hash: 'b6373e2457a7db79' },
   { name: 'самопроверка логики сторожа', hash: '291cbbfa1b97f813' },
   { name: 'линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', hash: 'e2bd1ca42f46e233' },
