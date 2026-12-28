@@ -1651,6 +1651,10 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   function applyNodeDetails(node: TimelapseNode, ref: ThoughtRef): void {
     node.title = ref.title;
     node.iconAttachmentId = ref.icon_attachment_id ?? null;
+    // Волна 25: название/начертание могли смениться — кэш метрик наполнения
+    // узла (fillKey/fill) сбрасывается, чтобы наполнение пересчиталось.
+    node.textCache.fillKey = '';
+    node.textCache.fill = null;
     try {
       const style = resolveCloudStyle(ref);
       const adapted = adaptThoughtColors({ fg: style.fg, bg: style.bg });
