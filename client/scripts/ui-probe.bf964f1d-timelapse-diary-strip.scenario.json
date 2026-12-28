@@ -191,7 +191,7 @@
     },
     {
       "name": "toggle-editor",
-      "eval": "(() => { const items = [...document.querySelectorAll('.menu > .menu-item')]; const last = items[items.length - 1]; if (!last) throw new Error('no-menu-items'); last.click(); return 'ok'; })()"
+      "eval": "(() => { const items = [...document.querySelectorAll('.menu > .menu-item')].filter((x) => x.dataset.actionId !== 'app.screenshot'); const last = items[items.length - 1]; if (!last) throw new Error('no-menu-items'); last.click(); return 'ok'; })()"
     },
     {
       "name": "editor-hidden",
@@ -836,7 +836,7 @@
     },
     {
       "name": "toggle-editor-2",
-      "eval": "(() => { const items = [...document.querySelectorAll('.menu > .menu-item')]; const last = items[items.length - 1]; if (!last) throw new Error('no-menu-items'); last.click(); return 'ok'; })()"
+      "eval": "(() => { const items = [...document.querySelectorAll('.menu > .menu-item')].filter((x) => x.dataset.actionId !== 'app.screenshot'); const last = items[items.length - 1]; if (!last) throw new Error('no-menu-items'); last.click(); return 'ok'; })()"
     },
     {
       "name": "editor-hidden-2",

@@ -920,4 +920,100 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     strip.destroy();
     assert.equal(strip.root.getAttribute('data-timelapse-dragging'), 'false');
   });
+
+  it('createTimeStrip: поле даты полосы — сегментная маска yyyy-MM-dd, Tab не ломает обход', () => {
+    const strip = createTimeStrip({ firstDayOfWeek: 1 });
+    const range = { startMs: at(2024, 3, 11), endMs: at(2024, 12, 31) };
+    strip.setState({ range, scale: 'day', positionMs: at(2024, 3, 13) });
+    const controls = strip.root.children[2] as unknown as ShimElement;
+    const dateRoot = controls.children[1] as unknown as ShimElement;
+    assert.equal(dateRoot.classList.contains('date-field'), true);
+    assert.equal(dateRoot.classList.contains('timestrip-date'), true);
+
+    // Маска: один фокус (input) + визуальный слой сегментов поверх него.
+    const dateInput = dateRoot.querySelector('.date-field-input') as unknown as ShimElement;
+    assert.ok(dateInput, 'ввод поля даты на месте');
+    const mask = dateRoot.querySelector('.date-field-mask') as unknown as ShimElement;
+    assert.ok(mask, 'обёртка маски есть в полосе');
+    assert.equal(mask.parent, dateRoot);
+    const overlay = mask.querySelector('.date-field-segments') as unknown as ShimElement;
+    assert.ok(overlay, 'слой сегментов есть в полосе');
+    assert.equal(overlay.getAttribute('aria-hidden'), 'true');
+    const segs = dateRoot.querySelectorAll('.date-field-segment');
+    assert.deepEqual(
+      segs.map((el) => el.getAttribute('data-segment')),
+      ['year', 'month', 'day'],
+      'порядок сегментов полосы — yyyy-MM-dd',
+    );
+    assert.equal(dateRoot.querySelectorAll('input').length, 1, 'фокус поля даты в полосе один');
+    assert.deepEqual(
+      segs.map((el) => el.textContent),
+      ['2024', '03', '13'],
+      'маска показывает дату позиции полосы',
+    );
+    const active = () =>
+      segs.find((el) => el.classList.contains('date-field-segment--active'))?.getAttribute('data-segment');
+    const key = (k: string, opts: { shiftKey?: boolean } = {}) => {
+      const ev = {
+        key: k,
+        shiftKey: opts.shiftKey === true,
+        prevented: false,
+        preventDefault: () => {
+          ev.prevented = true;
+        },
+      };
+      dateInput.fire('keydown', ev);
+      return ev.prevented;
+    };
+
+    // Фокус в поле → активен год; Tab внутри маски ведёт по сегментам,
+    // на краю НЕ гасится — фокус уходит к соседним контролам полосы/F6.
+    dateInput.focus();
+    assert.equal(active(), 'year');
+    assert.equal(key('Tab', { shiftKey: true }), false, 'Shift+Tab на первом сегменте не гасится');
+    assert.equal(key('Tab'), true, 'Tab ведёт к месяцу');
+    assert.equal(active(), 'month');
+    assert.equal(key('Tab'), true, 'Tab ведёт ко дню');
+    assert.equal(active(), 'day');
+    assert.equal(key('Tab'), false, 'Tab на последнем сегменте не гасится — фокус уходит по панели');
+
+    // Печать цифр заполняет сегменты и применяется к позиции полосы.
+    dateInput.focus();
+    for (const ch of '2024') key(ch);
+    assert.equal(active(), 'month', '4 цифры года — переход к месяцу');
+    for (const ch of '06') key(ch);
+    for (const ch of '15') key(ch);
+    assert.equal(dateInput.value, '2024-06-15');
+    dateInput.fire('change');
+    assert.equal(dateInput.value, '2024-06-15', 'валидная дата в полосе принята');
+    assert.deepEqual(
+      segs.map((el) => el.textContent),
+      ['2024', '06', '15'],
+      'сегменты показывают принятую дату',
+    );
+    assert.equal(
+      strip.root.getAttribute('data-timelapse-position'),
+      String(at(2024, 6, 15)),
+      'позиция полосы перешла на введённую дату',
+    );
+
+    // Частичный ввод откатывается к текущей дате полосы.
+    dateInput.focus();
+    for (const ch of '202') key(ch);
+    assert.equal(dateInput.value, '202-06-15');
+    dateInput.fire('blur');
+    assert.equal(dateInput.value, localDayOfMs(at(2024, 6, 15)), 'частичный черновик откатился');
+    assert.deepEqual(
+      segs.map((el) => el.textContent),
+      ['2024', '06', '15'],
+      'маска вернулась к дате позиции',
+    );
+
+    // Выключенная полоса гасит маску и блокирует ввод.
+    strip.setState({ range: null, scale: 'day', positionMs: null, disabled: true });
+    assert.equal(dateRoot.classList.contains('date-field--disabled'), true, 'маска приглушена вместе с полем');
+    assert.equal(dateInput.disabled, true);
+    assert.equal(key('1'), false, 'выключенное поле полосы не вводится');
+    strip.destroy();
+  });
 });
