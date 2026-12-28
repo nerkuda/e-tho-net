@@ -28,11 +28,12 @@
  *    валидаторы объявлены в `domain/history-date.ts`.
  *
  * Самопроверка: логика — чистые детекторы над текстами источников; таблица
- * `SELF_CHECK_CASES` даёт по одному «должно краснить» на каждое правило
- * (мутация чистого образца), а `SELF_CHECK_BASELINE` держит имена кейсов
- * двусторонне (снятый кейс и кейс вне линии — красный). Чистый образец обязан
- * проходить без нарушений. Якоря самопроверки — блок
- * `self-source-anchors` + `selfSourceAnchorSuite`.
+ * `SELF_CHECK_CASES` даёт по одному «должно краснить» на каждое правило и
+ * каждую ветвь детектора (включая ветки «не найден» и обе стороны составных
+ * подусловий; ожидается точный единственный перечень нарушений), а
+ * `SELF_CHECK_BASELINE` держит имена кейсов двусторонне (снятый кейс и кейс
+ * вне линии — красный). Чистый образец обязан проходить без нарушений. Якоря
+ * самопроверки — блок `self-source-anchors` + `selfSourceAnchorSuite`.
  *
  * Граница. Сторож статический: синтаксис и типы держит `typecheck`, поведение
  * живого обновления и серверного контракта — `metadata-dates-edit.test.ts`,
@@ -449,31 +450,103 @@ interface SelfCheckCase {
   mutate(sources: MetadataDatesSources): MetadataDatesSources;
 }
 
+const M_METADATA_FIELD = 'metadata: поле даты строится не фасадом fieldInput({ type: datetime-local, step: 1 })';
+const M_METADATA_DBLCLICK = 'metadata: двойной клик ставится не под условием datesEditable';
+const M_METADATA_CHECKS = 'metadata: нет клиентской проверки будущего/порядка дат';
+const M_METADATA_BINDINGS = 'metadata: Enter/Escape правки даты не через контекст клавиатуры реестра';
+const M_METADATATAB_BLOCK = 'metadataTab: блок строится без editableDates/onSaveDate';
+const M_EDITOR_SAVE = 'editor: saveEditorMetadataDates не идёт через saveThought/saveLink';
+const M_ROUTER_KEYS = 'router: thoughtUpdateKeys не инвалидирует состав отбора при ручной правке дат';
+const M_ROUTER_PATCH = 'router: патч кэша не достраивает *_ms дат';
+const M_APPLIER = 'applier: thought.updated/link.updated не достраивают *_ms дат';
+const M_TIMELAPSE_DATES = (branch: string): string =>
+  `timelapseLive: ${branch} не обрабатывает ручные created_at/updated_at`;
+const M_TIMELAPSE_RESYNC = (branch: string): string =>
+  `timelapseLive: ${branch} не требует ресинка при ручной правке дат`;
+const M_HISTORY_DATE = 'history-date: нет resolveMetadataDate/resolveMetadataDates/assertMetadataDatesOrder';
+const M_CONTRACTS_Z = 'contracts: z.object мысли/связи без created_at/updated_at';
+
 const SELF_CHECK_CASES: readonly SelfCheckCase[] = [
+  // --- 1. Блок «Метаданные» (metadata.ts) ---
+  {
+    name: 'metadata: createMetadataBlock не найден',
+    expect: 'metadata: createMetadataBlock не найден',
+    mutate: (s) => ({
+      ...s,
+      metadata: s.metadata.replace(/export function createMetadataBlock\([\s\S]*?\n\}\n/, ''),
+    }),
+  },
   {
     name: 'metadata: дата не через datetime-local',
-    expect: 'metadata:',
+    expect: M_METADATA_FIELD,
     mutate: (s) => ({
       ...s,
       metadata: s.metadata.replace("type: 'datetime-local'", "type: 'date'"),
     }),
   },
   {
+    name: 'metadata: поле даты без шага 1с',
+    expect: M_METADATA_FIELD,
+    mutate: (s) => ({ ...s, metadata: s.metadata.replace('step: 1,', 'step: 60,') }),
+  },
+  {
     name: 'metadata: двойной клик без условия editableDates',
-    expect: 'metadata:',
+    expect: M_METADATA_DBLCLICK,
     mutate: (s) => ({ ...s, metadata: s.metadata.replace('if (datesEditable) {', 'if (true) {') }),
   },
   {
+    name: 'metadata: двойной клик не слушает dblclick',
+    expect: M_METADATA_DBLCLICK,
+    mutate: (s) => ({
+      ...s,
+      metadata: s.metadata.replace("addEventListener('dblclick'", "addEventListener('click'"),
+    }),
+  },
+  {
+    name: 'metadata: нет клиентской проверки будущего',
+    expect: M_METADATA_CHECKS,
+    mutate: (s) => ({ ...s, metadata: s.metadata.replace('nextMs > Date.now()', 'false') }),
+  },
+  {
+    name: 'metadata: нет клиентской проверки порядка дат',
+    expect: M_METADATA_CHECKS,
+    mutate: (s) => ({ ...s, metadata: s.metadata.replace('nextMs < createdMs', 'false') }),
+  },
+  {
+    name: 'metadata: Enter/Escape без binding сохранения',
+    expect: M_METADATA_BINDINGS,
+    mutate: (s) => ({
+      ...s,
+      metadata: s.metadata.replace("binding('metadata.date.save'", "binding('metadata.date.saveX'"),
+    }),
+  },
+  {
+    name: 'metadata: Enter/Escape без binding отмены',
+    expect: M_METADATA_BINDINGS,
+    mutate: (s) => ({
+      ...s,
+      metadata: s.metadata.replace("binding('metadata.date.cancel'", "binding('metadata.date.cancelX'"),
+    }),
+  },
+  {
     name: 'metadata: локальный keydown-перехват',
-    expect: 'metadata:',
+    expect: 'metadata: локальный keydown-перехват запрещён (только контекст клавиатуры)',
     mutate: (s) => ({
       ...s,
       metadata: `${s.metadata}\nnode.addEventListener('keydown', () => {});\n`,
     }),
   },
   {
+    name: 'metadata: buildMetadataBlock не найден',
+    expect: 'metadata: buildMetadataBlock не найден',
+    mutate: (s) => ({
+      ...s,
+      metadata: s.metadata.replace(/export function buildMetadataBlock\([\s\S]*?\n\}\n/, ''),
+    }),
+  },
+  {
     name: 'metadata: диалоговый buildMetadataBlock включает правку',
-    expect: 'metadata:',
+    expect: 'metadata: buildMetadataBlock (диалоги) включает правку дат',
     mutate: (s) => ({
       ...s,
       metadata: s.metadata.replace(
@@ -483,29 +556,53 @@ const SELF_CHECK_CASES: readonly SelfCheckCase[] = [
     }),
   },
   {
-    name: 'metadata: нет клиентской проверки будущего',
-    expect: 'metadata:',
-    mutate: (s) => ({ ...s, metadata: s.metadata.replace('nextMs > Date.now()', 'false') }),
-  },
-  {
-    name: 'metadataTab: правка не включена',
-    expect: 'metadataTab:',
+    name: 'metadata: buildMetadataRows не найден',
+    expect: 'metadata: buildMetadataRows не найден',
     mutate: (s) => ({
       ...s,
-      metadataTab: s.metadataTab.replace('editableDates: true', 'editableDates: false'),
+      metadata: s.metadata.replace(/export function buildMetadataRows\([\s\S]*?\n\}\n/, ''),
     }),
   },
   {
-    name: 'metadataTab: нет сохранения через saveEditorMetadataDates',
-    expect: 'metadataTab:',
+    name: 'metadata: диалоговый buildMetadataRows включает правку',
+    expect: 'metadata: buildMetadataRows (диалоги) включает правку дат',
+    mutate: (s) => ({
+      ...s,
+      metadata: s.metadata.replace(
+        'return root;',
+        'return createMetadataBlock(fields, { editableDates: true });',
+      ),
+    }),
+  },
+
+  // --- 2. Вкладка «Метаданные» (metadata-tab.ts) ---
+  {
+    name: 'metadataTab: saveEditorMetadataDates не импортируется из editor',
+    expect: 'metadataTab: saveEditorMetadataDates не импортируется из editor',
     mutate: (s) => ({
       ...s,
       metadataTab: s.metadataTab.replace('saveEditorMetadataDates', 'otherSave'),
     }),
   },
   {
+    name: 'metadataTab: правка не включена',
+    expect: M_METADATATAB_BLOCK,
+    mutate: (s) => ({
+      ...s,
+      metadataTab: s.metadataTab.replace('editableDates: true', 'editableDates: false'),
+    }),
+  },
+  {
+    name: 'metadataTab: блок без onSaveDate',
+    expect: M_METADATATAB_BLOCK,
+    mutate: (s) => ({
+      ...s,
+      metadataTab: s.metadataTab.replace('onSaveDate:', 'onSave:'),
+    }),
+  },
+  {
     name: 'metadataTab: дата не раскладывается в created_at/updated_at',
-    expect: 'metadataTab:',
+    expect: 'metadataTab: дата не раскладывается в created_at/updated_at',
     mutate: (s) => ({
       ...s,
       metadataTab: s.metadataTab.replace(
@@ -514,57 +611,155 @@ const SELF_CHECK_CASES: readonly SelfCheckCase[] = [
       ),
     }),
   },
+
+  // --- 3. Редактор (editor.ts) ---
+  {
+    name: 'editor: applyRealtimeToEditorTarget не найден',
+    expect: 'editor: applyRealtimeToEditorTarget не найден',
+    mutate: (s) => ({
+      ...s,
+      editor: s.editor.replace(/function applyRealtimeToEditorTarget\([\s\S]*?\n\}\n/, ''),
+    }),
+  },
   {
     name: 'editor: live-обновление без дат связи',
-    expect: 'editor:',
+    expect: 'editor: live-обновление открытой мысли/связи не достраивает *_ms дат',
     mutate: (s) => ({
       ...s,
       editor: s.editor.replace('...dateChangeStamps(evt.data.changes), ', ''),
     }),
   },
   {
-    name: 'editor: saveEditorMetadataDates идёт мимо saveThought/saveLink',
-    expect: 'editor:',
+    name: 'editor: saveEditorMetadataDates не найдена',
+    expect: 'editor: saveEditorMetadataDates не найдена',
+    mutate: (s) => ({
+      ...s,
+      editor: s.editor.replace(/export async function saveEditorMetadataDates\([\s\S]*?\n\}\n/, ''),
+    }),
+  },
+  {
+    name: 'editor: saveEditorMetadataDates идёт мимо saveThought',
+    expect: M_EDITOR_SAVE,
     mutate: (s) => ({
       ...s,
       editor: s.editor.replace('return saveThought(patch);', 'return false;'),
     }),
   },
   {
+    name: 'editor: saveEditorMetadataDates идёт мимо saveLink',
+    expect: M_EDITOR_SAVE,
+    mutate: (s) => ({
+      ...s,
+      editor: s.editor.replace('return saveLink(ctx.link, patch);', 'return false;'),
+    }),
+  },
+
+  // --- 4. Live-слой (router, applier, timelapse) ---
+  {
+    name: 'router: patch не найдена',
+    expect: 'router: patch не найдена',
+    mutate: (s) => ({
+      ...s,
+      router: s.router.replace(/function patch\([\s\S]*?\n\}\n/, ''),
+    }),
+  },
+  {
     name: 'router: патч кэша без штампов дат',
-    expect: 'router:',
+    expect: M_ROUTER_PATCH,
     mutate: (s) => ({ ...s, router: s.router.replace('dateChangeStamps(base)', '{}') }),
   },
   {
-    name: 'router: состав отбора не инвалидируется по датам',
-    expect: 'router:',
+    name: 'router: патч кэша без ...stamps',
+    expect: M_ROUTER_PATCH,
+    mutate: (s) => ({ ...s, router: s.router.replace('{ ...stamps, ...base }', '{ ...base }') }),
+  },
+  {
+    name: 'router: thoughtUpdateKeys не найдена',
+    expect: 'router: thoughtUpdateKeys не найдена',
+    mutate: (s) => ({
+      ...s,
+      router: s.router.replace(/export function thoughtUpdateKeys\([\s\S]*?\n\}\n/, ''),
+    }),
+  },
+  {
+    name: 'router: состав отбора не инвалидируется по updated_at',
+    expect: M_ROUTER_KEYS,
     mutate: (s) => ({
       ...s,
       router: s.router.replace(" || changes['updated_at'] !== undefined", ''),
     }),
   },
   {
-    name: 'applier: связь без штампов дат',
-    expect: 'applier:',
+    name: 'router: состав отбора не инвалидируется по created_at',
+    expect: M_ROUTER_KEYS,
     mutate: (s) => ({
       ...s,
-      applier: s.applier.replace('const l = { ...current, ...dateChangeStamps(event.data.changes), ...event.data.changes };', 'const l = { ...current };'),
+      router: s.router.replace("changes['created_at'] !== undefined || ", ''),
     }),
   },
   {
-    name: 'timelapseLive: мысль без ресинка по датам',
-    expect: 'timelapseLive:',
+    name: 'applier: мысль без штампов дат',
+    expect: M_APPLIER,
     mutate: (s) => ({
       ...s,
-      timelapseLive: s.timelapseLive.replace(
-        'const resync = changes.parent_id !== undefined || manualCreated || manualUpdated;',
-        'const resync = changes.parent_id !== undefined;',
+      applier: s.applier.replace(
+        'const t = { ...current, ...dateChangeStamps(event.data.changes), ...event.data.changes };',
+        'const t = { ...current };',
       ),
     }),
   },
   {
-    name: 'timelapseLive: связь не обрабатывает ручной created_at',
-    expect: 'timelapseLive:',
+    name: 'applier: связь без штампов дат',
+    expect: M_APPLIER,
+    mutate: (s) => ({
+      ...s,
+      applier: s.applier.replace(
+        'const l = { ...current, ...dateChangeStamps(event.data.changes), ...event.data.changes };',
+        'const l = { ...current };',
+      ),
+    }),
+  },
+  {
+    name: 'timelapseLive: ветка thought.updated не найдена',
+    expect: 'timelapseLive: ветка thought.updated не найдена',
+    mutate: (s) => ({
+      ...s,
+      timelapseLive: s.timelapseLive.replace("case 'thought.updated':", "case 'thought.renamed':"),
+    }),
+  },
+  {
+    name: 'timelapseLive: ветка link.updated не найдена',
+    expect: 'timelapseLive: ветка link.updated не найдена',
+    mutate: (s) => ({
+      ...s,
+      timelapseLive: s.timelapseLive.replace("case 'link.updated':", "case 'link.renamed':"),
+    }),
+  },
+  {
+    name: 'timelapseLive: thought.updated без created_at',
+    expect: M_TIMELAPSE_DATES('thought.updated'),
+    mutate: (s) => ({
+      ...s,
+      timelapseLive: s.timelapseLive.replace(
+        "  case 'thought.updated': {\n    const manualCreated = changes.created_at !== undefined;",
+        "  case 'thought.updated': {\n    const manualCreated = false;",
+      ),
+    }),
+  },
+  {
+    name: 'timelapseLive: thought.updated без updated_at',
+    expect: M_TIMELAPSE_DATES('thought.updated'),
+    mutate: (s) => ({
+      ...s,
+      timelapseLive: s.timelapseLive.replace(
+        "  case 'thought.updated': {\n    const manualCreated = changes.created_at !== undefined;\n    const manualUpdated = changes.updated_at !== undefined;",
+        "  case 'thought.updated': {\n    const manualCreated = changes.created_at !== undefined;\n    const manualUpdated = false;",
+      ),
+    }),
+  },
+  {
+    name: 'timelapseLive: link.updated без created_at',
+    expect: M_TIMELAPSE_DATES('link.updated'),
     mutate: (s) => ({
       ...s,
       timelapseLive: s.timelapseLive.replace(
@@ -574,64 +769,264 @@ const SELF_CHECK_CASES: readonly SelfCheckCase[] = [
     }),
   },
   {
-    name: 'shared: DTO мысли без дат',
-    expect: 'shared:',
+    name: 'timelapseLive: link.updated без updated_at',
+    expect: M_TIMELAPSE_DATES('link.updated'),
+    mutate: (s) => ({
+      ...s,
+      timelapseLive: s.timelapseLive.replace(
+        "  case 'link.updated': {\n    const manualCreated = changes.created_at !== undefined;\n    const manualUpdated = changes.updated_at !== undefined;",
+        "  case 'link.updated': {\n    const manualCreated = changes.created_at !== undefined;\n    const manualUpdated = false;",
+      ),
+    }),
+  },
+  {
+    name: 'timelapseLive: thought.updated ресинк без manualCreated',
+    expect: M_TIMELAPSE_RESYNC('thought.updated'),
+    mutate: (s) => ({
+      ...s,
+      timelapseLive: s.timelapseLive.replace(
+        'const resync = changes.parent_id !== undefined || manualCreated || manualUpdated;',
+        'const resync = changes.parent_id !== undefined || manualUpdated;',
+      ),
+    }),
+  },
+  {
+    name: 'timelapseLive: thought.updated ресинк без manualUpdated',
+    expect: M_TIMELAPSE_RESYNC('thought.updated'),
+    mutate: (s) => ({
+      ...s,
+      timelapseLive: s.timelapseLive.replace(
+        'const resync = changes.parent_id !== undefined || manualCreated || manualUpdated;',
+        'const resync = changes.parent_id !== undefined || manualCreated;',
+      ),
+    }),
+  },
+  {
+    name: 'timelapseLive: link.updated ресинк без manualCreated',
+    expect: M_TIMELAPSE_RESYNC('link.updated'),
+    mutate: (s) => ({
+      ...s,
+      timelapseLive: s.timelapseLive.replace(
+        'const resync = changes.source_id !== undefined || manualCreated || manualUpdated;',
+        'const resync = changes.source_id !== undefined || manualUpdated;',
+      ),
+    }),
+  },
+  {
+    name: 'timelapseLive: link.updated ресинк без manualUpdated',
+    expect: M_TIMELAPSE_RESYNC('link.updated'),
+    mutate: (s) => ({
+      ...s,
+      timelapseLive: s.timelapseLive.replace(
+        'const resync = changes.source_id !== undefined || manualCreated || manualUpdated;',
+        'const resync = changes.source_id !== undefined || manualCreated;',
+      ),
+    }),
+  },
+
+  // --- 5. Общие типы, история, маршруты, сервисы, контракты ---
+  {
+    name: 'shared: DTO мысли без created_at',
+    expect: 'shared: ThoughtUpdateInput без created_at/updated_at',
+    mutate: (s) => ({
+      ...s,
+      sharedThought: s.sharedThought.replace('  created_at?: string;\n', ''),
+    }),
+  },
+  {
+    name: 'shared: DTO мысли без updated_at',
+    expect: 'shared: ThoughtUpdateInput без created_at/updated_at',
     mutate: (s) => ({
       ...s,
       sharedThought: s.sharedThought.replace('  updated_at?: string;\n', ''),
     }),
   },
   {
+    name: 'shared: DTO связи без created_at',
+    expect: 'shared: LinkUpdateInput без created_at/updated_at',
+    mutate: (s) => ({
+      ...s,
+      sharedLink: s.sharedLink.replace('created_at?: string;', 'created_at?: number;'),
+    }),
+  },
+  {
+    name: 'shared: DTO связи без updated_at',
+    expect: 'shared: LinkUpdateInput без created_at/updated_at',
+    mutate: (s) => ({
+      ...s,
+      sharedLink: s.sharedLink.replace('updated_at?: string;', 'updated_at?: number;'),
+    }),
+  },
+  {
+    name: 'history-date: нет resolveMetadataDate',
+    expect: M_HISTORY_DATE,
+    mutate: (s) => ({
+      ...s,
+      historyDate: s.historyDate.replace(
+        'export function resolveMetadataDate(',
+        'function internalMetadataDate(',
+      ),
+    }),
+  },
+  {
+    name: 'history-date: нет resolveMetadataDates',
+    expect: M_HISTORY_DATE,
+    mutate: (s) => ({
+      ...s,
+      historyDate: s.historyDate.replace(
+        'export function resolveMetadataDates(',
+        'function internalMetadataDates(',
+      ),
+    }),
+  },
+  {
     name: 'history-date: нет валидатора порядка дат',
-    expect: 'history-date:',
+    expect: M_HISTORY_DATE,
     mutate: (s) => ({
       ...s,
       historyDate: s.historyDate.replace('export function assertMetadataDatesOrder', 'function helper'),
     }),
   },
   {
-    name: 'routes/thoughts: дата обходит resolveMetadataDate',
-    expect: 'routes/thoughts:',
+    name: 'routes/thoughts: дата создания обходит resolveMetadataDate',
+    expect: 'routes/thoughts: даты не проходят resolveMetadataDate',
     mutate: (s) => ({
       ...s,
-      thoughtRoute: s.thoughtRoute.replace("resolveMetadataDate(out.updated_at, 'updated_at')", 'out.updated_at'),
+      thoughtRoute: s.thoughtRoute.replace(
+        "resolveMetadataDate(out.created_at, 'created_at')",
+        'out.created_at',
+      ),
     }),
   },
   {
-    name: 'routes/links: дата обходит resolveMetadataDate',
-    expect: 'routes/links:',
+    name: 'routes/thoughts: дата изменения обходит resolveMetadataDate',
+    expect: 'routes/thoughts: даты не проходят resolveMetadataDate',
     mutate: (s) => ({
       ...s,
-      linkRoute: s.linkRoute.replace("resolveMetadataDate(input.created_at, 'created_at')", 'input.created_at'),
+      thoughtRoute: s.thoughtRoute.replace(
+        "resolveMetadataDate(out.updated_at, 'updated_at')",
+        'out.updated_at',
+      ),
+    }),
+  },
+  {
+    name: 'routes/links: дата создания обходит resolveMetadataDate',
+    expect: 'routes/links: даты не проходят resolveMetadataDate',
+    mutate: (s) => ({
+      ...s,
+      linkRoute: s.linkRoute.replace(
+        "resolveMetadataDate(input.created_at, 'created_at')",
+        'input.created_at',
+      ),
+    }),
+  },
+  {
+    name: 'routes/links: дата изменения обходит resolveMetadataDate',
+    expect: 'routes/links: даты не проходят resolveMetadataDate',
+    mutate: (s) => ({
+      ...s,
+      linkRoute: s.linkRoute.replace(
+        "resolveMetadataDate(input.updated_at, 'updated_at')",
+        'input.updated_at',
+      ),
+    }),
+  },
+  {
+    name: 'thought-service: нет resolveMetadataDates',
+    expect: 'thought-service: ручные даты не валидируются/не применяются',
+    mutate: (s) => ({
+      ...s,
+      thoughtService: s.thoughtService.replace('resolveMetadataDates(changes)', '{}'),
     }),
   },
   {
     name: 'thought-service: нет проверки порядка дат',
-    expect: 'thought-service:',
+    expect: 'thought-service: ручные даты не валидируются/не применяются',
     mutate: (s) => ({
       ...s,
-      thoughtService: s.thoughtService.replace('assertMetadataDatesOrder(metadataDates, current.created_at);', ''),
+      thoughtService: s.thoughtService.replace(
+        'assertMetadataDatesOrder(metadataDates, current.created_at);',
+        '',
+      ),
     }),
   },
   {
     name: 'link-service: нет ручных дат',
-    expect: 'link-service:',
+    expect: 'link-service: ручные даты не валидируются/не применяются',
     mutate: (s) => ({
       ...s,
       linkService: s.linkService.replace('resolveMetadataDates(changes)', '{}'),
     }),
   },
   {
-    name: 'contracts: z.object связи без дат',
-    expect: 'contracts:',
+    name: 'link-service: нет проверки порядка дат',
+    expect: 'link-service: ручные даты не валидируются/не применяются',
     mutate: (s) => ({
       ...s,
-      contracts: s.contracts.replace('created_at: z.string().optional(),\nupdated_at: z.string().optional(),\n', ''),
+      linkService: s.linkService.replace(
+        'assertMetadataDatesOrder(metadataDates, current.created_at);',
+        '',
+      ),
     }),
   },
   {
-    name: 'contracts: карта связи не прокидывает даты',
-    expect: 'contracts:',
+    name: 'contracts: z.object без created_at',
+    expect: M_CONTRACTS_Z,
+    mutate: (s) => ({
+      ...s,
+      contracts: s.contracts.replace(
+        'created_at: z.string().optional(),',
+        'created_at: z.number().optional(),',
+      ),
+    }),
+  },
+  {
+    name: 'contracts: z.object без updated_at',
+    expect: M_CONTRACTS_Z,
+    mutate: (s) => ({
+      ...s,
+      contracts: s.contracts.replace(
+        'updated_at: z.string().optional(),',
+        'updated_at: z.number().optional(),',
+      ),
+    }),
+  },
+  {
+    name: 'contracts: z.object связи без дат',
+    expect: M_CONTRACTS_Z,
+    mutate: (s) => ({
+      ...s,
+      contracts: s.contracts.replace(
+        'created_at: z.string().optional(),\nupdated_at: z.string().optional(),\n',
+        '',
+      ),
+    }),
+  },
+  {
+    name: 'contracts: карта мысли не прокидывает created_at',
+    expect: 'contracts: карта RestThoughtUpdateBody не прокидывает даты',
+    mutate: (s) => ({
+      ...s,
+      contracts: s.contracts.replace(
+        "created_at: { from: { kind: 'body' } },",
+        "created_at: { from: { kind: 'query' } },",
+      ),
+    }),
+  },
+  {
+    name: 'contracts: карта мысли не прокидывает updated_at',
+    expect: 'contracts: карта RestThoughtUpdateBody не прокидывает даты',
+    mutate: (s) => ({
+      ...s,
+      contracts: s.contracts.replace(
+        "updated_at: { from: { kind: 'body' } },",
+        "updated_at: { from: { kind: 'query' } },",
+      ),
+    }),
+  },
+  {
+    name: 'contracts: карта связи не прокидывает created_at',
+    expect: 'contracts: карта RestLinkPatch не прокидывает даты',
     mutate: (s) => ({
       ...s,
       contracts: s.contracts.replace(
@@ -640,32 +1035,83 @@ const SELF_CHECK_CASES: readonly SelfCheckCase[] = [
       ),
     }),
   },
+  {
+    name: 'contracts: карта связи не прокидывает updated_at',
+    expect: 'contracts: карта RestLinkPatch не прокидывает даты',
+    mutate: (s) => ({
+      ...s,
+      contracts: s.contracts.replace(
+        "updated_at: { from: { kind: 'body' }, t: z.string().optional() },",
+        '',
+      ),
+    }),
+  },
 ];
 
 const SELF_CHECK_BASELINE: readonly string[] = [
+  'metadata: createMetadataBlock не найден',
   'metadata: дата не через datetime-local',
+  'metadata: поле даты без шага 1с',
   'metadata: двойной клик без условия editableDates',
-  'metadata: локальный keydown-перехват',
-  'metadata: диалоговый buildMetadataBlock включает правку',
+  'metadata: двойной клик не слушает dblclick',
   'metadata: нет клиентской проверки будущего',
+  'metadata: нет клиентской проверки порядка дат',
+  'metadata: Enter/Escape без binding сохранения',
+  'metadata: Enter/Escape без binding отмены',
+  'metadata: локальный keydown-перехват',
+  'metadata: buildMetadataBlock не найден',
+  'metadata: диалоговый buildMetadataBlock включает правку',
+  'metadata: buildMetadataRows не найден',
+  'metadata: диалоговый buildMetadataRows включает правку',
+  'metadataTab: saveEditorMetadataDates не импортируется из editor',
   'metadataTab: правка не включена',
-  'metadataTab: нет сохранения через saveEditorMetadataDates',
+  'metadataTab: блок без onSaveDate',
   'metadataTab: дата не раскладывается в created_at/updated_at',
+  'editor: applyRealtimeToEditorTarget не найден',
   'editor: live-обновление без дат связи',
-  'editor: saveEditorMetadataDates идёт мимо saveThought/saveLink',
+  'editor: saveEditorMetadataDates не найдена',
+  'editor: saveEditorMetadataDates идёт мимо saveThought',
+  'editor: saveEditorMetadataDates идёт мимо saveLink',
+  'router: patch не найдена',
   'router: патч кэша без штампов дат',
-  'router: состав отбора не инвалидируется по датам',
+  'router: патч кэша без ...stamps',
+  'router: thoughtUpdateKeys не найдена',
+  'router: состав отбора не инвалидируется по updated_at',
+  'router: состав отбора не инвалидируется по created_at',
+  'applier: мысль без штампов дат',
   'applier: связь без штампов дат',
-  'timelapseLive: мысль без ресинка по датам',
-  'timelapseLive: связь не обрабатывает ручной created_at',
-  'shared: DTO мысли без дат',
+  'timelapseLive: ветка thought.updated не найдена',
+  'timelapseLive: ветка link.updated не найдена',
+  'timelapseLive: thought.updated без created_at',
+  'timelapseLive: thought.updated без updated_at',
+  'timelapseLive: link.updated без created_at',
+  'timelapseLive: link.updated без updated_at',
+  'timelapseLive: thought.updated ресинк без manualCreated',
+  'timelapseLive: thought.updated ресинк без manualUpdated',
+  'timelapseLive: link.updated ресинк без manualCreated',
+  'timelapseLive: link.updated ресинк без manualUpdated',
+  'shared: DTO мысли без created_at',
+  'shared: DTO мысли без updated_at',
+  'shared: DTO связи без created_at',
+  'shared: DTO связи без updated_at',
+  'history-date: нет resolveMetadataDate',
+  'history-date: нет resolveMetadataDates',
   'history-date: нет валидатора порядка дат',
-  'routes/thoughts: дата обходит resolveMetadataDate',
-  'routes/links: дата обходит resolveMetadataDate',
+  'routes/thoughts: дата создания обходит resolveMetadataDate',
+  'routes/thoughts: дата изменения обходит resolveMetadataDate',
+  'routes/links: дата создания обходит resolveMetadataDate',
+  'routes/links: дата изменения обходит resolveMetadataDate',
+  'thought-service: нет resolveMetadataDates',
   'thought-service: нет проверки порядка дат',
   'link-service: нет ручных дат',
+  'link-service: нет проверки порядка дат',
+  'contracts: z.object без created_at',
+  'contracts: z.object без updated_at',
   'contracts: z.object связи без дат',
-  'contracts: карта связи не прокидывает даты',
+  'contracts: карта мысли не прокидывает created_at',
+  'contracts: карта мысли не прокидывает updated_at',
+  'contracts: карта связи не прокидывает created_at',
+  'contracts: карта связи не прокидывает updated_at',
 ];
 
 describe('сторож: ручная правка дат метаданных (волна 24б, a1b2ea26)', () => {
@@ -682,8 +1128,9 @@ describe('сторож: ручная правка дат метаданных (�
   it('самопроверка: каждая поломка образца краснит свой детектор', () => {
     for (const probe of SELF_CHECK_CASES) {
       const found = metadataDatesEditViolations(probe.mutate(cleanSources()));
-      assert.ok(
-        found.some((line) => line.startsWith(probe.expect)),
+      assert.deepEqual(
+        found,
+        [probe.expect],
         `кейс «${probe.name}» не покраснел ожидаемым «${probe.expect}»: ${found.join(' | ') || 'пусто'}`,
       );
     }
@@ -705,11 +1152,11 @@ describe('сторож: ручная правка дат метаданных (�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '5c6bd45cf3ae1527';
+const SELF_SOURCE_SKELETON_HASH = 'a9d84f2035e10184';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'исходники репозитория исполняют правило без нарушений', hash: 'e2362b9cc856282f' },
   { name: 'самопроверка: чистый образец проходит без нарушений', hash: '0afa3114e4f4cec9' },
-  { name: 'самопроверка: каждая поломка образца краснит свой детектор', hash: '1d3ab9f763573e4d' },
+  { name: 'самопроверка: каждая поломка образца краснит свой детектор', hash: 'a9b76e9bb9715415' },
   { name: 'линия имён кейсов самопроверки совпадает с таблицей (двусторонняя)', hash: 'aca6303e3e0f3189' },
 ];
 /* self-source-anchors:end */
