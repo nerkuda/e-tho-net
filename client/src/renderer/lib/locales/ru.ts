@@ -287,6 +287,7 @@ export const ru = {
   'action.scope.attachment-picker': 'Выбор вложения',
   'action.scope.attachments': 'Панель вложений',
   'action.scope.chrono-title': 'Заголовок записи хроники',
+  'action.scope.metadata-date': 'Дата метаданных',
   'action.scope.comment-search': 'Поиск в комментарии',
   'action.scope.entity-chip': 'Чип сущности',
   'action.scope.filter-form': 'Поле отбора',
@@ -342,6 +343,8 @@ export const ru = {
   'action.attachment.rename.cancel': 'Отмена',
   'action.chronoTitle.enter': 'Подтвердить',
   'action.chronoTitle.cancel': 'Отмена',
+  'action.metadata.date.save': 'Сохранить дату',
+  'action.metadata.date.cancel': 'Отменить правку даты',
   'action.comment.searchNext': 'Следующее совпадение',
   'action.comment.searchPrevious': 'Предыдущее совпадение',
   'action.comment.searchClose': 'Закрыть поиск',
@@ -4387,6 +4390,9 @@ export const ru = {
   'metadata.copyIdBuferObmena': 'Скопировать ID в буфер обмена',
   'metadata.idSkopirovan': 'ID скопирован.',
   'metadata.edit': '(правка: %1)',
+  'metadata.dateEditHint': 'Двойной клик — изменить дату',
+  'metadata.dateNotFuture': 'Дата не может быть в будущем.',
+  'metadata.dateEarlierThanCreated': 'Дата изменения не может быть раньше даты создания.',
 
   // -- calendar ----------------------------------------------------------
   'calendar.pn': 'Пн',

@@ -9,6 +9,10 @@
  *  - имя последнего редактора;
  *  - дата изменения (по `updated_at_ms`, секунды).
  *
+ * Даты создания и изменения в редакторе мысли и связи редактируются (волна
+ * 24б, ошибка a1b2ea26, требование 233d7c63): двойной клик → поле с
+ * календарём; в диалогах типов/свойств блок остаётся только для чтения.
+ *
  * For a not-yet-persisted entity (`ownerId` is null on the stub card) the id
  * field shows «будет присвоен при сохранении». For links the same shape is
  * used — link DTO also carries `created_by/updated_by/created_at_ms/
@@ -31,6 +35,7 @@ import {
 import {
   registerTabContent,
   registerTabRetarget,
+  saveEditorMetadataDates,
   type EditorContext,
   type TabPaneLifecycle,
 } from './editor.js';
@@ -74,6 +79,9 @@ function fieldsOf(ctx: EditorContext): MetadataFields | null {
 /** Mutable slot behind one built `.metadata-tab` root (survives retargets). */
 interface MetadataPaneSlot {
   handle: MetadataBlockHandle | null;
+  /** Владелец, для которого открыт блок: страховка от гонки перенацеливания. */
+  ownerType: EditorContext['ownerType'];
+  ownerId: string;
 }
 
 /** Live slots keyed by the `.metadata-tab` root node. */
@@ -92,7 +100,11 @@ export function registerMetadataTab(): void {
 function buildMetadataTab(ctx: EditorContext, lifecycle?: TabPaneLifecycle): HTMLElement {
   const root = document.createElement('div');
   root.className = 'metadata-tab';
-  const slot: MetadataPaneSlot = { handle: null };
+  const slot: MetadataPaneSlot = {
+    handle: null,
+    ownerType: ctx.ownerType,
+    ownerId: ctx.ownerId,
+  };
   paneSlots.set(root, slot);
   lifecycle?.onDispose(() => {
     slot.handle?.dispose();
@@ -114,6 +126,8 @@ function renderMetadataContent(
   slot: MetadataPaneSlot,
   ctx: EditorContext,
 ): void {
+  slot.ownerType = ctx.ownerType;
+  slot.ownerId = ctx.ownerId;
   const fields = fieldsOf(ctx);
   if (fields === null) {
     slot.handle?.dispose();
@@ -136,7 +150,17 @@ function renderMetadataContent(
     return;
   }
   while (root.firstChild !== null) root.removeChild(root.firstChild);
-  const handle = createMetadataBlock(fields);
+  // Даты редактируются только в редакторе мысли/связи (волна 24б, ошибка
+  // a1b2ea26): сохранение идёт штатным путём шапки редактора.
+  const handle = createMetadataBlock(fields, {
+    editableDates: true,
+    onSaveDate: (field, iso) =>
+      saveEditorMetadataDates(
+        slot.ownerType,
+        slot.ownerId,
+        field === 'created_at' ? { created_at: iso } : { updated_at: iso },
+      ),
+  });
   slot.handle = handle;
   root.append(handle.root);
 }
@@ -157,7 +181,7 @@ function retargetMetadataTab(pane: HTMLElement, ctx: EditorContext): void {
   }
   let slot = paneSlots.get(root);
   if (slot === undefined) {
-    slot = { handle: null };
+    slot = { handle: null, ownerType: ctx.ownerType, ownerId: ctx.ownerId };
     paneSlots.set(root, slot);
   }
   renderMetadataContent(root, slot, ctx);

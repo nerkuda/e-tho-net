@@ -45,6 +45,7 @@
 import {
   EtnError,
   UI_STATE_KEY,
+  dateChangeStamps,
   type AnyRealtimeEvent,
   type Link,
   type LinkUpdateInput,
@@ -3962,10 +3963,14 @@ function applyRealtimeToEditorTarget(evt: AnyRealtimeEvent): void {
     if (snapshot === undefined) return;
     if (snapshot.version >= evt.data.version) return;
     const { parent_id: _parentId, ...fields } = evt.data.changes;
+    // Ручная правка дат (волна 24б, ошибка a1b2ea26): событие несёт ISO
+    // `created_at`/`updated_at` в `changes` — достраиваем миллисекундные
+    // штампы, иначе вкладка «Метаданные» взяла бы старые `*_ms` снимка.
+    const dateStamps = dateChangeStamps(fields);
     // Поля авторства приходят в событии рядом с `changes` (сервер 0.17.3+,
     // ошибка 046cd76a); у старого сервера их нет — прежнее поведение.
     const updated: Thought = withAuthorship(
-      { ...snapshot, ...fields, version: evt.data.version },
+      { ...snapshot, ...dateStamps, ...fields, version: evt.data.version },
       authorshipPatchOf(evt.data),
     );
     store.update({
@@ -3980,7 +3985,12 @@ function applyRealtimeToEditorTarget(evt: AnyRealtimeEvent): void {
     if (target.kind !== 'link' || target.id !== evt.data.id) return;
     if (target.link.version >= evt.data.version) return;
     const updated: Link = withAuthorship(
-      { ...target.link, ...evt.data.changes, version: evt.data.version },
+      {
+        ...target.link,
+        ...dateChangeStamps(evt.data.changes),
+        ...evt.data.changes,
+        version: evt.data.version,
+      },
       authorshipPatchOf(evt.data),
     );
     store.update({ editorTarget: { kind: 'link', id: target.id, link: updated } });
@@ -4080,6 +4090,26 @@ async function saveLink(link: Link, patch: LinkUpdateInput): Promise<boolean> {
   } finally {
     if (endpointsChanging) endLinkRepoint(link.id, ok);
   }
+}
+
+/**
+ * Сохраняет ручные даты метаданных открытой сущности (волна 24б, ошибка
+ * a1b2ea26, требование 233d7c63): правка «Даты создания»/«Даты изменения» с
+ * вкладки «Метаданные» идёт тем же путём, что и поля шапки редактора
+ * (валидация формата и порядка — на сервере, уведомление об отказе — там же).
+ * `ownerType`/`ownerId` страхуют от гонки перенацеливания: вкладка помнит
+ * владельца, для которого открыта. Успех — `true`.
+ */
+export async function saveEditorMetadataDates(
+  ownerType: 'thought' | 'link',
+  ownerId: string,
+  patch: Pick<ThoughtUpdateInput, 'created_at' | 'updated_at'>,
+): Promise<boolean> {
+  const ctx = currentEditorContext();
+  if (ctx === null || ctx.ownerType !== ownerType || ctx.ownerId !== ownerId) return false;
+  if (ownerType === 'thought') return saveThought(patch);
+  if (ctx.link === null) return false;
+  return saveLink(ctx.link, patch);
 }
 
 // ---------------------------------------------------------------------------
