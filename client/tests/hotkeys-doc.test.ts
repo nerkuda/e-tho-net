@@ -205,14 +205,19 @@ describe('hotkeys-doc: полнота реестра', () => {
     // (Ctrl+F3, меню «Мыслесеть») — действий и сочетаний столько же:
     // 344 действия, 340 строк, 56 областей, 40 глобальных, 304 локальных,
     // сочетаний 334, без сочетаний 6, жестов 4.
-    assert.equal(model.coverage.actions, 344);
-    assert.equal(model.coverage.rows, 340);
+    // Волна 24б (ошибка a1b2ea26, требование 233d7c63): редактируемые даты
+    // метаданных мысли/связи — +2 локальных действия в новой области
+    // `metadata-date`: `metadata.date.save` (Enter-варианты) и
+    // `metadata.date.cancel` (Esc) — 346 действий, 342 строки, 57 областей,
+    // 40 глобальных, 306 локальных, сочетаний 336, без сочетаний 6, жестов 4.
+    assert.equal(model.coverage.actions, 346);
+    assert.equal(model.coverage.rows, 342);
     assert.equal(model.coverage.merged, 4);
-    assert.equal(model.coverage.scopes, 56);
+    assert.equal(model.coverage.scopes, 57);
     assert.equal(model.coverage.global, 40);
-    assert.equal(model.coverage.local, 304);
+    assert.equal(model.coverage.local, 306);
     assert.equal(model.coverage.gestures, 4);
-    assert.equal(model.coverage.withChords, 334);
+    assert.equal(model.coverage.withChords, 336);
 
     const rows = rowsById(model);
     for (const action of visible) {
