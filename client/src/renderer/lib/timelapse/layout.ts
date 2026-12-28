@@ -8,6 +8,11 @@
  * зависимость длины пружин от зума отменена заказчиком 24.12.2026; ревизия 4,
  * 24.12.2026 — кегль 12 и иконка 18 внутри детального облачка фиксированы в
  * экранных px (`cloudFillMetrics`), текст переносится по ширине/высоте облачка;
+ * волна 25, 28.12.2026 (ошибка 56637a57) — наполнение облачка пропорционально
+ * облачку: левая ¼ ширины — зона иконки, иконка 0.4 высоты, паддинги
+ * пропорциональны высоте, кегль надписи 12…64 растёт, пока полный текст
+ * влезает в зону надписи; экранная толщина связи ограничена половиной высоты
+ * меньшего облачка на концах (`linkScreenWidthPx`);
  * ревизия 5, 24.12.2026 — вес = размер виден: ширина `40 + степень·14` (кап 220),
  * высота 0.5 ширины (Москва-10 ≈ 180×90, Аптека-3 ≈ 82×41), размеры и физика —
  * штатная симуляция драга без lerp-вмешательства (буст пружин перетаскиваемой
@@ -26,9 +31,13 @@
  *    (`40 + floor(degree / 5) * 20`, кап 220), высота 0.5 ширины (не меньше 22) —
  *    на любом масштабе экранный размер пропорционален весу мысли, подсвеченная
  *    мысль +25 % (851c65e6); форма — скруглённый силуэт со
- *    скруглением = половина высоты (`cloudCornerRadius`); кегль 12, иконка 18,
- *    паддинги 8/2/1 и зазор 4 детального наполнения — фиксированные экранные
- *    px чипа, не зависят от зума (`cloudFillMetrics`, ревизия 4, 7a6e7cdd);
+ *    скруглением = половина высоты (`cloudCornerRadius`); наполнение
+ *    детального облачка пропорционально экранным размерам (`cloudFillMetrics`,
+ *    волна 25): зона иконки — левая ¼ ширины, иконка — 0.4 высоты, паддинги
+ *    пропорциональны высоте, кегль надписи 12…64 по влезанию полного текста;
+ *  - экранная толщина связи (`linkScreenWidthPx`, волна 25): минимум из
+ *    толщины по свойствам связи и половины высоты меньшего облачка на концах,
+ *    не ниже 1 CSS px — линия не толще облачка на близком плане;
  *  - два профиля детализации по зуму с плавным переходом (`cloudDetailFactor`):
  *    мини-облачко (без иконки/текста внутри, имя сверху) до 48 CSS px ширины,
  *    обычное облачко (иконка + текст внутри) от 112 CSS px;
@@ -59,6 +68,7 @@
  *    (только реально огромные сети — десятки тысяч мыслей, ревизия 3).
  */
 
+import { wrapTitleLines } from './export.js';
 import { DAY_MS } from './time-strip.js';
 
 /** Базовая ширина облачка в графовых единицах (мысль без связей, ревизия 5). */
@@ -106,28 +116,39 @@ export const CLOUD_CHIP_FONT = 12;
 export const CLOUD_MIN_HEIGHT = CLOUD_CHIP_HEIGHT;
 
 /**
- * Кегль текста внутри детального облачка на экране, CSS px: фиксирован, не
- * масштабируется зумом (ревизия 4, 24.12.2026; как у чипа панели закреплённых).
+ * Базовый (минимальный) кегль надписи внутри детального облачка на экране,
+ * CSS px (волна 25: 12 — минимум/база, растёт до {@link CLOUD_FONT_MAX_PX},
+ * пока полный текст влезает в зону надписи; как у чипа панели закреплённых).
  */
 export const CLOUD_FONT_PX = CLOUD_CHIP_FONT;
 
 /**
- * Сторона квадрата иконки внутри детального облачка на экране, CSS px:
- * фиксирована, не масштабируется зумом (ревизия 4, 24.12.2026).
+ * Доля ширины облачка под зону иконки (волна 25): левая четверть облачка —
+ * зона иконки, остальные ¾ — зона надписи.
  */
-export const CLOUD_ICON_PX = CLOUD_CHIP_ICON;
+export const CLOUD_ICON_ZONE_RATIO = 0.25;
 
-/** Левый паддинг детального облачка на экране, CSS px (как у чипа панели). */
-export const CLOUD_PAD_LEFT_PX = CLOUD_CHIP_PAD_LEFT;
+/**
+ * Отношение стороны квадрата иконки к экранной высоте облачка (волна 25):
+ * иконка пропорциональна облачку и масштабируется вместе с ним (без капа;
+ * «мыло» растров на экстремальном зуме принято заказчиком).
+ */
+export const CLOUD_ICON_HEIGHT_RATIO = 0.4;
 
-/** Правый паддинг детального облачка на экране, CSS px (как у чипа панели). */
-export const CLOUD_PAD_RIGHT_PX = CLOUD_CHIP_PAD_RIGHT;
+/**
+ * Предельный кегль надписи детального облачка на экране, CSS px (волна 25):
+ * короткое имя упирается в кап 64, даже если облачко продолжает расти.
+ */
+export const CLOUD_FONT_MAX_PX = 64;
 
-/** Вертикальный паддинг детального облачка на экране, CSS px (как у чипа панели). */
-export const CLOUD_PAD_Y_PX = CLOUD_CHIP_PAD_Y;
+/** Шаг сетки кеглей надписи, CSS px (волна 25): 12, 14, 16 … 64 — квантование 2 px. */
+export const CLOUD_FONT_STEP_PX = 2;
 
-/** Зазор иконка ↔ текст детального облачка на экране, CSS px (как у чипа панели). */
-export const CLOUD_GAP_PX = CLOUD_CHIP_GAP;
+/** Вертикальный паддинг зоны надписи — доля экранной высоты (волна 25: 1/22). */
+export const CLOUD_TEXT_PAD_Y_RATIO = 1 / 22;
+
+/** Правый паддинг зоны надписи — доля экранной высоты (волна 25: 2/22). */
+export const CLOUD_TEXT_PAD_RIGHT_RATIO = 2 / 22;
 
 /** Высота строки текста детального облачка относительно кегля (1.25). */
 export const CLOUD_LINE_HEIGHT_RATIO = 1.25;
@@ -1048,47 +1069,182 @@ export function cloudSilhouetteInView(
   );
 }
 
-/** Метрики детального наполнения облачка на экране (CSS px, не зависят от зума). */
-export interface CloudFillMetrics {
-  /** Кегль текста внутри — фиксированный экранный 12 px (ревизия 4). */
-  fontPx: number;
-  /** Сторона квадрата иконки — фиксированная экранная 18 px (ревизия 4). */
-  iconSize: number;
-  padLeft: number;
-  padRight: number;
-  padTop: number;
-  gap: number;
-  /** Высота строки текста (кегль × 1.25). */
-  lineHeight: number;
-  /** Сколько строк помещается по высоте облачка на экране (≥ 1). */
-  maxLines: number;
-  /** Доступная ширина текста, CSS px. */
-  maxTextWidth: number;
-  /** Левый край текста относительно центра облачка, CSS px. */
-  textLeft: number;
+/** Измеритель текста надписи облачка: ширина строки при кегле `fontPx`, CSS px. */
+export type CloudTextMeasure = (text: string, fontPx: number) => number;
+
+/** Начертание надписи облачка (влияет на меру текста, волна 25). */
+export interface CloudFillStyle {
+  bold?: boolean;
+  italic?: boolean;
 }
 
 /**
- * Метрики наполнения детального облачка по его экранному размеру (ревизия 4,
- * 24.12.2026): кегль 12 px, иконка 18 px, паддинги/зазор — фиксированные
- * экранные px, не масштабируются зумом (как имя сверху мини-облачка 11 px).
- * Текст переносится по ширине облачка на экране, строк — сколько помещается по
- * высоте: при большом зуме в том же облачке видно больше строк/символов.
+ * Метрики детального наполнения облачка на экране (CSS px, волна 25): зона
+ * иконки — левая ¼ ширины, иконка пропорциональна высоте (0.4h), зона надписи —
+ * остальные ¾ с паддингами от высоты; кегль подобран по влезанию полного текста
+ * (сетка 12…64 шагом 2). Геометрия и кегль — одна функция для экрана, подсветки,
+ * экспорта и `probe()`.
  */
-export function cloudFillMetrics(screenWidth: number, screenHeight: number): CloudFillMetrics {
+export interface CloudFillMetrics {
+  /** Экранная ширина облачка, CSS px (нормализована: нечисло/≤0 → 0). */
+  w: number;
+  /** Экранная высота облачка, CSS px (нормализована: нечисло/≤0 → 0). */
+  h: number;
+  /** Ширина зоны иконки (левая ¼ ширины облачка), CSS px. */
+  iconZoneWidth: number;
+  /** Сторона квадрата иконки (0.4 экранной высоты облачка), CSS px. */
+  iconSize: number;
+  /** Центр иконки по X относительно центра облачка, CSS px. */
+  iconCenterX: number;
+  /** Левый край иконки относительно левого края облачка, CSS px. */
+  iconLeft: number;
+  /** Вертикальный паддинг зоны надписи, CSS px (≥ 1). */
+  padTop: number;
+  /** Правый паддинг зоны надписи, CSS px (≥ 1). */
+  padRight: number;
+  /** Левый край текста относительно центра облачка, CSS px. */
+  textLeft: number;
+  /** Доступная ширина текста, CSS px (0.75w − padRight, ≥ 0). */
+  maxTextWidth: number;
+  /** Кегль надписи из сетки 12…64 шаг 2 (минимум/база — 12). */
+  fontPx: number;
+  /** Высота строки текста при подобранном кегле (кегль × 1.25). */
+  lineHeight: number;
+  /** Сколько строк помещается по высоте облачка при подобранном кегле (≥ 1). */
+  maxLines: number;
+  /** Строки надписи (перенос по словам/символам; при невлизании — с многоточием). */
+  lines: string[];
+  /** Полный текст не влез даже при 12 px — показан текущий перенос с многоточием. */
+  truncated: boolean;
+}
+
+/**
+ * Метрики наполнения детального облачка по его экранному размеру (волна 25,
+ * ошибка 56637a57): зона иконки — левая ¼ ширины (`CLOUD_ICON_ZONE_RATIO`),
+ * иконка — 0.4 экранной высоты (`CLOUD_ICON_HEIGHT_RATIO`, без капа, «мыло»
+ * растров принято заказчиком), паддинги пропорциональны высоте (1/22 и 2/22,
+ * минимум 1 px), зона надписи — остальные ¾ ширины.
+ *
+ * Кегль надписи (минимум 12, кап 64, шаг 2): пока полный текст (нормализация
+ * пробелов, перенос по словам и длинным словам по символам) не влезает в
+ * `≤ maxLines(f)` строк зоны надписи — кегль 12; когда влезает при 12 —
+ * максимальный кегль сетки 12..64 (бинарный поиск, монотонно), при котором
+ * полный текст ещё влезает. Длинное имя, не помещающееся при 12, — 12 px +
+ * текущий перенос с многоточием (`truncated = true`). Пустое название или нет
+ * измерителя — 12 px и пустые строки; геометрия считается всегда.
+ */
+export function cloudFillMetrics(
+  screenWidth: number,
+  screenHeight: number,
+  title = '',
+  measure: CloudTextMeasure | null = null,
+  style: CloudFillStyle = {},
+): CloudFillMetrics {
+  void style;
   const w = Number.isFinite(screenWidth) && screenWidth > 0 ? screenWidth : 0;
   const h = Number.isFinite(screenHeight) && screenHeight > 0 ? screenHeight : 0;
-  const fontPx = CLOUD_FONT_PX;
-  const iconSize = CLOUD_ICON_PX;
-  const padLeft = CLOUD_PAD_LEFT_PX;
-  const padRight = CLOUD_PAD_RIGHT_PX;
-  const padTop = CLOUD_PAD_Y_PX;
-  const gap = CLOUD_GAP_PX;
-  const lineHeight = Math.max(1, Math.round(fontPx * CLOUD_LINE_HEIGHT_RATIO));
-  const maxLines = Math.max(1, Math.floor(Math.max(0, h - padTop * 2) / lineHeight));
-  const maxTextWidth = Math.max(0, w - padLeft - iconSize - gap - padRight);
-  const textLeft = -w / 2 + padLeft + iconSize + gap;
-  return { fontPx, iconSize, padLeft, padRight, padTop, gap, lineHeight, maxLines, maxTextWidth, textLeft };
+  const iconZoneWidth = w * CLOUD_ICON_ZONE_RATIO;
+  const iconSize = h * CLOUD_ICON_HEIGHT_RATIO;
+  const iconCenterX = -w / 2 + iconZoneWidth / 2;
+  const iconLeft = iconZoneWidth / 2 - iconSize / 2;
+  const padTop = Math.max(1, Math.round(h * CLOUD_TEXT_PAD_Y_RATIO));
+  const padRight = Math.max(1, Math.round(h * CLOUD_TEXT_PAD_RIGHT_RATIO));
+  const textLeft = -w / 2 + iconZoneWidth;
+  const maxTextWidth = Math.max(0, w - iconZoneWidth - padRight);
+  const lineHeightFor = (f: number): number =>
+    Math.max(1, Math.round(f * CLOUD_LINE_HEIGHT_RATIO));
+  const maxLinesFor = (f: number): number =>
+    Math.max(1, Math.floor(Math.max(0, h - padTop * 2) / lineHeightFor(f)));
+  const normalized = title.replace(/\s+/g, ' ').trim();
+  if (normalized === '' || measure === null) {
+    const fontPx = CLOUD_FONT_PX;
+    return {
+      w,
+      h,
+      iconZoneWidth,
+      iconSize,
+      iconCenterX,
+      iconLeft,
+      padTop,
+      padRight,
+      textLeft,
+      maxTextWidth,
+      fontPx,
+      lineHeight: lineHeightFor(fontPx),
+      maxLines: maxLinesFor(fontPx),
+      lines: [],
+      truncated: false,
+    };
+  }
+  const measureAt = (f: number): ((text: string) => number) => (text) => measure(text, f);
+  /** Полный текст (без многоточия) при кегле f укладывается в maxLines(f) строк. */
+  const fits = (f: number): boolean => {
+    if (!(maxTextWidth > 0)) return false;
+    const full = wrapTitleLines(normalized, maxTextWidth, measureAt(f), Number.POSITIVE_INFINITY);
+    return full.length > 0 && full.length <= maxLinesFor(f);
+  };
+  let fontPx: number;
+  let truncated: boolean;
+  if (!fits(CLOUD_FONT_PX)) {
+    fontPx = CLOUD_FONT_PX;
+    truncated = true;
+  } else {
+    let lo = 0;
+    let hi = Math.floor((CLOUD_FONT_MAX_PX - CLOUD_FONT_PX) / CLOUD_FONT_STEP_PX);
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (fits(CLOUD_FONT_PX + mid * CLOUD_FONT_STEP_PX)) lo = mid;
+      else hi = mid - 1;
+    }
+    fontPx = CLOUD_FONT_PX + lo * CLOUD_FONT_STEP_PX;
+    truncated = false;
+  }
+  const lineHeight = lineHeightFor(fontPx);
+  const maxLines = maxLinesFor(fontPx);
+  const lines = wrapTitleLines(normalized, maxTextWidth, measureAt(fontPx), maxLines);
+  return {
+    w,
+    h,
+    iconZoneWidth,
+    iconSize,
+    iconCenterX,
+    iconLeft,
+    padTop,
+    padRight,
+    textLeft,
+    maxTextWidth,
+    fontPx,
+    lineHeight,
+    maxLines,
+    lines,
+    truncated,
+  };
+}
+
+/**
+ * Экранная толщина линии связи (CSS px, волна 25, ошибка 56637a57): минимум из
+ * толщины «по свойствам» (`baseScreenWidthPx`, уже с ростом при приближении) и
+ * половины высоты меньшего облачка на концах — линия никогда не толще облачка.
+ * Толщина «по свойствам» нормализуется (`нечисло/≤0 → 1`), нечисловые/≤0
+ * высоты концов отключают кап (`max(1, base)`), пол 1 CSS px сохраняется.
+ * Чистая функция: одна для обычной линии, подсветки, экспорта и `probe()`.
+ */
+export function linkScreenWidthPx(
+  baseScreenWidthPx: number,
+  sourceScreenHeightPx: number,
+  targetScreenHeightPx: number,
+): number {
+  const base =
+    Number.isFinite(baseScreenWidthPx) && baseScreenWidthPx > 0 ? baseScreenWidthPx : 1;
+  if (
+    !Number.isFinite(sourceScreenHeightPx) ||
+    !Number.isFinite(targetScreenHeightPx) ||
+    !(sourceScreenHeightPx > 0) ||
+    !(targetScreenHeightPx > 0)
+  ) {
+    return Math.max(1, base);
+  }
+  return Math.max(1, Math.min(base, Math.min(sourceScreenHeightPx, targetScreenHeightPx) / 2));
 }
 
 /** Радиус технической точки (режим «points»), CSS px: растёт с числом связей, +25 % подсветка. */
