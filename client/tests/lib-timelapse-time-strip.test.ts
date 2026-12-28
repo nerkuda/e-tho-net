@@ -9,8 +9,10 @@
  * плашка «Перемотка…» (d5e7d388), поиск мысли (094c58ee),
  * кодек состояния в `ui_state`, пересечение с серверным id-набором отбора
  * (0a0e323e). DOM-часть (createTimeStrip) проверяется на общем DOM-шиме:
- * кнопки у полосы (в начало/конец, Старт/Стоп, запись), штатное поле даты
- * `fieldInput type=date`, переключатель записи.
+ * кнопки у полосы (в начало/конец, Старт/Стоп, запись), поле точной даты
+ * `dateField` (сегментная маска yyyy-MM-dd, без кнопки очистки — ручная
+ * очистка возвращает прежнюю дату, волна 28, ошибка 581f5edb), переключатель
+ * записи.
  */
 
 import assert from 'node:assert/strict';
@@ -745,7 +747,11 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     assert.equal(dateInput.type, 'text', 'поле точной даты — текст yyyy-MM-dd (S4)');
     assert.equal(dateInput.getAttribute('pattern'), '\\d{4}-\\d{2}-\\d{2}');
     assert.ok(dateRoot.querySelector('.date-field-pick'), 'кнопка календаря');
-    assert.ok(dateRoot.querySelector('.date-field-clear'), 'кнопка очистки');
+    assert.equal(
+      dateRoot.querySelector('.date-field-clear'),
+      null,
+      'кнопки очистки в полосе нет (волна 28, ошибка 581f5edb)',
+    );
     assert.equal(recordToggle.classList.contains('timestrip-record'), true);
     assert.equal(recordToggle.getAttribute('aria-pressed'), 'false');
     assert.equal(strip.root.getAttribute('data-timelapse-dragging'), 'false');
@@ -785,16 +791,17 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     assert.equal(msOfLocalDay('2020-01-01'), at(2020, 1, 1));
 
     // Валидация dateField (S4): невалидная строка откатывается к текущей дате,
-    // позиция не меняется; очистка поля — пустая дата трактуется как у
-    // прежнего нативного поля (позиция остаётся).
+    // позиция не меняется. Ручная очистка (волна 28, ошибка 581f5edb) не
+    // принимается: поле возвращается к прежнему значению даты, позиция и
+    // изменения не меняются.
     dateInput.value = '2024-13-99';
     dateInput.fire('change');
     assert.equal(dateInput.value, localDayOfMs(range.startMs));
     assert.equal(strip.root.getAttribute('data-timelapse-position'), String(range.startMs));
     assert.equal(changes.length, 3);
-    const clearBtn = dateRoot.querySelector('.date-field-clear') as unknown as ShimElement;
-    clearBtn.fire('click');
-    assert.equal(dateInput.value, '');
+    dateInput.value = '';
+    dateInput.fire('change');
+    assert.equal(dateInput.value, localDayOfMs(range.startMs), 'ручная очистка вернула прежнюю дату');
     assert.equal(strip.root.getAttribute('data-timelapse-position'), String(range.startMs));
     assert.equal(changes.length, 3);
 
@@ -1007,6 +1014,29 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
       segs.map((el) => el.textContent),
       ['2024', '06', '15'],
       'маска вернулась к дате позиции',
+    );
+
+    // Ручная очистка всех сегментов (Delete) возвращает прежнюю дату — поле
+    // не остаётся пустым и не держит ошибку (волна 28, ошибка 581f5edb).
+    dateInput.focus();
+    assert.equal(active(), 'year');
+    key('Delete');
+    key('ArrowRight');
+    key('Delete');
+    key('ArrowRight');
+    key('Delete');
+    assert.equal(dateInput.value, '', 'черновик всех сегментов пуст');
+    dateInput.fire('change');
+    assert.equal(dateInput.value, localDayOfMs(at(2024, 6, 15)), 'ручная очистка вернула прежнюю дату');
+    assert.deepEqual(
+      segs.map((el) => el.textContent),
+      ['2024', '06', '15'],
+      'маска вернулась к прежней дате',
+    );
+    assert.equal(
+      strip.root.getAttribute('data-timelapse-position'),
+      String(at(2024, 6, 15)),
+      'позиция полосы не изменилась',
     );
 
     // Выключенная полоса гасит маску и блокирует ввод.
