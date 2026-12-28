@@ -9,9 +9,10 @@
  * записей выбранного периода (состав и порядок считает чистая модель
  * `lib/timelapse/diary-strip-model.ts`, раскладку — `diary-strip-layout.ts`,
  * переходы наведения/анимации — `diary-strip-state.ts`). Собирается из
- * существующих фасадов (`svgIcon`, `menuAction`/`showMenuAt`, `openPopover`,
- * стили `.chron-chip`) и НЕ является универсальным контролом: после приёмки —
- * включение в коллекцию эталонов (`cf36bf55-aec0-459b-bdb5-125ed5539038`).
+ * существующих фасадов (`svgIcon`, `uiButton`, `menuAction`/`showMenuAt`,
+ * `openPopover`, стили `.chron-chip`) и НЕ является универсальным контролом:
+ * после приёмки — включение в коллекцию эталонов
+ * (`cf36bf55-aec0-459b-bdb5-125ed5539038`).
  *
  * **Чип (ревизия 27.12.2026).** `svgIcon('calendar-month')` + имя
  * (`recordDisplayTitle` сервера; пустое — `diary.emptyTitle`); периода в чипе
@@ -20,9 +21,10 @@
  * `--border`), высота 24 px, обвязка ширины 36 px; запись не мысль — стиль
  * облачка не наследует. Чип несёт атрибуты Ctrl-предпросмотра
  * `markDiaryRecordPreview` (`data-hp-kind="diary-record"`, id записи, полное
- * имя, период). Чип — фокусируемая нативная кнопка (`type="button"`): Enter и
- * Space открывают запись тем же путём, что клик (волна 23, требование
- * a78dabe1).
+ * имя, период). Чип — фокусируемая нативная кнопка словаря `uiButton` (роль
+ * ghost, плотность s, `type="button"`): Enter и Space открывают запись тем же
+ * путём, что клик (волна 23, требование a78dabe1); вид чипа даёт сочетание
+ * классов `.diarystrip-chip.chron-chip`.
  *
  * **Компоновка (вариант A, ревизия 27.12.2026).** Ряд в общем потоке
  * `.timelapse-view` между областью холста и хостом полосы времени
@@ -83,7 +85,7 @@
  * сторожем `guard-timelapse-time-strip.test.ts`.
  */
 
-import { div, el, span } from '../../lib/dom.js';
+import { div, span } from '../../lib/dom.js';
 import { t } from '../../lib/i18n.js';
 import { menuAction, showMenuAt } from '../../lib/menu.js';
 import { markDiaryRecordPreview, watchPointerMove } from '../../lib/hover-preview.js';
@@ -96,6 +98,7 @@ import {
 } from '../../lib/keymap.js';
 import { createDelayedOpen } from '../../lib/preview-open-delay.js';
 import { openPopover, type PopoverHandle } from '../../lib/ui/popover.js';
+import { uiButton } from '../../lib/ui/button.js';
 import { svgIcon } from '../../lib/ui/icon.js';
 import { reconcileKeyed, type KeyedRenderSpec } from '../../lib/ui/keyed-list.js';
 import {
@@ -358,10 +361,12 @@ export function createDiaryStrip(options: DiaryStripOptions): DiaryStripHandle {
 
   function buildChip(view: ChipView): HTMLElement {
     // Волна 23 (ошибка 909ebbf3, требование a78dabe1): чип — фокусируемая
-    // нативная кнопка; Enter/Space открывают запись нативно (меню для 2+
-    // целей — как при клике), локального keydown нет.
-    const chip = el('button', 'chron-chip diarystrip-chip');
-    chip.type = 'button';
+    // кнопка словаря `uiButton` (роль ghost, плотность s) с классом
+    // компонента `.chron-chip`: вид чипа задаёт сочетание
+    // `.diarystrip-chip.chron-chip` (timelapse.css); Enter/Space открывают
+    // запись нативно (меню для 2+ целей — как при клике), локального keydown
+    // нет.
+    const chip = uiButton({ role: 'ghost', size: 's', class: 'chron-chip diarystrip-chip' });
     markChip(chip, view);
     const iconSlot = span('', 'chip-icon');
     iconSlot.append(svgIcon('calendar-month', 12));
