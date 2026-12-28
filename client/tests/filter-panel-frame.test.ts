@@ -201,6 +201,39 @@ describe('размер панели перетаскиванием границ�
     assert.match(css, /\.fp-host > \.fp-splitter\.fp-side \{\s*cursor: col-resize;/, 'слева граница тянется по горизонтали');
     assert.match(css, /\.fp-host > \.fp-splitter\.fp-top \{\s*cursor: row-resize;/, 'вверху граница тянется по вертикали');
   });
+
+  it('волна 24: overlay-режим — панель поверх содержимого до нижнего края вида', () => {
+    const frame = readText(FRAME_TS);
+    const css = readText(STYLES_CSS);
+    assert.match(frame, /overlay\?: boolean;/, 'у каркаса есть overlay-режим (требование b7227b2b)');
+    assert.match(
+      frame,
+      /if \(overlay\) container\.classList\.add\('fp-overlay'\);/,
+      'overlay-режим помечает контейнер классом fp-overlay',
+    );
+    assert.match(
+      frame,
+      /if \(overlay\) \{[\s\S]*?container\.style\.setProperty\('--fp-panel-size', `\$\{size\}px`\);/,
+      'в overlay-режиме размер панели задаёт переменная --fp-panel-size контейнера',
+    );
+    assert.match(
+      css,
+      /\.fp-host\.fp-overlay \{\s*flex-direction: column;/,
+      'overlay-контейнер остаётся колонкой (холст + лента + хост полосы)',
+    );
+    assert.match(
+      css,
+      /\.fp-host\.fp-overlay > \.fp-panel \{[^}]*position: absolute;[^}]*top: 0;[^}]*bottom: 0;[^}]*left: 0;[^}]*width: var\(--fp-panel-size, 300px\);/s,
+      'панель overlay лежит абсолютом от верха до низа вида и не сжимает содержимое',
+    );
+    assert.match(
+      css,
+      /\.fp-host\.fp-overlay > \.fp-splitter \{[^}]*position: absolute;[^}]*top: 0;[^}]*bottom: 0;[^}]*left: calc\(var\(--fp-panel-size, 300px\) - 2px\);/s,
+      'шов панели в overlay-режиме тянется по её краю до низа вида',
+    );
+    const timelapse = readText(resolve(RENDERER, 'screens', 'timelapse', 'timelapse.ts'));
+    assert.match(timelapse, /overlay: true,/, 'таймлапс включает overlay-режим каркаса');
+  });
 });
 
 describe('свёртываемость групп как в эталоне «Структур» (задача 2ebe4206)', () => {

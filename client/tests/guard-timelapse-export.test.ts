@@ -552,6 +552,13 @@ const SCREEN_EXPORT_CHECKS: readonly RequirementCheck[] = [
     reason: 'переключатель записи у полосы взводит запись до ближайшего «Старта» (ревизия 6)',
   },
   {
+    name: 'волна 24: кнопка «Скриншот» — иконочная кнопка камеры без текста',
+    pattern:
+      /const screenshotBtn = iconButton\(\{\s*icon: svgIcon\('camera'\),\s*title: t\('timelapse\.action\.screenshot'\),\s*role: 'secondary',\s*disabled: true,/,
+    reason:
+      'кнопка «Скриншот» — иконка фотоаппарата без текста, подпись только в подсказке/aria (волна 24, требование 44ab45ce)',
+  },
+  {
     name: 'класс timelapse-screenshot-btn',
     pattern: /screenshotBtn\.classList\.add\('timelapse-screenshot-btn'\)/,
     reason: 'кнопка «Скриншот» носит класс timelapse-screenshot-btn (селектор стенда)',
@@ -559,7 +566,7 @@ const SCREEN_EXPORT_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'ключ timelapse.action.screenshot',
     pattern: /t\('timelapse\.action\.screenshot'\)/,
-    reason: 'надпись кнопки — из словаря',
+    reason: 'подпись-подсказка кнопки — из словаря',
   },
   {
     name: 'etn.system.capturePage',
@@ -1468,7 +1475,7 @@ describe('guard: экспорт таймлапса — скриншот и ро�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'd6f1c3c6ea8830e5';
+const SELF_SOURCE_SKELETON_HASH = '404636a9e9a4f303';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'экспорт чист: без DOM, Electron и сервера; константы и форматы на месте', hash: '90cd960c644d0ba6' },

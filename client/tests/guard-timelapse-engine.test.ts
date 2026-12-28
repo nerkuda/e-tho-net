@@ -269,6 +269,7 @@ const PURE_MODULES: readonly string[] = [
 const EXPECTED_ENGINE_CLASSES: readonly string[] = [
   'timelapse-canvas',
   'timelapse-graph',
+  'timelapse-hover-anchor-icon',
   'timelapse-link-label',
   'timelapse-webgl-notice',
   'timelapse-webgl-notice-text',
@@ -996,6 +997,59 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
     pattern: EXTERNAL_HOVER_RESET_PATTERN,
     reason: EXTERNAL_HOVER_RESET_REASON,
   },
+  // Волна 24 (требование cff7a443, ошибка a1b2ea26): Ctrl-предпросмотр
+  // иконки-вложения детального облачка — узел хранит iconAttachmentId,
+  // прозрачная мишень `<img data-zoom-*>` внутри якоря отдаёт точку лупе.
+  {
+    name: 'волна 24: узел хранит иконку-вложение iconAttachmentId',
+    pattern: /iconAttachmentId: string \| null;/,
+    reason:
+      'узел движка хранит вложение-источник иконки-картинки (волна 24, требование cff7a443)',
+  },
+  {
+    name: 'волна 24: applyNodeDetails переносит icon_attachment_id в узел',
+    pattern: /node\.iconAttachmentId = ref\.icon_attachment_id \?\? null;/,
+    reason:
+      'детали мысли переносят icon_attachment_id в узел для Ctrl-предпросмотра картинки-вложения (волна 24, требование cff7a443)',
+  },
+  {
+    name: 'волна 24: мишень иконки-вложения — только детальное облачко с image-иконкой-вложением',
+    pattern:
+      /cloudMode === 'clouds' &&\s*node\.iconKind === 'image' &&\s*node\.iconSrc !== '' &&\s*attachmentId !== '' &&\s*cloudDetailFactor\(w\) > 0\.01 &&\s*iconRasterFor\(node\) !== null;/,
+    reason:
+      'мишень лупы появляется только на детальном облачке с отрисованной иконкой-картинкой, подкреплённой вложением; иначе — комментарий (волна 24, требование cff7a443)',
+  },
+  {
+    name: 'волна 24: мишень иконки несёт data-zoom-thought и data-zoom-attachment',
+    pattern:
+      /hoverIcon\.dataset\['zoomThought'\] = node\.id;\s*hoverIcon\.dataset\['zoomAttachment'\] = attachmentId;/,
+    reason:
+      'прозрачная мишень иконки помечена data-zoom-thought/data-zoom-attachment, как иконка на карте (волна 24, требование cff7a443)',
+  },
+  {
+    name: 'волна 24: Ctrl на иконке отдаёт наведение лупе (mouseover мишени)',
+    pattern: /if \(target === hoverIcon\) target\.dispatchEvent\(new MouseEvent\('mouseover', init\)\);/,
+    reason:
+      'при нажатии Ctrl над иконкой синтетический mouseover мишени запускает лупу image-zoom, не меняя ядро hover-preview (волна 24, требование cff7a443)',
+  },
+  {
+    name: 'волна 24: previewNew выключает демо-слой, сохраняя подсветку новой мысли',
+    pattern:
+      /if \(!previewNew\) \{\s*landAllDemo\(\);\s*for \(const i of spawned\) \{\s*const node = nodes\[i\]!;\s*node\.demo = null;\s*node\.playbackNew = true;\s*\}\s*\} else \{/,
+    reason:
+      'при выключенном «Предварительном показе новых мыслей» мысль появляется сразу в месте вставки (без демо-слоя), но подсветка playbackNew сохраняется (волна 24, требование d32c34cd)',
+  },
+  {
+    name: 'волна 24: setData применяет опцию previewNew',
+    pattern: /previewNew = opts\.previewNew !== false;/,
+    reason:
+      'опция previewNew входит в setData движка; по умолчанию и без поля включена, только явное false выключает (волна 24, требование d32c34cd)',
+  },
+  {
+    name: 'волна 24: probe отдаёт previewNew',
+    pattern: /hoveredNodeId,\s*previewNew,/,
+    reason: 'снимок probe движка отдаёт текущий режим предпоказа для стенда (волна 24)',
+  },
 ];
 
 /** Связи экрана `screens/timelapse/timelapse.ts` с модулями волны 4. */
@@ -1364,6 +1418,24 @@ const SCREEN_WIRING_CHECKS: readonly RequirementCheck[] = [
     reason:
       'настройки имён не меняют причину перезагрузки данных — раскладка облачков сохраняется (волна 16)',
   },
+  {
+    name: 'волна 24: экран передаёт previewNew в setData движка',
+    pattern: /selectionActive: appliedFilter !== null,\s*previewNew: saved\.previewNew,/,
+    reason:
+      'настройка «Предварительный показ новых мыслей» передаётся движку в setData (волна 24, требование d32c34cd)',
+  },
+  {
+    name: 'волна 24: «Применить» сохраняет previewNew в состоянии экрана',
+    pattern: /showDiary: next\.showDiary,\s*previewNew: next\.previewNew !== false,/,
+    reason:
+      '«Применить» копирует previewNew в состояние экрана и ui_state; только явное false выключает (волна 24, требование d32c34cd)',
+  },
+  {
+    name: 'волна 24: currentSettings передаёт previewNew в диалог',
+    pattern: /showDiary: saved\.showDiary,\s*previewNew: saved\.previewNew,/,
+    reason:
+      'диалог настроек получает текущее значение «Предварительного показа новых мыслей» (волна 24, требование d32c34cd)',
+  },
 ];
 
 /** Иконки таймлапса фасада `lib/ui/icon.ts` (ревизия 6). */
@@ -1399,9 +1471,14 @@ const ICON_SOURCE_CHECKS: readonly RequirementCheck[] = [
     reason: 'кнопка «Вписать сеть» — Lucide Maximize в фасаде (ревизия 6)',
   },
   {
+    name: 'импорт Camera',
+    pattern: /import \{[\s\S]*?\bCamera\b[\s\S]*?\} from 'lucide';/,
+    reason: 'кнопка «Скриншот» — Lucide Camera в фасаде (волна 24, требование 44ab45ce)',
+  },
+  {
     name: 'имена IconName',
-    pattern: /\|\s*'play'\s*\n\s*\|\s*'stop'\s*\n\s*\|\s*'skip-back'\s*\n\s*\|\s*'skip-forward'\s*\n\s*\|\s*'video'\s*\n\s*\|\s*'maximize';/,
-    reason: 'имена play/stop/skip-back/skip-forward/video/maximize объявлены в IconName фасада',
+    pattern: /\|\s*'play'\s*\n\s*\|\s*'stop'\s*\n\s*\|\s*'skip-back'\s*\n\s*\|\s*'skip-forward'\s*\n\s*\|\s*'video'\s*\n\s*\|\s*'maximize'\s*\n\s*\|\s*'camera';/,
+    reason: 'имена play/stop/skip-back/skip-forward/video/maximize/camera объявлены в IconName фасада',
   },
   {
     name: 'CHROME_ICONS play',
@@ -1432,6 +1509,11 @@ const ICON_SOURCE_CHECKS: readonly RequirementCheck[] = [
     name: 'CHROME_ICONS maximize',
     pattern: /maximize:\s*Maximize,/,
     reason: 'CHROME_ICONS отображает maximize на Lucide Maximize (ревизия 6)',
+  },
+  {
+    name: 'CHROME_ICONS camera',
+    pattern: /camera:\s*Camera,/,
+    reason: 'CHROME_ICONS отображает camera на Lucide Camera (волна 24, требование 44ab45ce)',
   },
 ];
 
@@ -1510,6 +1592,13 @@ const CSS_CHECKS: readonly RequirementCheck[] = [
     name: 'скрытое уведомление о недоступности движка',
     pattern: /\.timelapse-webgl-notice\.hidden\s*\{[^}]*display:\s*none;[^}]*\}/s,
     reason: 'единственное уведомление о недоступности движка скрывается классом hidden',
+  },
+  {
+    name: 'волна 24: мишень иконки-вложения прозрачна и ловит курсор',
+    pattern:
+      /\.timelapse-hover-anchor-icon\s*\{[^}]*position:\s*absolute;[^}]*opacity:\s*0;[^}]*pointer-events:\s*auto;[^}]*\}/s,
+    reason:
+      'прозрачная картинка-мишень поверх иконки детального облачка ловит Ctrl-наведение для лупы (волна 24, требование cff7a443)',
   },
 ];
 
@@ -2487,6 +2576,62 @@ const FOLLOW_DEMO_GOOD_ENGINE = [
   '    cameraFollowCount += 1;',
   '    fitNetwork(0, nextView);',
   '  }',
+].join('\n');
+
+/**
+ * Фикстура волны 24 (требования cff7a443, d32c34cd): Ctrl-мишень
+ * иконки-вложения детального облачка и режим «Предварительный показ новых
+ * мыслей». Каждый шаблон волны 24 ENGINE_WIRING_CHECKS проверяется на ней
+ * адресно: снятие записи линии или ослабление шаблона краснят свой кейс.
+ */
+const WAVE24_GOOD_ENGINE = [
+  'interface TimelapseNode {',
+  '  iconAttachmentId: string | null;',
+  '}',
+  'function applyNodeDetails(node, ref) {',
+  '  node.iconAttachmentId = ref.icon_attachment_id ?? null;',
+  '}',
+  'function updateHoverIcon(node, anchorWidth, anchorHeight) {',
+  '  const w = node.cloudWidth * scaleNow;',
+  "  const attachmentId = node.iconAttachmentId ?? '';",
+  '  const drawable =',
+  "    cloudMode === 'clouds' &&",
+  "    node.iconKind === 'image' &&",
+  "    node.iconSrc !== '' &&",
+  "    attachmentId !== '' &&",
+  '    cloudDetailFactor(w) > 0.01 &&',
+  '    iconRasterFor(node) !== null;',
+  "  hoverIcon.dataset['zoomThought'] = node.id;",
+  "  hoverIcon.dataset['zoomAttachment'] = attachmentId;",
+  '}',
+  'function onHoverModifierKey(event) {',
+  '  const target = hoverAnchorPointerTarget();',
+  "  if (target === hoverIcon) target.dispatchEvent(new MouseEvent('mouseover', init));",
+  '}',
+  'function syncNodes() {',
+  '  if (playing && spawned.length > 0) {',
+  '    const at = nowMs();',
+  '    if (!previewNew) {',
+  '      landAllDemo();',
+  '      for (const i of spawned) {',
+  '        const node = nodes[i]!;',
+  '        node.demo = null;',
+  '        node.playbackNew = true;',
+  '      }',
+  '    } else {',
+  '      landAllDemo();',
+  '    }',
+  '  }',
+  '}',
+  'function setData(nextIndex, opts) {',
+  '  previewNew = opts.previewNew !== false;',
+  '}',
+  'function probe() {',
+  '  return {',
+  '    hoveredNodeId,',
+  '    previewNew,',
+  '  };',
+  '}',
 ].join('\n');
 
 /**
@@ -4028,6 +4173,156 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
         [],
       ),
   },
+  // --- Волна 24: Ctrl-предпросмотр вложения и предпоказ новых мыслей ---
+  {
+    name: 'волна 24: перечень проверок движка, экрана, иконок и CSS не снят',
+    run: () =>
+      assert.deepEqual(
+        [
+          ...ENGINE_WIRING_CHECKS.map((check) => check.name).filter((name) =>
+            name.startsWith('волна 24:'),
+          ),
+          ...SCREEN_WIRING_CHECKS.map((check) => check.name).filter((name) =>
+            name.startsWith('волна 24:'),
+          ),
+          ...ICON_SOURCE_CHECKS.map((check) => check.name).filter(
+            (name) =>
+              name === 'импорт Camera' ||
+              name === 'имена IconName' ||
+              name === 'CHROME_ICONS camera',
+          ),
+          ...CSS_CHECKS.map((check) => check.name).filter((name) =>
+            name.startsWith('волна 24:'),
+          ),
+        ],
+        [
+          'волна 24: узел хранит иконку-вложение iconAttachmentId',
+          'волна 24: applyNodeDetails переносит icon_attachment_id в узел',
+          'волна 24: мишень иконки-вложения — только детальное облачко с image-иконкой-вложением',
+          'волна 24: мишень иконки несёт data-zoom-thought и data-zoom-attachment',
+          'волна 24: Ctrl на иконке отдаёт наведение лупе (mouseover мишени)',
+          'волна 24: previewNew выключает демо-слой, сохраняя подсветку новой мысли',
+          'волна 24: setData применяет опцию previewNew',
+          'волна 24: probe отдаёт previewNew',
+          'волна 24: экран передаёт previewNew в setData движка',
+          'волна 24: «Применить» сохраняет previewNew в состоянии экрана',
+          'волна 24: currentSettings передаёт previewNew в диалог',
+          'импорт Camera',
+          'имена IconName',
+          'CHROME_ICONS camera',
+          'волна 24: мишень иконки-вложения прозрачна и ловит курсор',
+        ],
+      ),
+  },
+  {
+    name: 'волна 24: иконка-вложение — проверка краснеет без iconAttachmentId в applyNodeDetails',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          WAVE24_GOOD_ENGINE.replace(
+            'node.iconAttachmentId = ref.icon_attachment_id ?? null;',
+            'node.iconAttachmentId = null;',
+          ),
+          ENGINE_WIRING_CHECKS.filter(
+            (check) =>
+              check.name === 'волна 24: applyNodeDetails переносит icon_attachment_id в узел',
+          ),
+          'WAVE24',
+        ),
+        expectedRecordViolation(
+          ENGINE_WIRING_CHECKS,
+          'волна 24: applyNodeDetails переносит icon_attachment_id в узел',
+        ),
+      ),
+  },
+  {
+    name: 'волна 24: мишень иконки — проверка краснеет без вложения',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          WAVE24_GOOD_ENGINE.replace("    attachmentId !== '' &&\n", ''),
+          ENGINE_WIRING_CHECKS.filter(
+            (check) =>
+              check.name ===
+              'волна 24: мишень иконки-вложения — только детальное облачко с image-иконкой-вложением',
+          ),
+          'WAVE24',
+        ),
+        expectedRecordViolation(
+          ENGINE_WIRING_CHECKS,
+          'волна 24: мишень иконки-вложения — только детальное облачко с image-иконкой-вложением',
+        ),
+      ),
+  },
+  {
+    name: 'волна 24: Ctrl на иконке — проверка краснеет без mouseover мишени',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          WAVE24_GOOD_ENGINE.replace(
+            "  if (target === hoverIcon) target.dispatchEvent(new MouseEvent('mouseover', init));\n",
+            '',
+          ),
+          ENGINE_WIRING_CHECKS.filter(
+            (check) =>
+              check.name === 'волна 24: Ctrl на иконке отдаёт наведение лупе (mouseover мишени)',
+          ),
+          'WAVE24',
+        ),
+        expectedRecordViolation(
+          ENGINE_WIRING_CHECKS,
+          'волна 24: Ctrl на иконке отдаёт наведение лупе (mouseover мишени)',
+        ),
+      ),
+  },
+  {
+    name: 'волна 24: предпоказ выкл — проверка краснеет без подсветки новой мысли',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          WAVE24_GOOD_ENGINE.replace('node.playbackNew = true;', 'node.playbackNew = false;'),
+          ENGINE_WIRING_CHECKS.filter(
+            (check) =>
+              check.name ===
+              'волна 24: previewNew выключает демо-слой, сохраняя подсветку новой мысли',
+          ),
+          'WAVE24',
+        ),
+        expectedRecordViolation(
+          ENGINE_WIRING_CHECKS,
+          'волна 24: previewNew выключает демо-слой, сохраняя подсветку новой мысли',
+        ),
+      ),
+  },
+  {
+    name: 'волна 24: setData previewNew — проверка краснеет при default false',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          WAVE24_GOOD_ENGINE.replace(
+            'previewNew = opts.previewNew !== false;',
+            'previewNew = opts.previewNew === true;',
+          ),
+          ENGINE_WIRING_CHECKS.filter(
+            (check) => check.name === 'волна 24: setData применяет опцию previewNew',
+          ),
+          'WAVE24',
+        ),
+        expectedRecordViolation(ENGINE_WIRING_CHECKS, 'волна 24: setData применяет опцию previewNew'),
+      ),
+  },
+  {
+    name: 'волна 24: проводка предпоказа и мишени — чисто',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          WAVE24_GOOD_ENGINE,
+          ENGINE_WIRING_CHECKS.filter((check) => check.name.startsWith('волна 24:')),
+          'WAVE24',
+        ),
+        [],
+      ),
+  },
 ];
 
 /**
@@ -4158,6 +4453,13 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'linkArrowWiringViolations: ролик без канваса движка — красный',
   'linkArrowWiringViolations: экспорт рисует стрелки отдельно — красный',
   'linkArrowWiringViolations: проводка стрелок цела — чисто',
+  'волна 24: перечень проверок движка, экрана, иконок и CSS не снят',
+  'волна 24: иконка-вложение — проверка краснеет без iconAttachmentId в applyNodeDetails',
+  'волна 24: мишень иконки — проверка краснеет без вложения',
+  'волна 24: Ctrl на иконке — проверка краснеет без mouseover мишени',
+  'волна 24: предпоказ выкл — проверка краснеет без подсветки новой мысли',
+  'волна 24: setData previewNew — проверка краснеет при default false',
+  'волна 24: проводка предпоказа и мишени — чисто',
 ];
 
 /**
@@ -4575,7 +4877,7 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '67dbcd1c42b56001';
+const SELF_SOURCE_SKELETON_HASH = 'cd67d2b9c5333308';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '5c662e23579f8fd6' },

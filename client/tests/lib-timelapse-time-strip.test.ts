@@ -521,6 +521,7 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
       period: null,
       hideInactive: false,
       showDiary: false,
+      previewNew: true,
       searchQuery: '',
       minNameWidthPx: TIMELAPSE_MIN_NAME_WIDTH_DEFAULT,
       maxNameWidthPx: TIMELAPSE_MAX_NAME_WIDTH_DEFAULT,
@@ -528,6 +529,7 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     assert.equal(defaults.quality, '1080p');
     assert.equal(defaults.hideInactive, false);
     assert.equal(defaults.showDiary, false);
+    assert.equal(defaults.previewNew, true);
     assert.equal(defaults.searchQuery, '');
     assert.equal(defaults.minNameWidthPx, 24);
     assert.equal(defaults.maxNameWidthPx, 160);
@@ -590,6 +592,7 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
         period: { from: { kind: 'unbounded' }, to: { kind: 'date', date: '2024-06-30' } },
         hideInactive: true,
         showDiary: true,
+        previewNew: false,
         searchQuery: 'запрос мысли',
         minNameWidthPx: TIMELAPSE_MIN_NAME_WIDTH_DEFAULT,
         maxNameWidthPx: TIMELAPSE_MAX_NAME_WIDTH_DEFAULT,
@@ -601,6 +604,7 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     assert.equal(round.linkFilter, null);
     assert.equal(round.hideInactive, true);
     assert.equal(round.showDiary, true);
+    assert.equal(round.previewNew, false);
     assert.equal(round.searchQuery, 'запрос мысли');
     assert.deepEqual(round.period, {
       from: { kind: 'unbounded' },
@@ -612,6 +616,12 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     // Волна 19: showDiary по умолчанию false, старые записи без поля — false,
     // только явное true включает полосу дневниковых записей.
     assert.equal(parseTimelapseSavedState({ hideInactive: true }).showDiary, false);
+    // Волна 24 (требование d32c34cd): previewNew по умолчанию true, старые
+    // сохранения без поля — «включено», только явное false выключает предпоказ.
+    assert.equal(parseTimelapseSavedState({ hideInactive: true }).previewNew, true);
+    assert.equal(parseTimelapseSavedState({ previewNew: null }).previewNew, true);
+    assert.equal(parseTimelapseSavedState({ previewNew: 'false' }).previewNew, true);
+    assert.equal(parseTimelapseSavedState({ previewNew: false }).previewNew, false);
     assert.equal(parseTimelapseSavedState({ showDiary: 'yes' }).showDiary, false);
     assert.equal(parseTimelapseSavedState({ showDiary: 1 }).showDiary, false);
     assert.equal(parseTimelapseSavedState({ showDiary: true }).showDiary, true);
@@ -709,9 +719,10 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     const axis = strip.axis as unknown as ShimElement;
     const sliderShim = strip.slider as unknown as ShimElement;
 
-    // Один ряд (ревизия 24.12.2026, ошибка 24bd993c; ревизия 9 — волна 9):
-    // ползунок — в оси; рядом с осью слева «в начало», справа «в конец» →
-    // «Старт/Стоп» → камера записи → поле даты. Второго ряда с ползунком нет.
+    // Один ряд (ревизия 24.12.2026, ошибка 24bd993c; волна 24, требование
+    // 44ab45ce): ползунок — в оси; рядом с осью слева «в начало», справа
+    // «в конец» → поле даты (`dateField`) → «Старт/Стоп» → камера записи.
+    // Второго ряда с ползунком нет.
     assert.equal(strip.root.children.length, 3, 'полоса — кнопка «в начало», ось и контролы');
     const jumpStartBtn = strip.root.children[0] as unknown as ShimElement;
     assert.equal(jumpStartBtn.classList.contains('timestrip-jump-start'), true);
@@ -719,17 +730,22 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     assert.equal(axis.querySelector('.timestrip-slider'), sliderShim);
     const controls = strip.root.children[2] as unknown as ShimElement;
     assert.equal(controls.querySelector('.timestrip-slider'), null, 'во втором ряду ползунка нет');
-    assert.equal(controls.children.length, 4, 'ряд контролов — «в конец», Старт, запись, дата');
+    assert.equal(controls.children.length, 4, 'ряд контролов — «в конец», дата, Старт, запись');
     const jumpEndBtn = controls.children[0] as unknown as ShimElement;
-    const playBtn = controls.children[1] as unknown as ShimElement;
-    const recordToggle = controls.children[2] as unknown as ShimElement;
-    const dateInput = controls.children[3] as unknown as ShimElement;
+    const dateRoot = controls.children[1] as unknown as ShimElement;
+    const playBtn = controls.children[2] as unknown as ShimElement;
+    const recordToggle = controls.children[3] as unknown as ShimElement;
     assert.equal(jumpEndBtn.classList.contains('timestrip-jump-end'), true);
     assert.equal(playBtn.classList.contains('timestrip-play'), true);
-    assert.equal(dateInput, strip.dateRoot as unknown as ShimElement);
-    assert.equal(dateInput.classList.contains('timestrip-date'), true);
-    assert.equal(dateInput.classList.contains('ui-input'), true);
-    assert.equal(dateInput.type, 'date', 'поле точной даты — штатное поле даты фасада lib/ui');
+    assert.equal(dateRoot, strip.dateRoot as unknown as ShimElement);
+    assert.equal(dateRoot.classList.contains('timestrip-date'), true);
+    assert.equal(dateRoot.classList.contains('date-field'), true);
+    const dateInput = dateRoot.querySelector('.date-field-input') as unknown as ShimElement;
+    assert.ok(dateInput, 'в поле даты — ввод dateField');
+    assert.equal(dateInput.type, 'text', 'поле точной даты — текст yyyy-MM-dd (S4)');
+    assert.equal(dateInput.getAttribute('pattern'), '\\d{4}-\\d{2}-\\d{2}');
+    assert.ok(dateRoot.querySelector('.date-field-pick'), 'кнопка календаря');
+    assert.ok(dateRoot.querySelector('.date-field-clear'), 'кнопка очистки');
     assert.equal(recordToggle.classList.contains('timestrip-record'), true);
     assert.equal(recordToggle.getAttribute('aria-pressed'), 'false');
     assert.equal(strip.root.getAttribute('data-timelapse-dragging'), 'false');
@@ -768,6 +784,20 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     assert.equal(strip.root.getAttribute('data-timelapse-position'), String(range.startMs));
     assert.equal(msOfLocalDay('2020-01-01'), at(2020, 1, 1));
 
+    // Валидация dateField (S4): невалидная строка откатывается к текущей дате,
+    // позиция не меняется; очистка поля — пустая дата трактуется как у
+    // прежнего нативного поля (позиция остаётся).
+    dateInput.value = '2024-13-99';
+    dateInput.fire('change');
+    assert.equal(dateInput.value, localDayOfMs(range.startMs));
+    assert.equal(strip.root.getAttribute('data-timelapse-position'), String(range.startMs));
+    assert.equal(changes.length, 3);
+    const clearBtn = dateRoot.querySelector('.date-field-clear') as unknown as ShimElement;
+    clearBtn.fire('click');
+    assert.equal(dateInput.value, '');
+    assert.equal(strip.root.getAttribute('data-timelapse-position'), String(range.startMs));
+    assert.equal(changes.length, 3);
+
     // Клик по оси вне ползунка — переход к периоду под курсором (середина
     // видимого отрезка 11–15 марта — 13 марта).
     axis.rect = { left: 0, top: 0, right: 200, bottom: 44, width: 200, height: 44 };
@@ -804,6 +834,11 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     assert.equal(strip.root.getAttribute('data-timelapse-disabled'), 'true');
     assert.equal(strip.slider.disabled, true);
     assert.equal(dateInput.disabled, true);
+    assert.equal(
+      (dateRoot.querySelector('.date-field-pick') as unknown as ShimElement).disabled,
+      true,
+      'кнопка календаря выключена вместе с полем',
+    );
     assert.equal(highlight.hidden, true);
     strip.destroy();
   });
@@ -825,8 +860,8 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     const controls = strip.root.children[2] as unknown as ShimElement;
     const jumpStartBtn = strip.root.children[0] as unknown as ShimElement;
     const jumpEndBtn = controls.children[0] as unknown as ShimElement;
-    const playBtn = controls.children[1] as unknown as ShimElement;
-    const recordToggle = controls.children[2] as unknown as ShimElement;
+    const playBtn = controls.children[2] as unknown as ShimElement;
+    const recordToggle = controls.children[3] as unknown as ShimElement;
     assert.equal(jumpStartBtn.disabled, false);
     assert.equal(jumpEndBtn.disabled, false);
     assert.equal(playBtn.disabled, false);
