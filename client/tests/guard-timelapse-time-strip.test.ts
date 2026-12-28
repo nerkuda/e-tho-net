@@ -1138,9 +1138,9 @@ const DIARY_MODULE_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'волна 19: чип — нейтральный стиль .chron-chip',
-    pattern: /el\('button', 'chron-chip diarystrip-chip'\);\s*chip\.type = 'button';/,
+    pattern: /uiButton\(\{ role: 'ghost', size: 's', class: 'chron-chip diarystrip-chip' \}\)/,
     reason:
-      'чип записи — нативная кнопка type=button (фокусируемая, Enter/Space открывают запись) со стилем .chron-chip без стиля облачка мысли (волна 19; волна 23)',
+      'чип записи — кнопка словаря uiButton (роль ghost, плотность s: фокусируемая, Enter/Space открывают запись, guard-ui-buttons) с классами .chron-chip.diarystrip-chip без стиля облачка мысли (волна 19; волна 23)',
   },
   {
     name: 'волна 21: в чипе нет периода и нативного title',
@@ -3475,7 +3475,7 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '025a0c33b7938d5d';
+const SELF_SOURCE_SKELETON_HASH = 'ed987100a6e2031e';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: '6337efa6f0ff1076' },

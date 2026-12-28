@@ -142,6 +142,30 @@
   border: 1px solid var(--border);
 }
 
+/* Чип — кнопка словаря (`uiButton`, роль ghost, плотность s) в виде чипа
+   (волна 23): узел несёт классы обоих словарей, поэтому геометрия и рамка
+   чипа заданы сочетанием классов (специфичность побеждает вид кнопки
+   независимо от порядка бандла, как у `.record-row-more.chron-chip`):
+   высота, отступы, рамка, фон и скругление — как у `.chron-chip`. */
+.diarystrip-chip.chron-chip {
+  margin: 0;
+  padding: 0 7px;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 12px;
+}
+
+.diarystrip-chip.chron-chip:hover:not(:disabled) {
+  background: var(--surface);
+  border-color: var(--accent);
+}
+
+.diarystrip-chip.chron-chip:active:not(:disabled) {
+  background: var(--surface);
+}
+
 .diarystrip-chip .diarystrip-title {
   flex: 0 1 auto;
   min-width: 0;
