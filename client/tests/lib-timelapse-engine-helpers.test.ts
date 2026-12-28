@@ -1,8 +1,9 @@
 /**
  * Юнит-тесты хелперов движка таймлапса (`lib/timelapse/engine.ts`), вынесенных
  * из DOM-адаптера для проверки в Node: подпись типа связи по наведению
- * (ревизия 3: связь без типа подписи не имеет — баг `linkTypeName(null)`) и
- * отрисовка иконки облачка, включая дефолтный глиф `'default'` (З.5).
+ * (ревизия 3: связь без типа подписи не имеет — баг `linkTypeName(null)`),
+ * отрисовка иконки облачка, включая дефолтный глиф `'default'` (З.5), и кэши
+ * метрик наполнения облачка с fallback-контекстом замера (волна 25).
  */
 
 import assert from 'node:assert/strict';
@@ -11,7 +12,10 @@ import { describe, it } from 'node:test';
 import {
   arrowHeadGeometry,
   drawCloudIcon,
+  fillMetricsForNode,
   linkTypeLabel,
+  measureFillText,
+  type CloudFillTextCache,
 } from '../src/renderer/lib/timelapse/engine.js';
 import { cloudFillMetrics } from '../src/renderer/lib/timelapse/layout.js';
 
@@ -127,21 +131,126 @@ describe('drawCloudIcon (иконка детального облачка, З.5)
     );
   });
 
-  it('иконка на двух зумах — один экранный кегль 18 px (размер из cloudFillMetrics)', () => {
+  it('иконка пропорциональна высоте облачка (0.4h) и растёт с зумом — кегль 18→35 px (волна 25)', () => {
     const fonts: string[] = [];
     const calls = { text: [] as string[], drawn: [] as DrawCall[], fonts };
     const ctx = fakeCtx(calls);
     const zoom2 = cloudFillMetrics(112, 44);
     const zoom4 = cloudFillMetrics(224, 88);
-    assert.equal(zoom2.iconSize, zoom4.iconSize);
-    assert.equal(zoom2.iconSize, 18);
-    assert.equal(zoom2.fontPx, zoom4.fontPx);
-    assert.equal(zoom2.fontPx, 12);
+    assert.ok(Math.abs(zoom2.iconSize - 17.6) < 1e-9);
+    assert.ok(Math.abs(zoom4.iconSize - 35.2) < 1e-9);
+    assert.ok(Math.abs(zoom2.iconSize - 0.4 * 44) < 1e-9, 'иконка = 0.4 высоты облачка');
+    assert.ok(Math.abs(zoom4.iconSize - 0.4 * 88) < 1e-9, 'иконка = 0.4 высоты облачка');
+    assert.ok(zoom4.iconSize > zoom2.iconSize, 'иконка растёт вместе с облачком');
     drawCloudIcon(ctx, { kind: 'emoji', text: '💡' }, 0, 0, zoom2.iconSize, '#111', () => null);
     drawCloudIcon(ctx, { kind: 'emoji', text: '💡' }, 0, 0, zoom4.iconSize, '#111', () => null);
     assert.equal(fonts.length, 2);
-    assert.equal(fonts[0], fonts[1], 'кегль иконки одинаков на двух зумах');
-    assert.ok(fonts[0]?.startsWith('18px '), 'эмодзи-иконка 18 экранных px');
+    assert.ok(fonts[0]?.startsWith('18px '), 'эмодзи-иконка 18 px на 112×44');
+    assert.ok(fonts[1]?.startsWith('35px '), 'эмодзи-иконка 35 px на 224×88');
+  });
+
+  it('кегль надписи подбирается по мере и растёт с облачком (не фиксирован 12, волна 25)', () => {
+    const measure = (text: string, fontPx: number): number => text.length * 0.6 * fontPx;
+    const small = cloudFillMetrics(112, 44, 'Москва', measure);
+    const big = cloudFillMetrics(224, 88, 'Москва', measure);
+    assert.ok(small.fontPx > 12, 'на 112×44 кегль вырос с 12');
+    assert.ok(big.fontPx > small.fontPx, 'на 224×88 кегль больше');
+    assert.equal(small.fontPx % 2, 0);
+    assert.equal(big.fontPx % 2, 0);
+    assert.ok(small.fontPx <= 64 && big.fontPx <= 64);
+  });
+});
+
+describe('кэши наполнения облачка (волна 25)', () => {
+  interface TestNode {
+    title: string;
+    bold: boolean;
+    italic: boolean;
+    textCache: CloudFillTextCache;
+  }
+
+  function fakeMeasureContext(fonts: string[]): CanvasRenderingContext2D {
+    let current = '';
+    return {
+      save(): void {},
+      restore(): void {},
+      get font(): string {
+        return current;
+      },
+      set font(value: string) {
+        current = value;
+      },
+      measureText(text: string): { width: number } {
+        fonts.push(current);
+        const size = Number(/(\d+)px/.exec(current)?.[1] ?? 12);
+        return { width: text.length * 0.6 * size };
+      },
+    } as unknown as CanvasRenderingContext2D;
+  }
+
+  it('measureFillText: без offscreen-канваса меряет переданным ctx и кэширует по `fontSpec|text`', () => {
+    const cache = new Map<string, number>();
+    const fonts: string[] = [];
+    const ctx = fakeMeasureContext(fonts);
+    const width = measureFillText('Москва', '600 12px sans-serif', cache, ctx);
+    assert.equal(width, 6 * 0.6 * 12);
+    assert.equal(measureFillText('Москва', '600 12px sans-serif', cache, ctx), width);
+    assert.equal(fonts.length, 1, 'повторный замер берётся из кэша по fontSpec|text');
+    assert.ok(cache.has('600 12px sans-serif|Москва'));
+    assert.equal(measureFillText('Москва', '400 12px sans-serif', cache, ctx), width);
+    assert.equal(fonts.length, 2, 'другой шрифт — другой ключ кэша');
+    assert.equal(
+      measureFillText('Москва', '600 12px sans-serif', new Map(), null),
+      0,
+      'без контекста — 0',
+    );
+  });
+
+  it('смена начертания узла пересчитывает наполнение (fillKey включает weight/italic)', () => {
+    const cache = new Map<string, number>();
+    const fonts: string[] = [];
+    const ctx = fakeMeasureContext(fonts);
+    const node: TestNode = {
+      title: 'Москва',
+      bold: false,
+      italic: false,
+      textCache: { fillKey: '', fill: null },
+    };
+    const normal = fillMetricsForNode(node, 112, 44, 'sans-serif', cache, ctx);
+    assert.equal(node.textCache.fillKey, 'Москва|112|44|400|');
+    const calls = fonts.length;
+    assert.ok(calls > 0, 'первый расчёт измерил текст');
+    assert.equal(fillMetricsForNode(node, 112, 44, 'sans-serif', cache, ctx), normal);
+    assert.equal(fonts.length, calls, 'тот же стиль — кэш узла без замеров');
+    node.bold = true;
+    node.italic = true;
+    const boldItalic = fillMetricsForNode(node, 112, 44, 'sans-serif', cache, ctx);
+    assert.equal(node.textCache.fillKey, 'Москва|112|44|600|italic ');
+    assert.notEqual(boldItalic, normal, 'смена начертания — метрики пересчитаны');
+    assert.ok(fonts.length > calls, 'начертание перемерено');
+    assert.ok(
+      fonts.slice(calls).every((font) => font.startsWith('italic 600 ')),
+      'новые замеры — жирный курсив',
+    );
+  });
+
+  it('сброс fillKey/fill (applyNodeDetails) заставляет пересчитать метрики полотна', () => {
+    const cache = new Map<string, number>();
+    const fonts: string[] = [];
+    const ctx = fakeMeasureContext(fonts);
+    const node: TestNode = {
+      title: 'Москва',
+      bold: true,
+      italic: true,
+      textCache: { fillKey: '', fill: null },
+    };
+    const first = fillMetricsForNode(node, 112, 44, 'sans-serif', cache, ctx);
+    node.textCache.fillKey = '';
+    node.textCache.fill = null;
+    const second = fillMetricsForNode(node, 112, 44, 'sans-serif', cache, ctx);
+    assert.notEqual(second, first, 'кэш узла сброшен — метрики посчитаны заново');
+    assert.equal(node.textCache.fillKey, 'Москва|112|44|600|italic ');
+    assert.deepEqual(second, first, 'при тех же размерах и стиле метрики совпадают');
   });
 });
 

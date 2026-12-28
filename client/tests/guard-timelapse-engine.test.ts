@@ -10,7 +10,11 @@
  * Canvas 2D, WebGL2 не нужен); ревизия 4, 24.12.2026 — кегль 12 и иконка 18
  * детального облачка фиксированы в экранных px (`cloudFillMetrics`), текст
  * переносится по ширине/высоте облачка (`wrapTitleLines`), отсечка внеэкранных
- * на драге отключена; ревизия 5, 24.12.2026 — вес = размер виден по ширине и
+ * на драге отключена (волна 25, 28.12.2026, ошибка 56637a57 отменила
+ * фиксированные метрики: наполнение облачка пропорционально облачку —
+ * `cloudFillMetrics` с зоной иконки ¼, иконкой 0.4h и кеглем 12..64 по
+ * влезанию; толщина линии ограничена половиной меньшего облачка на концах —
+ * `linkScreenWidthPx`); ревизия 5, 24.12.2026 — вес = размер виден по ширине и
  * высоте (`cloudSize` 40 + floor(степень/5)·20, кап 220, высота 0.5), драг —
  * штатная волновая симуляция d3-force без lerp-вмешательства
  * (`applyDragBoost(node)` только пружины связей перетаскиваемой мысли ×2 и
@@ -69,8 +73,10 @@
  *     `cloudChargeStrength`; перегрев `d3ReheatSimulation` смены данных —
  *     мягкий при воспроизведении (`PLAYBACK_SOFT_ALPHA` через `wrapForceAlpha`),
  *     полный на паузе; спавн наследует скорость соседей `cloudSpawnVelocity`),
- *     фиксированный экранный кегль/иконка и перенос текста
- *     (`cloudFillMetrics`, `wrapTitleLines`), волновая физика драга
+ *     наполнение детального облачка по метрикам `fillMetricsFor` /
+ *     `cloudFillMetrics` (волна 25: зона иконки ¼, иконка 0.4h, кегль 12..64
+ *     по влезанию) и экранная толщина связи с капом по меньшему облачку
+ *     (`linkScreenWidthPx`), волновая физика драга
  *     (`applyDragBoost(node)` — пружины связей перетаскиваемой мысли ×2 и
  *     `velocityDecay`, разблокировка `d3AlphaMin(0)`, без `d3ReheatSimulation`,
  *     усиления заряда и lerp-вмешательства),
@@ -131,6 +137,22 @@
  *     `globalAlpha`, счётчик `arrowsDrawnLastFrame`, поле `probe.arrowsDrawn`,
  *     сброс кадра, прежние размеры 10 px, экспорт кладёт канвас движка как
  *     есть и не рисует стрелки отдельно).
+ * 11. Волна 25 (ошибка 56637a57): наполнение облачка пропорционально облачку
+ *     и толщина связи с капом — чистая `cloudFillMetrics` (`CLOUD_FILL_CHECKS`
+ *     в `layout.ts`: зона иконки ¼, иконка 0.4h, паддинги от высоты, кегль
+ *     12..64 шаг 2 по влезанию полного текста, `truncated`, старые
+ *     фиксированные константы удалены) и `linkScreenWidthPx`
+ *     (`LINK_WIDTH_CHECKS`: кап половиной меньшей высоты концов, пол 1 px,
+ *     нечисловые/≤0 высоты отключают кап), проводка движка
+ *     (`ENGINE_WIRING_CHECKS`: `fillMetricsFor` с кэшем на узле (формула ключа
+ *     `title|round(w)|round(h)|weight|italic`) и общим `measureTextCache`
+ *     (формула ключа `fontSpec|text`), fallback-контекст замера, сброс
+ *     `fillKey/fill` в `applyNodeDetails`/`refreshTheme`, иконка левой зоны,
+ *     строки из метрик, `updateHoverIcon`/`buildExportClouds`/`probe` на тех же
+ *     метриках, `probe.links[]` с `widthPx`/`baseWidthPx`/`capPx`,
+ *     `linkWidthPxAt`/`linkScreenWidthFor`, сброс кэшей в
+ *     `refreshTheme`/`handleResize`/`clear`); `wrapTitleLines` из `drawCloudFill`
+ *     ушёл.
  *
  * **Самопроверка (стандарт f36a5207, раздел «Самопроверка сторожа»).** Логика
  * сторожа — извлечённые чистые функции (`moduleBoundaryViolations`,
@@ -148,12 +170,14 @@
  * `EXPECTED_ENGINE_CLASSES`, `ENGINE_WIRING_CHECKS`, `SCREEN_WIRING_CHECKS`,
  * `ICON_SOURCE_CHECKS`, `REMINDER_SELECTOR_CHECKS`,
  * `BUDGET_CONSTANT_CHECKS`, `CSS_CHECKS`, `HIDE_INACTIVE_CHECKS`,
- * `CLOUD_NAME_LAYOUT_CHECKS`, `LINK_ARROW_CHECKS`, `BUDGET_LOCALE_FILES`,
+ * `CLOUD_NAME_LAYOUT_CHECKS`, `LINK_ARROW_CHECKS`, `CLOUD_FILL_CHECKS`,
+ * `LINK_WIDTH_CHECKS`, `BUDGET_LOCALE_FILES`,
  * `BUDGET_LOCALE_KEYS`, `SELF_CHECK_CASES`, `SELF_CHECK_BASELINE`,
  * `GUARD_POSITIVE_CHECKS`, `GUARD_POSITIVE_BASELINE`) есть кейс «линия пуста —
  * красный» или проверка непустоты; `assertNonEmptyLines` проверяет непустоту
  * всех линий отдельно. У записей `HIDE_INACTIVE_CHECKS`,
- * `CLOUD_NAME_LAYOUT_CHECKS` и `LINK_ARROW_CHECKS` — адресные кейсы
+ * `CLOUD_NAME_LAYOUT_CHECKS`, `LINK_ARROW_CHECKS`, `CLOUD_FILL_CHECKS` и
+ * `LINK_WIDTH_CHECKS` — адресные кейсы
  * самопроверки на каждую запись
  * (пропажа конструкции в фикстуре красит кейс записи). Позитивы-мета `GUARD_POSITIVE_CHECKS` (таблица
  * `GUARD_POSITIVE_BASELINE`) удерживают счётчик, цикл самопроверки, каждый
@@ -301,18 +325,19 @@ const FOLLOW_DEMO_CAMERA_PATTERN =
 
 /**
  * Запись `ENGINE_WIRING_CHECKS` о линии подсветки наведения (волна 20, ошибка
- * e696e23f): подсветка связи — только цвет `--warn` и стрелка, толщина линии
- * как у обычной связи (`linkWidthPx(link) / scale`, без добавки). Имя и
+ * e696e23f; волна 25 — толщина с капом по меньшему облачку): подсветка связи —
+ * только цвет `--warn` и стрелка, толщина линии как у обычной связи
+ * (`linkScreenWidthFor(link, scale) / scale`, без добавки). Имя и
  * причина общие для записи и кейсов самопроверки: пропажа записи или возврат
- * утолщения (константой, литералом или в присваивании `ctx.lineWidth`) краснят
- * кейс.
+ * утолщения/старого `linkWidthPx` (константой, литералом или в присваивании
+ * `ctx.lineWidth`) краснят кейс.
  */
 const HIGHLIGHT_LINE_NAME =
   'волна 20: линия подсветки — цвет --warn, толщина как у обычной связи, непрозрачность 1';
 const HIGHLIGHT_LINE_REASON =
-  'подсветка связи — только цвет --warn и стрелка; толщина линии как у обычной связи (без утолщения, волна 20, e696e23f), непрозрачность 1';
+  'подсветка связи — только цвет --warn и стрелка; толщина линии как у обычной связи с капом по облачкам (linkScreenWidthFor(link, scale) / scale, без утолщения; волна 20, e696e23f; волна 25, 56637a57), непрозрачность 1';
 const HIGHLIGHT_LINE_PATTERN =
-  /const lineWidth = linkWidthPx\(link\) \/ scale;[\s\S]*?ctx\.strokeStyle = warnCss;[\s\S]*?ctx\.lineWidth = lineWidth;[\s\S]*?ctx\.globalAlpha = 1;/;
+  /const lineWidth = linkScreenWidthFor\(link, scale\) \/ scale;[\s\S]*?ctx\.strokeStyle = warnCss;[\s\S]*?ctx\.lineWidth = lineWidth;[\s\S]*?ctx\.globalAlpha = 1;/;
 
 /** Волна 21: внешняя подсветка целей полосы дневниковых записей (ошибка d6c99732). */
 const EXTERNAL_HOVER_NAME =
@@ -382,9 +407,10 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
     reason: 'цвет линии — из свойств связи/типа как на карте (ревизия 24.12.2026)',
   },
   {
-    name: 'linkWidth',
-    pattern: /\.linkWidth\(\(link\) => linkWidthPx\(link\)\)/,
-    reason: 'толщина линии — из свойств связи/типа, минимум 1 px на любом масштабе',
+    name: 'linkWidth: кап по меньшему облачку (волна 25)',
+    pattern: /\.linkWidth\(\(link\) => linkScreenWidthFor\(link, viewScale\)\)/,
+    reason:
+      'итоговая экранная толщина линии — из свойств связи/типа с капом по половине меньшего облачка на концах, минимум 1 px (волна 25, ошибка 56637a57)',
   },
   {
     name: 'linkLineDash',
@@ -499,10 +525,10 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
     reason: 'внеэкранные облачка не рисуются — рендер ~1000 облачков держит fps (З.6)',
   },
   {
-    name: 'облачко: кэш обрезанных подписей (З.6, волна 16)',
-    pattern: /node\.textCache\.nameKey[\s\S]*?node\.textCache\.detailKey/,
+    name: 'облачко: кэш имени и метрик наполнения (волна 25)',
+    pattern: /node\.textCache\.nameKey[\s\S]*?node\.textCache\.fillKey/,
     reason:
-      'measureText имени не повторяется каждый кадр; ключ кэша включает настройку ширины подписи (З.6, волна 16)',
+      'measureText имени и метрик наполнения не повторяется каждый кадр; ключ имени включает настройку ширины подписи (З.6, волна 16), ключ наполнения — название, округлённые w/h и начертание (волна 25)',
   },
   {
     name: 'кадр: трансляция камеры для отсечки (onRenderFramePre)',
@@ -555,16 +581,22 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
     reason: 'равновесное расстояние пружины — по размерам облачков',
   },
   {
-    name: 'облачко: фиксированные экранные метрики наполнения (ревизия 4)',
-    pattern: /const metrics = cloudFillMetrics\(w, h\);[\s\S]*?const \{ fontPx, iconSize, textLeft, maxTextWidth, lineHeight, maxLines \} = metrics;/,
+    name: 'облачко: метрики наполнения из fillMetricsFor (волна 25)',
+    pattern: /function drawCloudFill\([\s\S]*?const metrics = fillMetricsFor\(node, w, h, ctx\);\s*const \{ fontPx, iconSize, iconCenterX, textLeft, lineHeight, lines \} = metrics;/,
     reason:
-      'кегль 12 и иконка 18 внутри детального облачка — фиксированные экранные px, не масштабируются зумом (ревизия 4, 24.12.2026)',
+      'наполнение детального облачка считается fillMetricsFor (кэш на узле, та же мера, что в layout.ts): зона иконки ¼, иконка 0.4h, кегль по влезанию; фиксированных кегля 12 и иконки 18 больше нет (волна 25, ошибка 56637a57)',
   },
   {
-    name: 'облачко: перенос текста по ширине и высоте облачка (ревизия 4)',
-    pattern: /wrapTitleLines\(\s*node\.title,\s*maxTextWidth,\s*\(text\) => ctx\.measureText\(text\)\.width,\s*maxLines,?\s*\)/,
+    name: 'облачко: иконка в левой зоне по метрикам (волна 25)',
+    pattern: /drawNodeCloudIcon\(ctx, node, iconCenterX, 0, iconSize, fg\);/,
     reason:
-      'при большом зуме в том же облачке видно больше строк/символов — перенос `wrapTitleLines` с числом строк `cloudFillMetrics.maxLines` (ревизия 4)',
+      'иконка детального облачка стоит по центру левой зоны ¼ (iconCenterX) и размером 0.4 высоты облачка (iconSize) (волна 25, ошибка 56637a57)',
+  },
+  {
+    name: 'облачко: строки надписи из метрик (волна 25)',
+    pattern: /const \{ fontPx, iconSize, iconCenterX, textLeft, lineHeight, lines \} = metrics;[\s\S]*?for \(const line of lines\) \{/,
+    reason:
+      'строки надписи берутся из метрик fillMetricsFor (перенос и кегль — в layout.ts), drawCloudFill только рисует их по одной: локального wrapTitleLines/detailKey в движке нет (волна 25)',
   },
   {
     name: 'физика: буст пружин перетаскиваемой мысли (ревизия 5)',
@@ -1050,6 +1082,105 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
     pattern: /hoveredNodeId,\s*previewNew,/,
     reason: 'снимок probe движка отдаёт текущий режим предпоказа для стенда (волна 24)',
   },
+  // Волна 25 (ошибка 56637a57): наполнение облачка по метрикам fillMetricsFor
+  // с кэшами и толщина связи с капом по меньшему облачку.
+  {
+    name: 'облачко: общий кэш замеров measureFillText (волна 25)',
+    pattern:
+      /export function measureFillText\([\s\S]*?const key = `\$\{fontSpec\}\|\$\{text\}`;[\s\S]*?const cached = measureTextCache\.get\(key\);[\s\S]*?const ctx = measureContext\(\) \?\? fallback \?\? null;[\s\S]*?measureTextCache\.set\(key, width\);/,
+    reason:
+      'ширина текста наполнения кэшируется общим Map по формуле ключа `${fontSpec}|${text}` (шрифт + текст): на зуме промежуточные кегли не перемеряются повторно, при недоступном offscreen-канвасе меряет fallback (волна 25)',
+  },
+  {
+    name: 'облачко: кэш метрик на узле fillMetricsFor (волна 25)',
+    pattern:
+      /export function fillMetricsForNode\([\s\S]*?const weight = node\.bold \? '600' : '400';[\s\S]*?const italic = node\.italic \? 'italic ' : '';[\s\S]*?const key = `\$\{node\.title\}\|\$\{Math\.round\(w\)\}\|\$\{Math\.round\(h\)\}\|\$\{weight\}\|\$\{italic\}`;[\s\S]*?if \(node\.textCache\.fillKey === key && node\.textCache\.fill !== null\) \{\s*return node\.textCache\.fill;[\s\S]*?\(text, f\) =>\s*measureFillText\(text, `\$\{italic\}\$\{weight\} \$\{f\}px \$\{fontFamily\}`, measureTextCache, fallback\),[\s\S]*?node\.textCache\.fillKey = key;\s*node\.textCache\.fill = metrics;/,
+    reason:
+      'на статичной камере и драге метрики наполнения берутся из кэша узла (формула ключа fillKey — `название|round(w)|round(h)|weight|italic`, weight 600/400, italic `italic `) — ноль measureText на кадр; на зуме пересчитывается только дошедшее до отрисовки облачко (волна 25)',
+  },
+  {
+    name: 'облачко: fillMetricsFor пробрасывает fallback ctx (волна 25)',
+    pattern:
+      /function fillMetricsFor\(\s*node: TimelapseNode,\s*w: number,\s*h: number,\s*fallback\?: CanvasRenderingContext2D \| null,\s*\): CloudFillMetrics \{\s*return fillMetricsForNode\(node, w, h, tokens\.fontFamily, measureTextCache, fallback\);\s*\}/,
+    reason:
+      'fillMetricsFor передаёт контекст-запасной (ctx отрисовки / measurer экспорта) в fillMetricsForNode: при недоступном offscreen-канвасе меры не нулевые (волна 25, спека §2.2)',
+  },
+  {
+    name: 'облачко: applyNodeDetails сбрасывает кэш метрик наполнения (волна 25)',
+    pattern:
+      /function applyNodeDetails\(node: TimelapseNode, ref: ThoughtRef\): void \{\s*node\.title = ref\.title;\s*node\.iconAttachmentId = ref\.icon_attachment_id \?\? null;\s*(?:\/\/[^\n]*\n\s*)*node\.textCache\.fillKey = '';\s*node\.textCache\.fill = null;/,
+    reason:
+      'смена названия/начертания мысли в applyNodeDetails сбрасывает кэш метрик наполнения узла (fillKey/fill) — наполнение пересчитывается по новым деталям (волна 25)',
+  },
+  {
+    name: 'облачко: мишень Ctrl-наведения по метрикам (волна 25)',
+    pattern:
+      /function updateHoverIcon\(node: TimelapseNode, anchorWidth: number, anchorHeight: number\): boolean \{[\s\S]*?const metrics = cloudFillMetrics\(w, h\);[\s\S]*?const iconCenterX = metrics\.iconCenterX;\s*const left = anchorWidth \/ 2 \+ iconCenterX - metrics\.iconSize \/ 2;/,
+    reason:
+      'DOM-мишень иконки-вложения переходит на новые метрики наполнения (iconCenterX, iconSize = 0.4h) — совпадает с иконкой холста (волна 25)',
+  },
+  {
+    name: 'облачко: экспорт — метрики fillMetricsFor (волна 25)',
+    pattern:
+      /function buildExportClouds\(\)[\s\S]*?const metrics = fillMetricsFor\(node, w, h, measurer\);\s*const fontPx = metrics\.fontPx;\s*const lineHeight = metrics\.lineHeight;\s*const iconSize = metrics\.iconSize;\s*const iconX = metrics\.iconLeft;[\s\S]*?const textLeft = w \/ 2 \+ metrics\.textLeft;/,
+    reason:
+      'снимок облачков ролика использует те же метрики наполнения: иконка от левого края (iconLeft), текст от центра облачка (w/2 + textLeft), кегль/высота строки/позиция из fillMetricsFor (волна 25)',
+  },
+  {
+    name: 'облачко: экспорт — строки и кегль из метрик (волна 25)',
+    pattern:
+      /function buildExportClouds\(\)[\s\S]*?const lineCount = Math\.max\(1, metrics\.lines\.length\);\s*const blockHeight = lineCount \* lineHeight;[\s\S]*?fontSize: fontPx,\s*fontWeight: node\.bold \? '600' : '400',/,
+    reason:
+      'композитор ролика получает динамический fontSize/lineHeight/width из fillMetricsFor и переносит тем же wrapTitleLines (волна 25)',
+  },
+  {
+    name: 'облачко: probe — fontTruncated и fillDrawn (волна 25)',
+    pattern:
+      /function probe\(\): TimelapseProbeSnapshot \| null \{[\s\S]*?const fill = fillMetricsFor\(node, width, height\);[\s\S]*?fontPx: fill\.fontPx,\s*iconPx: fill\.iconSize,\s*maxTextLines: fill\.maxLines,\s*fontTruncated: fill\.truncated,\s*fillDrawn: cloudMode === 'clouds' && cloudDetailFactor\(width\) > 0\.01,/,
+    reason:
+      'снимок probe отдаёт подобранный кегль, пропорциональную иконку, признак усечения текста (fontTruncated) и реальность отрисовки наполнения (fillDrawn) (волна 25)',
+  },
+  {
+    name: 'связи: толщина по свойствам linkWidthPxAt (волна 25)',
+    pattern:
+      /function linkWidthPxAt\(link: TimelapseGraphLink, scale: number\): number \{\s*const base = link\.width > 0 \? link\.width : 1;\s*const factor = Math\.max\(1, Math\.min\(3, scale \/ Math\.max\(lastFitZoom, 1e-6\)\)\);\s*return Math\.max\(1, base \* factor\);\s*\}/,
+    reason:
+      'толщина «по свойствам» B = max(1, W × clamp(scale / max(lastFitZoom, 1e-6), 1, 3)) с явным масштабом — общая для линии, подсветки и probe (волна 25)',
+  },
+  {
+    name: 'связи: итоговая толщина linkScreenWidthFor с капом (волна 25)',
+    pattern:
+      /function linkScreenWidthFor\(link: TimelapseGraphLink, scale: number\): number \{\s*const base = linkWidthPxAt\(link, scale\);\s*if \(cloudMode === 'points'\) return base;\s*const s = link\.sNode;\s*const t = link\.tNode;\s*return linkScreenWidthPx\(base, s\.cloudHeight \* scale, t\.cloudHeight \* scale\);\s*\}/,
+    reason:
+      'итоговая экранная толщина связи — linkScreenWidthPx от толщины по свойствам и экранных высот концов; в режиме точек облачков нет — кап не применяется (волна 25)',
+  },
+  {
+    name: 'связи: probe — widthPx/baseWidthPx/capPx (волна 25)',
+    pattern:
+      /function probe\(\): TimelapseProbeSnapshot \| null \{[\s\S]*?const probeScale = frameScale > 0 \? frameScale : viewScale;[\s\S]*?const baseWidthPx = linkWidthPxAt\(link, probeScale\);[\s\S]*?capPx: null,[\s\S]*?const capPx = Math\.min\(s\.cloudHeight \* probeScale, t\.cloudHeight \* probeScale\) \/ 2;[\s\S]*?widthPx: linkScreenWidthFor\(link, probeScale\),[\s\S]*?links: probeLinks,/,
+    reason:
+      'probe отдаёт видимые связи кадра с заданной (baseWidthPx) и итоговой (widthPx) экранной толщиной и капом; в точках capPx = null, widthPx = baseWidthPx (волна 25)',
+  },
+  {
+    name: 'кэш замеров: сброс в refreshTheme (волна 25)',
+    pattern:
+      /refreshTheme\(\) \{\s*appliedThemeKey = themeSignature\(\);[\s\S]*?measureTextCache\.clear\(\);[\s\S]*?node\.textCache\.fillKey = '';\s*node\.textCache\.fill = null;/,
+    reason:
+      'смена темы/шрифта сбрасывает общий кэш замеров measureTextCache и кэш метрик наполнения на узлах (волна 25)',
+  },
+  {
+    name: 'кэш замеров: сброс в handleResize (волна 25)',
+    pattern: /function handleResize\(\): void \{[^}]*viewHeight = h;[^}]*measureTextCache\.clear\(\);/,
+    reason:
+      'смена ширины окна/DPR сбрасывает общий кэш замеров наполнения measureTextCache (волна 25, арбитраж)',
+  },
+  {
+    name: 'кэш метрик: clear сбрасывает fillKey/fill (волна 25)',
+    pattern:
+      /clear\(\) \{\s*if \(destroyed\) return;[\s\S]*?for \(const node of nodes\) \{\s*node\.textCache\.fillKey = '';\s*node\.textCache\.fill = null;\s*\}\s*nodes = \[\];/,
+    reason:
+      'очистка движка сбрасывает кэш метрик наполнения (fillKey/fill) на узлах перед очисткой списка (волна 25)',
+  },
 ];
 
 /** Связи экрана `screens/timelapse/timelapse.ts` с модулями волны 4. */
@@ -1241,6 +1372,127 @@ const LINK_ARROW_CHECKS: readonly RequirementCheck[] = [
     pattern: /export const CLOUD_MINI_MAX_PX = 48;[\s\S]*?export const CLOUD_FULL_MIN_PX = 112;/,
     reason:
       'пороги стрелки 48 и 112 px наследуются от профиля детальности облачка — отдельных настроек у стрелок нет (волна 18)',
+  },
+];
+
+/**
+ * Волна 25 (ошибка 56637a57): наполнение детального облачка пропорционально
+ * облачку — `cloudFillMetrics` в `lib/timelapse/layout.ts`: левая четверть
+ * ширины — зона иконки, иконка 0.4 высоты, паддинги от высоты, кегль надписи
+ * 12..64 шаг 2 по влезанию полного текста (бинарный поиск), длинное имя — 12 px
+ * с переносом и многоточием (`truncated`). Фиксированные метрики ревизии 4
+ * (кегль 12, иконка 18, паддинги 8/2/1, зазор 4) отменены.
+ */
+const CLOUD_FILL_CHECKS: readonly RequirementCheck[] = [
+  {
+    name: 'волна 25: базовый кегль CLOUD_FONT_PX = CLOUD_CHIP_FONT',
+    pattern: /export const CLOUD_FONT_PX = CLOUD_CHIP_FONT;/,
+    reason: 'минимальный/базовый кегль надписи облачка — 12 px (волна 25)',
+  },
+  {
+    name: 'волна 25: зона иконки CLOUD_ICON_ZONE_RATIO = 0.25',
+    pattern: /export const CLOUD_ICON_ZONE_RATIO = 0\.25;/,
+    reason: 'левая четверть ширины облачка — зона иконки (волна 25)',
+  },
+  {
+    name: 'волна 25: высота иконки CLOUD_ICON_HEIGHT_RATIO = 0.4',
+    pattern: /export const CLOUD_ICON_HEIGHT_RATIO = 0\.4;/,
+    reason: 'иконка облачка пропорциональна высоте: 0.4h, без капа (волна 25)',
+  },
+  {
+    name: 'волна 25: кап кегля CLOUD_FONT_MAX_PX = 64 и шаг сетки CLOUD_FONT_STEP_PX = 2',
+    pattern: /export const CLOUD_FONT_MAX_PX = 64;[\s\S]*?export const CLOUD_FONT_STEP_PX = 2;/,
+    reason: 'кегль надписи — сетка 12..64 шаг 2, кап 64 (волна 25)',
+  },
+  {
+    name: 'волна 25: паддинги наполнения пропорциональны высоте (1/22 и 2/22)',
+    pattern:
+      /export const CLOUD_TEXT_PAD_Y_RATIO = 1 \/ 22;[\s\S]*?export const CLOUD_TEXT_PAD_RIGHT_RATIO = 2 \/ 22;/,
+    reason: 'padTop = round(h/22), padRight = round(2h/22) — как у чипа при h=22 (волна 25)',
+  },
+  {
+    name: 'волна 25: зона иконки iconZoneWidth = w * CLOUD_ICON_ZONE_RATIO',
+    pattern: /const iconZoneWidth = w \* CLOUD_ICON_ZONE_RATIO;/,
+    reason: 'iconZoneWidth = 0.25w — левая четверть облачка (волна 25)',
+  },
+  {
+    name: 'волна 25: размер иконки iconSize = h * CLOUD_ICON_HEIGHT_RATIO',
+    pattern: /const iconSize = h \* CLOUD_ICON_HEIGHT_RATIO;/,
+    reason: 'iconSize = 0.4h — квадрат иконки пропорционален высоте облачка (волна 25)',
+  },
+  {
+    name: 'волна 25: центр иконки iconCenterX = -w / 2 + iconZoneWidth / 2',
+    pattern: /const iconCenterX = -w \/ 2 \+ iconZoneWidth \/ 2;/,
+    reason: 'iconCenterX = −3w/8 — иконка по центру левой зоны (волна 25)',
+  },
+  {
+    name: 'волна 25: левый край текста textLeft = -w / 2 + iconZoneWidth',
+    pattern: /const textLeft = -w \/ 2 \+ iconZoneWidth;/,
+    reason: 'textLeft = −w/4 — текст начинается сразу за зоной иконки (волна 25)',
+  },
+  {
+    name: 'волна 25: ширина текста maxTextWidth = Math.max(0, w - iconZoneWidth - padRight)',
+    pattern: /const maxTextWidth = Math\.max\(0, w - iconZoneWidth - padRight\);/,
+    reason: 'зона надписи — 0.75w за вычетом правого паддинга (волна 25)',
+  },
+  {
+    name: 'волна 25: бинарный поиск кегля по сетке 12..64',
+    pattern:
+      /let lo = 0;\s*let hi = Math\.floor\(\(CLOUD_FONT_MAX_PX - CLOUD_FONT_PX\) \/ CLOUD_FONT_STEP_PX\);\s*while \(lo < hi\) \{\s*const mid = Math\.ceil\(\(lo \+ hi\) \/ 2\);\s*if \(fits\(CLOUD_FONT_PX \+ mid \* CLOUD_FONT_STEP_PX\)\) lo = mid;\s*else hi = mid - 1;\s*\}/,
+    reason:
+      'максимальный влезающий кегль сетки 12..64 шаг 2 подбирается бинарным поиском (волна 25)',
+  },
+  {
+    name: 'волна 25: не влезает при 12 — 12 px и truncated',
+    pattern: /if \(!fits\(CLOUD_FONT_PX\)\) \{\s*fontPx = CLOUD_FONT_PX;\s*truncated = true;\s*\}/,
+    reason: 'длинное имя — 12 px с переносом и многоточием, truncated = true (волна 25)',
+  },
+  {
+    name: 'волна 25: полный текст без многоточия проверяется по maxLines(f) (fits)',
+    pattern:
+      /const full = wrapTitleLines\(normalized, maxTextWidth, measureAt\(f\), Number\.POSITIVE_INFINITY\);\s*return full\.length > 0 && full\.length <= maxLinesFor\(f\);/,
+    reason: 'влезание полного текста при кегле f — перенос без многоточия не длиннее maxLines(f) (волна 25)',
+  },
+  {
+    name: 'волна 25: пустой title/нет меры — 12 px и пустые строки',
+    pattern:
+      /if \(normalized === '' \|\| measure === null\) \{[\s\S]*?fontPx = CLOUD_FONT_PX;[\s\S]*?lines: \[\],\s*truncated: false,/,
+    reason: 'без названия или измерителя — базовый кегль 12 и пустые строки, геометрия считается (волна 25)',
+  },
+  {
+    name: 'волна 25: фиксированные константы ревизии 4 удалены',
+    pattern:
+      /^(?![\s\S]*CLOUD_ICON_PX)(?![\s\S]*CLOUD_PAD_LEFT_PX)(?![\s\S]*CLOUD_PAD_RIGHT_PX)(?![\s\S]*CLOUD_PAD_Y_PX)(?![\s\S]*CLOUD_GAP_PX)/,
+    reason:
+      'фиксированные экранные метрики наполнения (кегль 12, иконка 18, паддинги 8/2/1, зазор 4) отменены — ревизия 4 не действует (волна 25)',
+  },
+];
+
+/**
+ * Волна 25 (ошибка 56637a57): экранная толщина связи с капом по меньшему
+ * облачку на концах — чистая `linkScreenWidthPx` в `lib/timelapse/layout.ts`:
+ * `T = max(1, min(B, min(Hs, Ht) / 2))`, нечисловые/≤0 высоты отключают кап.
+ */
+const LINK_WIDTH_CHECKS: readonly RequirementCheck[] = [
+  {
+    name: 'волна 25: чистая linkScreenWidthPx(base, sourceHeight, targetHeight)',
+    pattern:
+      /export function linkScreenWidthPx\(\s*baseScreenWidthPx: number,\s*sourceScreenHeightPx: number,\s*targetScreenHeightPx: number,\s*\): number \{/,
+    reason:
+      'экранная толщина линии — чистая функция от толщины по свойствам и экранных высот концов, общая для линии, подсветки, экспорта и probe (волна 25, ошибка 56637a57)',
+  },
+  {
+    name: 'волна 25: кап — половина меньшей высоты концов, пол 1 px',
+    pattern:
+      /return Math\.max\(1, Math\.min\(base, Math\.min\(sourceScreenHeightPx, targetScreenHeightPx\) \/ 2\)\);/,
+    reason: 'T = max(1, min(B, min(Hs, Ht) / 2)): линия не толще половины меньшего облачка и не ниже 1 px (волна 25)',
+  },
+  {
+    name: 'волна 25: нечисловые/≤0 высоты отключают кап, base нормализуется к 1',
+    pattern:
+      /const base =\s*Number\.isFinite\(baseScreenWidthPx\) && baseScreenWidthPx > 0 \? baseScreenWidthPx : 1;[\s\S]*?if \(\s*!Number\.isFinite\(sourceScreenHeightPx\) \|\|\s*!Number\.isFinite\(targetScreenHeightPx\) \|\|\s*!\(sourceScreenHeightPx > 0\) \|\|\s*!\(targetScreenHeightPx > 0\)\s*\) \{\s*return Math\.max\(1, base\);\s*\}/,
+    reason:
+      'при нечисловых/≤0 высотах концов кап отключается (T = max(1, base)), нечисло/≤0 base → 1 (волна 25)',
   },
 ];
 
@@ -2131,6 +2383,8 @@ function assertNonEmptyLines(): void {
   assert.ok(HIDE_INACTIVE_CHECKS.length > 0, 'линия HIDE_INACTIVE_CHECKS пуста');
   assert.ok(CLOUD_NAME_LAYOUT_CHECKS.length > 0, 'линия CLOUD_NAME_LAYOUT_CHECKS пуста');
   assert.ok(LINK_ARROW_CHECKS.length > 0, 'линия LINK_ARROW_CHECKS пуста');
+  assert.ok(CLOUD_FILL_CHECKS.length > 0, 'линия CLOUD_FILL_CHECKS пуста');
+  assert.ok(LINK_WIDTH_CHECKS.length > 0, 'линия LINK_WIDTH_CHECKS пуста');
   assert.ok(BUDGET_LOCALE_FILES.length > 0, 'линия BUDGET_LOCALE_FILES пуста');
   assert.ok(BUDGET_LOCALE_KEYS.length > 0, 'линия BUDGET_LOCALE_KEYS пуста');
   assert.ok(SELF_CHECK_CASES.length > 0, 'таблица SELF_CHECK_CASES пуста');
@@ -2501,9 +2755,9 @@ const LINK_ARROW_GOOD_ENGINE = [
 /** Фикстура экспорта (волна 18): композитор кладёт канвас движка в кадр ролика. */
 const LINK_ARROW_GOOD_EXPORT = 'ctx.drawImage(snapshot.graphCanvas, 0, 0, cssWidth, cssHeight);';
 
-/** Фикстура линии подсветки (волна 20): толщина как у обычной связи, без добавки. */
+/** Фикстура линии подсветки (волна 20/25): толщина как у обычной связи с капом, без добавки. */
 const HIGHLIGHT_LINE_GOOD_ENGINE = [
-  'const lineWidth = linkWidthPx(link) / scale;',
+  'const lineWidth = linkScreenWidthFor(link, scale) / scale;',
   'ctx.save();',
   'ctx.beginPath();',
   'ctx.strokeStyle = warnCss;',
@@ -2644,6 +2898,617 @@ function expectedRecordViolation(line: readonly RequirementCheck[], name: string
   if (check === undefined) return ['запись линии снята — кейс самопроверки не может пройти'];
   return [`${check.name}: ${check.reason}`];
 }
+
+/** Фикстура `CLOUD_FILL_CHECKS` (волна 25): все записи наполнения облачка в нужной форме. */
+const CLOUD_FILL_GOOD_LAYOUT = [
+  'export const CLOUD_FONT_PX = CLOUD_CHIP_FONT;',
+  'export const CLOUD_ICON_ZONE_RATIO = 0.25;',
+  'export const CLOUD_ICON_HEIGHT_RATIO = 0.4;',
+  'export const CLOUD_FONT_MAX_PX = 64;',
+  'export const CLOUD_FONT_STEP_PX = 2;',
+  'export const CLOUD_TEXT_PAD_Y_RATIO = 1 / 22;',
+  'export const CLOUD_TEXT_PAD_RIGHT_RATIO = 2 / 22;',
+  'export function cloudFillMetrics(',
+  '  screenWidth: number,',
+  '  screenHeight: number,',
+  "  title = '',",
+  '  measure: CloudTextMeasure | null = null,',
+  '  style: CloudFillStyle = {},',
+  '): CloudFillMetrics {',
+  '  const w = 1;',
+  '  const h = 1;',
+  '  const iconZoneWidth = w * CLOUD_ICON_ZONE_RATIO;',
+  '  const iconSize = h * CLOUD_ICON_HEIGHT_RATIO;',
+  '  const iconCenterX = -w / 2 + iconZoneWidth / 2;',
+  '  const padRight = 1;',
+  '  const textLeft = -w / 2 + iconZoneWidth;',
+  '  const maxTextWidth = Math.max(0, w - iconZoneWidth - padRight);',
+  '  const maxLinesFor = (f: number): number => 1;',
+  "  const normalized = title.replace(/\\s+/g, ' ').trim();",
+  "  if (normalized === '' || measure === null) {",
+  '    const fontPx = CLOUD_FONT_PX;',
+  '    return {',
+  '      fontPx,',
+  '      lines: [],',
+  '      truncated: false,',
+  '    };',
+  '  }',
+  '  const measureAt = (f: number): ((text: string) => number) => (text) => measure(text, f);',
+  '  const fits = (f: number): boolean => {',
+  '    const full = wrapTitleLines(normalized, maxTextWidth, measureAt(f), Number.POSITIVE_INFINITY);',
+  '    return full.length > 0 && full.length <= maxLinesFor(f);',
+  '  };',
+  '  let fontPx: number;',
+  '  let truncated: boolean;',
+  '  if (!fits(CLOUD_FONT_PX)) {',
+  '    fontPx = CLOUD_FONT_PX;',
+  '    truncated = true;',
+  '  } else {',
+  '    let lo = 0;',
+  '    let hi = Math.floor((CLOUD_FONT_MAX_PX - CLOUD_FONT_PX) / CLOUD_FONT_STEP_PX);',
+  '    while (lo < hi) {',
+  '      const mid = Math.ceil((lo + hi) / 2);',
+  '      if (fits(CLOUD_FONT_PX + mid * CLOUD_FONT_STEP_PX)) lo = mid;',
+  '      else hi = mid - 1;',
+  '    }',
+  '    fontPx = CLOUD_FONT_PX + lo * CLOUD_FONT_STEP_PX;',
+  '    truncated = false;',
+  '  }',
+  '}',
+].join('\n');
+
+/** Мутации фикстуры `CLOUD_FILL_CHECKS` по одной записи линии: запись, имя кейса, испорченный текст. */
+const CLOUD_FILL_MUTATIONS: ReadonlyArray<{ record: string; label: string; text: string }> = [
+  {
+    record: 'волна 25: базовый кегль CLOUD_FONT_PX = CLOUD_CHIP_FONT',
+    label: 'CLOUD_FILL_CHECKS: базовый кегль не CLOUD_CHIP_FONT — красный',
+    text: CLOUD_FILL_GOOD_LAYOUT.replace(
+      'export const CLOUD_FONT_PX = CLOUD_CHIP_FONT;',
+      'export const CLOUD_FONT_PX = 12;',
+    ),
+  },
+  {
+    record: 'волна 25: зона иконки CLOUD_ICON_ZONE_RATIO = 0.25',
+    label: 'CLOUD_FILL_CHECKS: зона иконки 0.25 изменена — красный',
+    text: CLOUD_FILL_GOOD_LAYOUT.replace(
+      'export const CLOUD_ICON_ZONE_RATIO = 0.25;',
+      'export const CLOUD_ICON_ZONE_RATIO = 0.3;',
+    ),
+  },
+  {
+    record: 'волна 25: высота иконки CLOUD_ICON_HEIGHT_RATIO = 0.4',
+    label: 'CLOUD_FILL_CHECKS: высота иконки 0.4 изменена — красный',
+    text: CLOUD_FILL_GOOD_LAYOUT.replace(
+      'export const CLOUD_ICON_HEIGHT_RATIO = 0.4;',
+      'export const CLOUD_ICON_HEIGHT_RATIO = 0.5;',
+    ),
+  },
+  {
+    record: 'волна 25: кап кегля CLOUD_FONT_MAX_PX = 64 и шаг сетки CLOUD_FONT_STEP_PX = 2',
+    label: 'CLOUD_FILL_CHECKS: кап 64/шаг 2 изменены — красный',
+    text: CLOUD_FILL_GOOD_LAYOUT.replace(
+      'export const CLOUD_FONT_MAX_PX = 64;',
+      'export const CLOUD_FONT_MAX_PX = 48;',
+    ),
+  },
+  {
+    record: 'волна 25: паддинги наполнения пропорциональны высоте (1/22 и 2/22)',
+    label: 'CLOUD_FILL_CHECKS: паддинги 1/22 и 2/22 изменены — красный',
+    text: CLOUD_FILL_GOOD_LAYOUT.replace(
+      'export const CLOUD_TEXT_PAD_RIGHT_RATIO = 2 / 22;',
+      'export const CLOUD_TEXT_PAD_RIGHT_RATIO = 3 / 22;',
+    ),
+  },
+  {
+    record: 'волна 25: зона иконки iconZoneWidth = w * CLOUD_ICON_ZONE_RATIO',
+    label: 'CLOUD_FILL_CHECKS: iconZoneWidth не от доли ширины — красный',
+    text: CLOUD_FILL_GOOD_LAYOUT.replace(
+      'const iconZoneWidth = w * CLOUD_ICON_ZONE_RATIO;',
+      'const iconZoneWidth = w * 0.25;',
+    ),
+  },
+  {
+    record: 'волна 25: размер иконки iconSize = h * CLOUD_ICON_HEIGHT_RATIO',
+    label: 'CLOUD_FILL_CHECKS: iconSize не от доли высоты — красный',
+    text: CLOUD_FILL_GOOD_LAYOUT.replace(
+      'const iconSize = h * CLOUD_ICON_HEIGHT_RATIO;',
+      'const iconSize = Math.min(18, h * CLOUD_ICON_HEIGHT_RATIO);',
+    ),
+  },
+  {
+    record: 'волна 25: центр иконки iconCenterX = -w / 2 + iconZoneWidth / 2',
+    label: 'CLOUD_FILL_CHECKS: iconCenterX не по центру зоны — красный',
+    text: CLOUD_FILL_GOOD_LAYOUT.replace(
+      'const iconCenterX = -w / 2 + iconZoneWidth / 2;',
+      'const iconCenterX = -w / 2 + iconZoneWidth;',
+    ),
+  },
+  {
+    record: 'волна 25: левый край текста textLeft = -w / 2 + iconZoneWidth',
+    label: 'CLOUD_FILL_CHECKS: textLeft не за зоной иконки — красный',
+    text: CLOUD_FILL_GOOD_LAYOUT.replace(
+      'const textLeft = -w / 2 + iconZoneWidth;',
+      'const textLeft = -w / 2 + iconZoneWidth + 4;',
+    ),
+  },
+  {
+    record: 'волна 25: ширина текста maxTextWidth = Math.max(0, w - iconZoneWidth - padRight)',
+    label: 'CLOUD_FILL_CHECKS: maxTextWidth без вычета padRight — красный',
+    text: CLOUD_FILL_GOOD_LAYOUT.replace(
+      'const maxTextWidth = Math.max(0, w - iconZoneWidth - padRight);',
+      'const maxTextWidth = Math.max(0, w - iconZoneWidth);',
+    ),
+  },
+  {
+    record: 'волна 25: бинарный поиск кегля по сетке 12..64',
+    label: 'CLOUD_FILL_CHECKS: бинарный поиск кегля снят — красный',
+    text: CLOUD_FILL_GOOD_LAYOUT.replace(
+      'let hi = Math.floor((CLOUD_FONT_MAX_PX - CLOUD_FONT_PX) / CLOUD_FONT_STEP_PX);',
+      'let hi = 26;',
+    ),
+  },
+  {
+    record: 'волна 25: не влезает при 12 — 12 px и truncated',
+    label: 'CLOUD_FILL_CHECKS: ветка truncated при 12 снята — красный',
+    text: CLOUD_FILL_GOOD_LAYOUT.replace('    truncated = true;', '    truncated = false;'),
+  },
+  {
+    record: 'волна 25: полный текст без многоточия проверяется по maxLines(f) (fits)',
+    label: 'CLOUD_FILL_CHECKS: fits без проверки maxLines(f) — красный',
+    text: CLOUD_FILL_GOOD_LAYOUT.replace(
+      'return full.length > 0 && full.length <= maxLinesFor(f);',
+      'return full.length > 0;',
+    ),
+  },
+  {
+    record: 'волна 25: пустой title/нет меры — 12 px и пустые строки',
+    label: 'CLOUD_FILL_CHECKS: ветка пустого title/нет меры снята — красный',
+    text: CLOUD_FILL_GOOD_LAYOUT.replace("if (normalized === '' || measure === null) {", "if (normalized === '') {"),
+  },
+  {
+    record: 'волна 25: фиксированные константы ревизии 4 удалены',
+    label: 'CLOUD_FILL_CHECKS: старая константа CLOUD_ICON_PX вернулась — красный',
+    text: `${CLOUD_FILL_GOOD_LAYOUT}\nexport const CLOUD_ICON_PX = 18;`,
+  },
+];
+
+/** Фикстура `LINK_WIDTH_CHECKS` (волна 25): `linkScreenWidthPx` с капом и отключением по высотам. */
+const LINK_WIDTH_GOOD_LAYOUT = [
+  'export function linkScreenWidthPx(',
+  '  baseScreenWidthPx: number,',
+  '  sourceScreenHeightPx: number,',
+  '  targetScreenHeightPx: number,',
+  '): number {',
+  '  const base =',
+  '    Number.isFinite(baseScreenWidthPx) && baseScreenWidthPx > 0 ? baseScreenWidthPx : 1;',
+  '  if (',
+  '    !Number.isFinite(sourceScreenHeightPx) ||',
+  '    !Number.isFinite(targetScreenHeightPx) ||',
+  '    !(sourceScreenHeightPx > 0) ||',
+  '    !(targetScreenHeightPx > 0)',
+  '  ) {',
+  '    return Math.max(1, base);',
+  '  }',
+  '  return Math.max(1, Math.min(base, Math.min(sourceScreenHeightPx, targetScreenHeightPx) / 2));',
+  '}',
+].join('\n');
+
+/** Мутации фикстуры `LINK_WIDTH_CHECKS` по одной записи линии. */
+const LINK_WIDTH_MUTATIONS: ReadonlyArray<{ record: string; label: string; text: string }> = [
+  {
+    record: 'волна 25: чистая linkScreenWidthPx(base, sourceHeight, targetHeight)',
+    label: 'LINK_WIDTH_CHECKS: функция linkScreenWidthPx переименована — красный',
+    text: LINK_WIDTH_GOOD_LAYOUT.replace(
+      'export function linkScreenWidthPx(',
+      'export function linkWidthCap(',
+    ),
+  },
+  {
+    record: 'волна 25: кап — половина меньшей высоты концов, пол 1 px',
+    label: 'LINK_WIDTH_CHECKS: пол 1 px снят — красный',
+    text: LINK_WIDTH_GOOD_LAYOUT.replace(
+      '  return Math.max(1, Math.min(base, Math.min(sourceScreenHeightPx, targetScreenHeightPx) / 2));',
+      '  return Math.min(base, Math.min(sourceScreenHeightPx, targetScreenHeightPx) / 2);',
+    ),
+  },
+  {
+    record: 'волна 25: нечисловые/≤0 высоты отключают кап, base нормализуется к 1',
+    label: 'LINK_WIDTH_CHECKS: нормализация base снята — красный',
+    text: LINK_WIDTH_GOOD_LAYOUT.replace(
+      '  const base =\n    Number.isFinite(baseScreenWidthPx) && baseScreenWidthPx > 0 ? baseScreenWidthPx : 1;',
+      '  const base = baseScreenWidthPx;',
+    ),
+  },
+];
+
+/** Фикстура проводки волны 25 в движке: метрики, кэши, кап, probe, экспорт, сбросы. */
+const WAVE25_GOOD_ENGINE = [
+  'function applyNodeDetails(node: TimelapseNode, ref: ThoughtRef): void {',
+  '  node.title = ref.title;',
+  '  node.iconAttachmentId = ref.icon_attachment_id ?? null;',
+  "  node.textCache.fillKey = '';",
+  '  node.textCache.fill = null;',
+  '}',
+  'function drawCloudFill(ctx, node, w, h, fg) {',
+  '  const metrics = fillMetricsFor(node, w, h, ctx);',
+  '  const { fontPx, iconSize, iconCenterX, textLeft, lineHeight, lines } = metrics;',
+  '  drawNodeCloudIcon(ctx, node, iconCenterX, 0, iconSize, fg);',
+  '  for (const line of lines) {',
+  '    ctx.fillText(line, textLeft, 0);',
+  '  }',
+  '}',
+  'export function measureFillText(',
+  '  text: string,',
+  '  fontSpec: string,',
+  '  measureTextCache: Map<string, number>,',
+  '  fallback?: CanvasRenderingContext2D | null,',
+  '): number {',
+  '  const key = `${fontSpec}|${text}`;',
+  '  const cached = measureTextCache.get(key);',
+  '  if (cached !== undefined) return cached;',
+  '  const ctx = measureContext() ?? fallback ?? null;',
+  '  if (ctx === null) return 0;',
+  '  if (measureTextCache.size >= FILL_MEASURE_CACHE_MAX) measureTextCache.clear();',
+  '  measureTextCache.set(key, width);',
+  '  return width;',
+  '}',
+  'export function fillMetricsForNode(',
+  '  node: {',
+  '    title: string;',
+  '    bold: boolean;',
+  '    italic: boolean;',
+  '    textCache: CloudFillTextCache;',
+  '  },',
+  '  w: number,',
+  '  h: number,',
+  '  fontFamily: string,',
+  '  measureTextCache: Map<string, number>,',
+  '  fallback?: CanvasRenderingContext2D | null,',
+  '): CloudFillMetrics {',
+  "  const weight = node.bold ? '600' : '400';",
+  "  const italic = node.italic ? 'italic ' : '';",
+  '  const key = `${node.title}|${Math.round(w)}|${Math.round(h)}|${weight}|${italic}`;',
+  '  if (node.textCache.fillKey === key && node.textCache.fill !== null) {',
+  '    return node.textCache.fill;',
+  '  }',
+  '  const metrics = cloudFillMetrics(',
+  '    w,',
+  '    h,',
+  '    node.title,',
+  '    (text, f) =>',
+  '      measureFillText(text, `${italic}${weight} ${f}px ${fontFamily}`, measureTextCache, fallback),',
+  '    { bold: node.bold, italic: node.italic },',
+  '  );',
+  '  node.textCache.fillKey = key;',
+  '  node.textCache.fill = metrics;',
+  '  return metrics;',
+  '}',
+  'function fillMetricsFor(',
+  '  node: TimelapseNode,',
+  '  w: number,',
+  '  h: number,',
+  '  fallback?: CanvasRenderingContext2D | null,',
+  '): CloudFillMetrics {',
+  '  return fillMetricsForNode(node, w, h, tokens.fontFamily, measureTextCache, fallback);',
+  '}',
+  'function updateHoverIcon(node: TimelapseNode, anchorWidth: number, anchorHeight: number): boolean {',
+  '  const metrics = cloudFillMetrics(w, h);',
+  '  const iconCenterX = metrics.iconCenterX;',
+  '  const left = anchorWidth / 2 + iconCenterX - metrics.iconSize / 2;',
+  '  const top = anchorHeight / 2 - metrics.iconSize / 2;',
+  '}',
+  'function buildExportClouds() {',
+  '  if (normal) {',
+  '    const metrics = fillMetricsFor(node, w, h, measurer);',
+  '    const fontPx = metrics.fontPx;',
+  '    const lineHeight = metrics.lineHeight;',
+  '    const iconSize = metrics.iconSize;',
+  '    const iconX = metrics.iconLeft;',
+  '    const iconY = (h - iconSize) / 2;',
+  '    const textLeft = w / 2 + metrics.textLeft;',
+  '    const lineCount = Math.max(1, metrics.lines.length);',
+  '    const blockHeight = lineCount * lineHeight;',
+  '    title = {',
+  '      fontSize: fontPx,',
+  "      fontWeight: node.bold ? '600' : '400',",
+  '    };',
+  '  }',
+  '}',
+  'function probe(): TimelapseProbeSnapshot | null {',
+  '  for (const node of nodes) {',
+  '    const fill = fillMetricsFor(node, width, height);',
+  '    visibleNodes.push({',
+  '      fontPx: fill.fontPx,',
+  '      iconPx: fill.iconSize,',
+  '      maxTextLines: fill.maxLines,',
+  '      fontTruncated: fill.truncated,',
+  "      fillDrawn: cloudMode === 'clouds' && cloudDetailFactor(width) > 0.01,",
+  '    });',
+  '  }',
+  '  const probeScale = frameScale > 0 ? frameScale : viewScale;',
+  '  const probeLinks: TimelapseProbeLink[] = [];',
+  '  for (const link of links) {',
+  '    const baseWidthPx = linkWidthPxAt(link, probeScale);',
+  "    if (cloudMode === 'points') {",
+  '      probeLinks.push({',
+  '        capPx: null,',
+  '      });',
+  '    } else {',
+  '      const capPx = Math.min(s.cloudHeight * probeScale, t.cloudHeight * probeScale) / 2;',
+  '      probeLinks.push({',
+  '        widthPx: linkScreenWidthFor(link, probeScale),',
+  '      });',
+  '    }',
+  '  }',
+  '  return {',
+  '    nodes: visibleNodes,',
+  '    links: probeLinks,',
+  '  };',
+  '}',
+  'function linkWidthPxAt(link: TimelapseGraphLink, scale: number): number {',
+  '  const base = link.width > 0 ? link.width : 1;',
+  '  const factor = Math.max(1, Math.min(3, scale / Math.max(lastFitZoom, 1e-6)));',
+  '  return Math.max(1, base * factor);',
+  '}',
+  'function linkScreenWidthFor(link: TimelapseGraphLink, scale: number): number {',
+  '  const base = linkWidthPxAt(link, scale);',
+  "  if (cloudMode === 'points') return base;",
+  '  const s = link.sNode;',
+  '  const t = link.tNode;',
+  '  return linkScreenWidthPx(base, s.cloudHeight * scale, t.cloudHeight * scale);',
+  '}',
+  '.linkWidth((link) => linkScreenWidthFor(link, viewScale))',
+  'function handleResize(): void {',
+  '  if (destroyed) return;',
+  '  viewWidth = w;',
+  '  viewHeight = h;',
+  '  measureTextCache.clear();',
+  '}',
+  'refreshTheme() {',
+  '  appliedThemeKey = themeSignature();',
+  '  measureTextCache.clear();',
+  '  for (const node of nodes) {',
+  "    node.textCache.nameKey = '';",
+  "    node.textCache.fillKey = '';",
+  '    node.textCache.fill = null;',
+  '  }',
+  '}',
+  'clear() {',
+  '  if (destroyed) return;',
+  '  for (const node of nodes) {',
+  "    node.textCache.fillKey = '';",
+  '    node.textCache.fill = null;',
+  '  }',
+  '  nodes = [];',
+  '}',
+].join('\n');
+
+/** Записи `ENGINE_WIRING_CHECKS` волны 25 (имя оканчивается на «(волна 25)»). */
+const WAVE25_ENGINE_CHECKS = ENGINE_WIRING_CHECKS.filter((check) =>
+  check.name.endsWith('(волна 25)'),
+);
+
+/** Мутации фикстуры `WAVE25_GOOD_ENGINE` по одной записи линии. */
+const WAVE25_ENGINE_MUTATIONS: ReadonlyArray<{ record: string; label: string; text: string }> = [
+  {
+    record: 'linkWidth: кап по меньшему облачку (волна 25)',
+    label: 'волна 25: движок — linkWidth без капа (linkWidthPxAt) — красный',
+    text: WAVE25_GOOD_ENGINE.replace(
+      '.linkWidth((link) => linkScreenWidthFor(link, viewScale))',
+      '.linkWidth((link) => linkWidthPxAt(link, viewScale))',
+    ),
+  },
+  {
+    record: 'облачко: кэш имени и метрик наполнения (волна 25)',
+    label: 'волна 25: движок — кэш имени без fillKey — красный',
+    text: WAVE25_GOOD_ENGINE.replace(
+      "    node.textCache.nameKey = '';\n    node.textCache.fillKey = '';",
+      "    node.textCache.fillKey = '';",
+    ),
+  },
+  {
+    record: 'облачко: метрики наполнения из fillMetricsFor (волна 25)',
+    label: 'волна 25: движок — drawCloudFill без fillMetricsFor — красный',
+    text: WAVE25_GOOD_ENGINE.replace(
+      '  const metrics = fillMetricsFor(node, w, h, ctx);\n  const { fontPx, iconSize, iconCenterX, textLeft, lineHeight, lines } = metrics;',
+      '  const metrics = cloudFillMetrics(w, h);\n  const { fontPx, iconSize, iconCenterX, textLeft, lineHeight, lines } = metrics;',
+    ),
+  },
+  {
+    record: 'облачко: иконка в левой зоне по метрикам (волна 25)',
+    label: 'волна 25: движок — иконка вне левой зоны — красный',
+    text: WAVE25_GOOD_ENGINE.replace(
+      'drawNodeCloudIcon(ctx, node, iconCenterX, 0, iconSize, fg);',
+      'drawNodeCloudIcon(ctx, node, -w / 2 + 8, 0, 18, fg);',
+    ),
+  },
+  {
+    record: 'облачко: строки надписи из метрик (волна 25)',
+    label: 'волна 25: движок — строки не из метрик — красный',
+    text: WAVE25_GOOD_ENGINE.replace('for (const line of lines) {', 'for (const line of []) {'),
+  },
+  {
+    record: 'облачко: общий кэш замеров measureFillText (волна 25)',
+    label: 'волна 25: движок — measureFillText без общего кэша — красный',
+    text: WAVE25_GOOD_ENGINE.replace(
+      'const cached = measureTextCache.get(key);',
+      'const cached = undefined;',
+    ),
+  },
+  {
+    record: 'облачко: общий кэш замеров measureFillText (волна 25)',
+    label: 'волна 25: движок — ключ measureFillText без fontSpec — красный',
+    text: WAVE25_GOOD_ENGINE.replace(
+      'const key = `${fontSpec}|${text}`;',
+      'const key = text;',
+    ),
+  },
+  {
+    record: 'облачко: кэш метрик на узле fillMetricsFor (волна 25)',
+    label: 'волна 25: движок — fillMetricsFor без кэша узла — красный',
+    text: WAVE25_GOOD_ENGINE.replace(
+      'if (node.textCache.fillKey === key && node.textCache.fill !== null) {',
+      'if (false) {',
+    ),
+  },
+  {
+    record: 'облачко: кэш метрик на узле fillMetricsFor (волна 25)',
+    label: 'волна 25: движок — ключ fillKey без начертания — красный',
+    text: WAVE25_GOOD_ENGINE.replace(
+      'const key = `${node.title}|${Math.round(w)}|${Math.round(h)}|${weight}|${italic}`;',
+      'const key = `${node.title}|${Math.round(w)}|${Math.round(h)}`;',
+    ),
+  },
+  {
+    record: 'облачко: fillMetricsFor пробрасывает fallback ctx (волна 25)',
+    label: 'волна 25: движок — fillMetricsFor без fallback ctx — красный',
+    text: WAVE25_GOOD_ENGINE.replace(
+      '  return fillMetricsForNode(node, w, h, tokens.fontFamily, measureTextCache, fallback);',
+      '  return fillMetricsForNode(node, w, h, tokens.fontFamily, measureTextCache);',
+    ),
+  },
+  {
+    record: 'облачко: applyNodeDetails сбрасывает кэш метрик наполнения (волна 25)',
+    label: 'волна 25: движок — applyNodeDetails без сброса кэша наполнения — красный',
+    text: WAVE25_GOOD_ENGINE.replace(
+      "  node.iconAttachmentId = ref.icon_attachment_id ?? null;\n  node.textCache.fillKey = '';\n  node.textCache.fill = null;",
+      '  node.iconAttachmentId = ref.icon_attachment_id ?? null;',
+    ),
+  },
+  {
+    record: 'облачко: мишень Ctrl-наведения по метрикам (волна 25)',
+    label: 'волна 25: движок — updateHoverIcon по старым padLeft — красный',
+    text: WAVE25_GOOD_ENGINE.replace(
+      'const iconCenterX = metrics.iconCenterX;',
+      'const iconCenterX = -w / 2 + metrics.padLeft + metrics.iconSize / 2;',
+    ),
+  },
+  {
+    record: 'облачко: экспорт — метрики fillMetricsFor (волна 25)',
+    label: 'волна 25: движок — экспорт без iconLeft — красный',
+    text: WAVE25_GOOD_ENGINE.replace('const iconX = metrics.iconLeft;', 'const iconX = metrics.padLeft;'),
+  },
+  {
+    record: 'облачко: экспорт — строки и кегль из метрик (волна 25)',
+    label: 'волна 25: движок — экспорт с фиксированной строкой — красный',
+    text: WAVE25_GOOD_ENGINE.replace(
+      'const lineCount = Math.max(1, metrics.lines.length);',
+      'const lineCount = 1;',
+    ),
+  },
+  {
+    record: 'облачко: probe — fontTruncated и fillDrawn (волна 25)',
+    label: 'волна 25: движок — probe без fontTruncated — красный',
+    text: WAVE25_GOOD_ENGINE.replace('fontTruncated: fill.truncated,', 'fontTruncated: false,'),
+  },
+  {
+    record: 'связи: толщина по свойствам linkWidthPxAt (волна 25)',
+    label: 'волна 25: движок — linkWidthPxAt без явного масштаба — красный',
+    text: WAVE25_GOOD_ENGINE.replace(
+      'const factor = Math.max(1, Math.min(3, scale / Math.max(lastFitZoom, 1e-6)));',
+      'const factor = Math.max(1, Math.min(3, viewScale / Math.max(lastFitZoom, 1e-6)));',
+    ),
+  },
+  {
+    record: 'связи: итоговая толщина linkScreenWidthFor с капом (волна 25)',
+    label: 'волна 25: движок — linkScreenWidthFor без капа — красный',
+    text: WAVE25_GOOD_ENGINE.replace(
+      'return linkScreenWidthPx(base, s.cloudHeight * scale, t.cloudHeight * scale);',
+      'return base;',
+    ),
+  },
+  {
+    record: 'связи: probe — widthPx/baseWidthPx/capPx (волна 25)',
+    label: 'волна 25: движок — probe без масштаба кадра — красный',
+    text: WAVE25_GOOD_ENGINE.replace(
+      'const probeScale = frameScale > 0 ? frameScale : viewScale;',
+      'const probeScale = viewScale;',
+    ),
+  },
+  {
+    record: 'кэш замеров: сброс в refreshTheme (волна 25)',
+    label: 'волна 25: движок — refreshTheme без сброса кэша — красный',
+    text: WAVE25_GOOD_ENGINE.replace(
+      '  appliedThemeKey = themeSignature();\n  measureTextCache.clear();',
+      '  appliedThemeKey = themeSignature();',
+    ),
+  },
+  {
+    record: 'кэш замеров: сброс в handleResize (волна 25)',
+    label: 'волна 25: движок — handleResize без сброса кэша — красный',
+    text: WAVE25_GOOD_ENGINE.replace(
+      '  viewWidth = w;\n  viewHeight = h;\n  measureTextCache.clear();',
+      '  viewWidth = w;\n  viewHeight = h;',
+    ),
+  },
+  {
+    record: 'кэш метрик: clear сбрасывает fillKey/fill (волна 25)',
+    label: 'волна 25: движок — clear без сброса fillKey/fill — красный',
+    text: WAVE25_GOOD_ENGINE.replace(
+      "clear() {\n  if (destroyed) return;\n  for (const node of nodes) {\n    node.textCache.fillKey = '';\n    node.textCache.fill = null;\n  }\n  nodes = [];",
+      "clear() {\n  if (destroyed) return;\n  for (const node of nodes) {\n    node.textCache.fillKey = '';\n  }\n  nodes = [];",
+    ),
+  },
+];
+
+/** Кейсы самопроверки волны 25: адресные мутации линий и «все записи на месте — чисто». */
+const WAVE25_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
+  ...CLOUD_FILL_MUTATIONS.map((m) => ({
+    name: m.label,
+    run: (): void => {
+      assert.deepEqual(
+        requirementCheckViolations(m.text, CLOUD_FILL_CHECKS, 'CLOUD_FILL_CHECKS'),
+        expectedRecordViolation(CLOUD_FILL_CHECKS, m.record),
+      );
+    },
+  })),
+  {
+    name: 'CLOUD_FILL_CHECKS: все записи на месте — чисто',
+    run: (): void => {
+      assert.deepEqual(
+        requirementCheckViolations(CLOUD_FILL_GOOD_LAYOUT, CLOUD_FILL_CHECKS, 'CLOUD_FILL_CHECKS'),
+        [],
+      );
+    },
+  },
+  ...LINK_WIDTH_MUTATIONS.map((m) => ({
+    name: m.label,
+    run: (): void => {
+      assert.deepEqual(
+        requirementCheckViolations(m.text, LINK_WIDTH_CHECKS, 'LINK_WIDTH_CHECKS'),
+        expectedRecordViolation(LINK_WIDTH_CHECKS, m.record),
+      );
+    },
+  })),
+  {
+    name: 'LINK_WIDTH_CHECKS: все записи на месте — чисто',
+    run: (): void => {
+      assert.deepEqual(
+        requirementCheckViolations(LINK_WIDTH_GOOD_LAYOUT, LINK_WIDTH_CHECKS, 'LINK_WIDTH_CHECKS'),
+        [],
+      );
+    },
+  },
+  ...WAVE25_ENGINE_MUTATIONS.map((m) => ({
+    name: m.label,
+    run: (): void => {
+      const line = ENGINE_WIRING_CHECKS.filter((check) => check.name === m.record);
+      assert.deepEqual(
+        requirementCheckViolations(m.text, line, 'WAVE25'),
+        expectedRecordViolation(line, m.record),
+      );
+    },
+  })),
+  {
+    name: 'волна 25: проводка движка (метрики, кэши, кап, probe) — чисто',
+    run: (): void => {
+      assert.deepEqual(
+        requirementCheckViolations(WAVE25_GOOD_ENGINE, WAVE25_ENGINE_CHECKS, 'WAVE25'),
+        [],
+      );
+    },
+  },
+];
 
 /**
  * Таблица самопроверки: кейсы «должно краснить» и «должно быть чисто» на
@@ -3484,13 +4349,28 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
   },
   // --- Линия подсветки без утолщения (волна 20, ошибка e696e23f) ---
   {
+    name: 'подсветка связи: толщина без капа (linkWidthPx(link)/scale) — красный (волна 25)',
+    run: () =>
+      assert.deepEqual(
+        requirementCheckViolations(
+          HIGHLIGHT_LINE_GOOD_ENGINE.replace(
+            'const lineWidth = linkScreenWidthFor(link, scale) / scale;',
+            'const lineWidth = linkWidthPx(link) / scale;',
+          ),
+          ENGINE_WIRING_CHECKS.filter((check) => check.name === HIGHLIGHT_LINE_NAME),
+          'HIGHLIGHT_LINE',
+        ),
+        [`${HIGHLIGHT_LINE_NAME}: ${HIGHLIGHT_LINE_REASON}`],
+      ),
+  },
+  {
     name: 'подсветка связи: толщина с добавкой — красный (волна 20)',
     run: () =>
       assert.deepEqual(
         requirementCheckViolations(
           HIGHLIGHT_LINE_GOOD_ENGINE.replace(
-            'const lineWidth = linkWidthPx(link) / scale;',
-            'const lineWidth = (linkWidthPx(link) + LINK_HIGHLIGHT_EXTRA_WIDTH_PX) / scale;',
+            'const lineWidth = linkScreenWidthFor(link, scale) / scale;',
+            'const lineWidth = (linkScreenWidthFor(link, scale) + LINK_HIGHLIGHT_EXTRA_WIDTH_PX) / scale;',
           ),
           ENGINE_WIRING_CHECKS.filter((check) => check.name === HIGHLIGHT_LINE_NAME),
           'HIGHLIGHT_LINE',
@@ -4323,6 +5203,7 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
         [],
       ),
   },
+  ...WAVE25_CASES,
 ];
 
 /**
@@ -4399,6 +5280,7 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'CLOUD_NAME_LAYOUT_CHECKS: все записи на месте — чисто',
   'камера: ранний return в followDemoCamera — красный (волна 12)',
   'камера: followDemoCamera без раннего return — чисто (волна 12)',
+  'подсветка связи: толщина без капа (linkWidthPx(link)/scale) — красный (волна 25)',
   'подсветка связи: толщина с добавкой — красный (волна 20)',
   'подсветка связи: присваивание ширины с добавкой — красный (волна 20)',
   'подсветка связи: толщина как у обычной линии — чисто (волна 20)',
@@ -4460,6 +5342,48 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'волна 24: предпоказ выкл — проверка краснеет без подсветки новой мысли',
   'волна 24: setData previewNew — проверка краснеет при default false',
   'волна 24: проводка предпоказа и мишени — чисто',
+  'CLOUD_FILL_CHECKS: базовый кегль не CLOUD_CHIP_FONT — красный',
+  'CLOUD_FILL_CHECKS: зона иконки 0.25 изменена — красный',
+  'CLOUD_FILL_CHECKS: высота иконки 0.4 изменена — красный',
+  'CLOUD_FILL_CHECKS: кап 64/шаг 2 изменены — красный',
+  'CLOUD_FILL_CHECKS: паддинги 1/22 и 2/22 изменены — красный',
+  'CLOUD_FILL_CHECKS: iconZoneWidth не от доли ширины — красный',
+  'CLOUD_FILL_CHECKS: iconSize не от доли высоты — красный',
+  'CLOUD_FILL_CHECKS: iconCenterX не по центру зоны — красный',
+  'CLOUD_FILL_CHECKS: textLeft не за зоной иконки — красный',
+  'CLOUD_FILL_CHECKS: maxTextWidth без вычета padRight — красный',
+  'CLOUD_FILL_CHECKS: бинарный поиск кегля снят — красный',
+  'CLOUD_FILL_CHECKS: ветка truncated при 12 снята — красный',
+  'CLOUD_FILL_CHECKS: fits без проверки maxLines(f) — красный',
+  'CLOUD_FILL_CHECKS: ветка пустого title/нет меры снята — красный',
+  'CLOUD_FILL_CHECKS: старая константа CLOUD_ICON_PX вернулась — красный',
+  'CLOUD_FILL_CHECKS: все записи на месте — чисто',
+  'LINK_WIDTH_CHECKS: функция linkScreenWidthPx переименована — красный',
+  'LINK_WIDTH_CHECKS: пол 1 px снят — красный',
+  'LINK_WIDTH_CHECKS: нормализация base снята — красный',
+  'LINK_WIDTH_CHECKS: все записи на месте — чисто',
+  'волна 25: движок — linkWidth без капа (linkWidthPxAt) — красный',
+  'волна 25: движок — кэш имени без fillKey — красный',
+  'волна 25: движок — drawCloudFill без fillMetricsFor — красный',
+  'волна 25: движок — иконка вне левой зоны — красный',
+  'волна 25: движок — строки не из метрик — красный',
+  'волна 25: движок — measureFillText без общего кэша — красный',
+  'волна 25: движок — ключ measureFillText без fontSpec — красный',
+  'волна 25: движок — fillMetricsFor без кэша узла — красный',
+  'волна 25: движок — ключ fillKey без начертания — красный',
+  'волна 25: движок — fillMetricsFor без fallback ctx — красный',
+  'волна 25: движок — applyNodeDetails без сброса кэша наполнения — красный',
+  'волна 25: движок — updateHoverIcon по старым padLeft — красный',
+  'волна 25: движок — экспорт без iconLeft — красный',
+  'волна 25: движок — экспорт с фиксированной строкой — красный',
+  'волна 25: движок — probe без fontTruncated — красный',
+  'волна 25: движок — linkWidthPxAt без явного масштаба — красный',
+  'волна 25: движок — linkScreenWidthFor без капа — красный',
+  'волна 25: движок — probe без масштаба кадра — красный',
+  'волна 25: движок — refreshTheme без сброса кэша — красный',
+  'волна 25: движок — handleResize без сброса кэша — красный',
+  'волна 25: движок — clear без сброса fillKey/fill — красный',
+  'волна 25: проводка движка (метрики, кэши, кап, probe) — чисто',
 ];
 
 /**
@@ -4503,7 +5427,7 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
   {
     name: 'линии включения: assertNonEmptyLines проверяет все линии',
     pattern:
-      /function assertNonEmptyLines\(\): void \{[\s\S]*?WAVE4_MODULE_FILES\.length > 0[\s\S]*?PURE_MODULES\.length > 0[\s\S]*?EXPECTED_ENGINE_CLASSES\.length > 0[\s\S]*?ENGINE_WIRING_CHECKS\.length > 0[\s\S]*?SCREEN_WIRING_CHECKS\.length > 0[\s\S]*?ICON_SOURCE_CHECKS\.length > 0[\s\S]*?REMINDER_SELECTOR_CHECKS\.length > 0[\s\S]*?BUDGET_CONSTANT_CHECKS\.length > 0[\s\S]*?CSS_CHECKS\.length > 0[\s\S]*?HIDE_INACTIVE_CHECKS\.length > 0[\s\S]*?CLOUD_NAME_LAYOUT_CHECKS\.length > 0[\s\S]*?LINK_ARROW_CHECKS\.length > 0[\s\S]*?BUDGET_LOCALE_FILES\.length > 0[\s\S]*?BUDGET_LOCALE_KEYS\.length > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0/,
+      /function assertNonEmptyLines\(\): void \{[\s\S]*?WAVE4_MODULE_FILES\.length > 0[\s\S]*?PURE_MODULES\.length > 0[\s\S]*?EXPECTED_ENGINE_CLASSES\.length > 0[\s\S]*?ENGINE_WIRING_CHECKS\.length > 0[\s\S]*?SCREEN_WIRING_CHECKS\.length > 0[\s\S]*?ICON_SOURCE_CHECKS\.length > 0[\s\S]*?REMINDER_SELECTOR_CHECKS\.length > 0[\s\S]*?BUDGET_CONSTANT_CHECKS\.length > 0[\s\S]*?CSS_CHECKS\.length > 0[\s\S]*?HIDE_INACTIVE_CHECKS\.length > 0[\s\S]*?CLOUD_NAME_LAYOUT_CHECKS\.length > 0[\s\S]*?LINK_ARROW_CHECKS\.length > 0[\s\S]*?CLOUD_FILL_CHECKS\.length > 0[\s\S]*?LINK_WIDTH_CHECKS\.length > 0[\s\S]*?BUDGET_LOCALE_FILES\.length > 0[\s\S]*?BUDGET_LOCALE_KEYS\.length > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0/,
     reason: 'проверка непустоты линий включения ослаблена или снята',
   },
   {
@@ -4581,6 +5505,16 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
     reason: 'реальный вызов проверок проводки стрелок (волна 18) снят из it',
   },
   {
+    name: 'позитив вызова: requirementCheckViolations(layout, CLOUD_FILL_CHECKS, …)',
+    pattern: /requirementCheckViolations\(layout, CLOUD_FILL_CHECKS, 'CLOUD_FILL_CHECKS'\)/,
+    reason: 'реальный вызов проверок наполнения облачка (волна 25) снят из it',
+  },
+  {
+    name: 'позитив вызова: requirementCheckViolations(layout, LINK_WIDTH_CHECKS, …)',
+    pattern: /requirementCheckViolations\(layout, LINK_WIDTH_CHECKS, 'LINK_WIDTH_CHECKS'\)/,
+    reason: 'реальный вызов проверок толщины линии с капом (волна 25) снят из it',
+  },
+  {
     name: 'позитив вызова: финальный кадр покоя связывает условие и requestRedraw();',
     pattern:
       /const CLOUD_NAME_PRE_SETTLE =\s*\/if \\\(\\s\*nameLayoutState !== null &&\\s\*nameLayoutState\\\.hysteresisActive &&\\s\*now >= nameLayoutState\\\.updatedAtMs &&\\s\*now - nameLayoutState\\\.updatedAtMs >= CLOUD_NAME_LAYOUT_DEBOUNCE_MS\\s\*\\\) \\{\\s\*requestRedraw\\\(\\\);\\s\*\\\}\/;/,
@@ -4609,6 +5543,8 @@ const GUARD_POSITIVE_BASELINE: readonly string[] = [
   'позитив вызова: шаблоны сбросов имён setPosition/clear/beginExportRecording спрашиваются',
   'позитив вызова: requirementCheckViolations(layout, LINK_ARROW_CHECKS, …)',
   'позитив вызова: проводка стрелок linkArrowWiringViolations',
+  'позитив вызова: requirementCheckViolations(layout, CLOUD_FILL_CHECKS, …)',
+  'позитив вызова: requirementCheckViolations(layout, LINK_WIDTH_CHECKS, …)',
   'позитив вызова: финальный кадр покоя связывает условие и requestRedraw();',
 ];
 
@@ -4677,6 +5613,16 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
       requirementCheckViolations(layout, LINK_ARROW_CHECKS, 'LINK_ARROW_CHECKS'),
       [],
       'волна 18: альфа стрелок направлений связей (linkArrowAlpha) нарушена',
+    );
+    assert.deepEqual(
+      requirementCheckViolations(layout, CLOUD_FILL_CHECKS, 'CLOUD_FILL_CHECKS'),
+      [],
+      'волна 25: наполнение детального облачка пропорционально облачку (cloudFillMetrics) нарушено',
+    );
+    assert.deepEqual(
+      requirementCheckViolations(layout, LINK_WIDTH_CHECKS, 'LINK_WIDTH_CHECKS'),
+      [],
+      'волна 25: толщина линии с капом по меньшему облачку (linkScreenWidthPx) нарушена',
     );
   });
 
@@ -4877,10 +5823,10 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'cd67d2b9c5333308';
+const SELF_SOURCE_SKELETON_HASH = '5b4789214562b828';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
-  { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '5c662e23579f8fd6' },
+  { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '7872fe5d501bf6c3' },
   { name: 'движок force-graph и экран связаны с проекцией, часами, камерой, живым режимом и кликами', hash: '630d091c787bb829' },
   { name: 'иконки, уведомление о недоступности движка, метрики и стили на месте', hash: '7715e78441c52b6e' },
   { name: 'ключ уведомления о недоступности движка есть во всех трёх словарях, ключей бюджета нет', hash: '992079c1d89877e8' },

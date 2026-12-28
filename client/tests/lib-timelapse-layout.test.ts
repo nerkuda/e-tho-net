@@ -16,20 +16,20 @@ import {
   CLOUD_CHARGE_DISTANCE_MAX,
   CLOUD_CHARGE_STRENGTH,
   CLOUD_CHIP_FONT,
-  CLOUD_CHIP_GAP,
   CLOUD_CHIP_HEIGHT,
   CLOUD_CHIP_ICON,
   CLOUD_CHIP_PAD_LEFT,
   CLOUD_CHIP_PAD_RIGHT,
-  CLOUD_CHIP_PAD_Y,
   CLOUD_DEGREE_STEP_LINKS,
   CLOUD_DEGREE_STEP_WIDTH,
+  CLOUD_FONT_MAX_PX,
   CLOUD_FONT_PX,
+  CLOUD_FONT_STEP_PX,
   CLOUD_FULL_MIN_PX,
-  CLOUD_GAP_PX,
   CLOUD_HEIGHT_RATIO,
   CLOUD_HIT_PAD_PX,
-  CLOUD_ICON_PX,
+  CLOUD_ICON_HEIGHT_RATIO,
+  CLOUD_ICON_ZONE_RATIO,
   CLOUD_INITIAL_SPACING,
   CLOUD_ISOLATED_CENTROID_STRENGTH,
   CLOUD_ISOLATED_COLLIDE_GAP,
@@ -45,10 +45,9 @@ import {
   CLOUD_NAME_LAYOUT_DEBOUNCE_MS,
   CLOUD_NAME_LAYOUT_MARGIN_PX,
   CLOUD_NAME_LAYOUT_MOTION_EPS_PX,
-  CLOUD_PAD_LEFT_PX,
-  CLOUD_PAD_RIGHT_PX,
-  CLOUD_PAD_Y_PX,
   CLOUD_SPAWN_JITTER,
+  CLOUD_TEXT_PAD_RIGHT_RATIO,
+  CLOUD_TEXT_PAD_Y_RATIO,
   DEMO_CLOUD_HEIGHT_PX,
   DEMO_CLOUD_WIDTH_PX,
   DEMO_FLIGHT_BASE_MS,
@@ -106,6 +105,7 @@ import {
   HIGHLIGHT_SIZE_SCALE,
   LINK_STRENGTH_MIN,
   linkArrowAlpha,
+  linkScreenWidthPx,
   linkStrengthFor,
   pointRadius,
   PLAYBACK_SOFT_ALPHA,
@@ -156,16 +156,18 @@ describe('cloudSize (вес = размер, 851c65e6; ревизия 6: град
     assert.ok(many.width > few.width);
     assert.ok(many.height > few.height, 'высота растёт с весом');
     assert.ok(many.height < many.width, 'силуэт облачка вытянут по горизонтали');
-    // Фиксированные экранные метрики детального наполнения — как у чипа панели
-    // закреплённых: кегль 12, иконка 18, паддинги 8/2/1, зазор 4 (ревизия 4).
+    // Наполнение детального облачка (волна 25): пропорционально облачку.
+    // Базовый/минимальный кегль — 12 (сетка 12…64 шаг 2), иконка — 0.4 высоты,
+    // зона иконки — левая ¼ ширины, паддинги пропорциональны высоте (1/22, 2/22).
     assert.equal(CLOUD_FONT_PX, CLOUD_CHIP_FONT);
     assert.equal(CLOUD_FONT_PX, 12);
-    assert.equal(CLOUD_ICON_PX, CLOUD_CHIP_ICON);
-    assert.equal(CLOUD_ICON_PX, 18);
-    assert.equal(CLOUD_PAD_LEFT_PX, CLOUD_CHIP_PAD_LEFT);
-    assert.equal(CLOUD_PAD_RIGHT_PX, CLOUD_CHIP_PAD_RIGHT);
-    assert.equal(CLOUD_PAD_Y_PX, CLOUD_CHIP_PAD_Y);
-    assert.equal(CLOUD_GAP_PX, CLOUD_CHIP_GAP);
+    assert.equal(CLOUD_FONT_MAX_PX, 64);
+    assert.equal(CLOUD_FONT_STEP_PX, 2);
+    assert.equal(CLOUD_ICON_ZONE_RATIO, 0.25);
+    assert.equal(CLOUD_ICON_HEIGHT_RATIO, 0.4);
+    assert.equal(CLOUD_TEXT_PAD_Y_RATIO, 1 / 22);
+    assert.equal(CLOUD_TEXT_PAD_RIGHT_RATIO, 2 / 22);
+    assert.equal(CLOUD_LINE_HEIGHT_RATIO, 1.25);
     assert.ok(CLOUD_CHIP_PAD_LEFT > CLOUD_CHIP_PAD_RIGHT);
   });
 
@@ -295,36 +297,136 @@ describe('linkArrowAlpha (стрелки направления связей, в
   });
 });
 
-describe('cloudFillMetrics (фиксированный кегль и перенос текста, ревизия 4)', () => {
-  it('при двух зумах fontPx и iconSize одинаковы — 12 и 18 экранных px', () => {
-    // Одно и то же облачко (высота 22 графовых) на зуме 2 и зуме 4.
-    const zoom2 = cloudFillMetrics(56 * 2, 22 * 2);
-    const zoom4 = cloudFillMetrics(56 * 4, 22 * 4);
-    assert.equal(zoom2.fontPx, 12);
-    assert.equal(zoom4.fontPx, 12);
-    assert.equal(zoom2.fontPx, zoom4.fontPx, 'кегль не масштабируется зумом');
-    assert.equal(zoom2.iconSize, 18);
-    assert.equal(zoom4.iconSize, 18);
-    assert.equal(zoom2.iconSize, zoom4.iconSize, 'иконка не масштабируется зумом');
-    assert.equal(zoom2.fontPx, CLOUD_FONT_PX);
-    assert.equal(zoom2.iconSize, CLOUD_ICON_PX);
+describe('cloudFillMetrics (волна 25: пропорциональное наполнение облачка)', () => {
+  const fakeMeasure = (text: string, fontPx: number): number => text.length * 0.6 * fontPx;
+
+  it('геометрия 112×44: зона иконки ¼, иконка 0.4h, паддинги от высоты, maxLines(12)=2', () => {
+    const m = cloudFillMetrics(112, 44);
+    assert.equal(m.w, 112);
+    assert.equal(m.h, 44);
+    assert.equal(m.iconZoneWidth, 28);
+    assert.ok(Math.abs(m.iconSize - 17.6) < 1e-9);
+    assert.equal(m.iconCenterX, -42);
+    assert.ok(Math.abs(m.iconLeft - 5.2) < 1e-9);
+    assert.equal(m.textLeft, -28);
+    assert.equal(m.padRight, 4);
+    assert.equal(m.padTop, 2);
+    assert.equal(m.maxTextWidth, 80);
+    assert.equal(m.fontPx, CLOUD_FONT_PX);
+    assert.equal(m.fontPx, 12);
+    assert.equal(m.lineHeight, 15);
+    assert.equal(m.maxLines, 2);
+    assert.deepEqual(m.lines, []);
+    assert.equal(m.truncated, false);
   });
 
-  it('текст переносится по ширине и высоте: при большом зуме строк и ширины больше', () => {
-    const zoom2 = cloudFillMetrics(112, 44);
-    const zoom4 = cloudFillMetrics(224, 88);
-    assert.equal(zoom2.lineHeight, Math.round(CLOUD_FONT_PX * CLOUD_LINE_HEIGHT_RATIO));
-    assert.equal(zoom2.maxLines, 2, '44 px: (44 − 2)/15 = 2 строки');
-    assert.equal(zoom4.maxLines, 5, '88 px: (88 − 2)/15 = 5 строк');
-    assert.ok(zoom4.maxLines > zoom2.maxLines);
-    assert.equal(zoom2.maxTextWidth, 112 - 8 - 18 - 4 - 2);
-    assert.ok(zoom4.maxTextWidth > zoom2.maxTextWidth);
-    assert.equal(zoom2.textLeft, -112 / 2 + 8 + 18 + 4);
-    assert.equal(zoom4.textLeft, -224 / 2 + 8 + 18 + 4);
-    // Минимум одна строка даже при высоте меньше строки; нечисло — нули.
-    assert.equal(cloudFillMetrics(60, 10).maxLines, 1);
-    assert.equal(cloudFillMetrics(Number.NaN, Number.NaN).maxTextWidth, 0);
-    assert.equal(cloudFillMetrics(0, 0).maxLines, 1);
+  it('геометрия 224×88: всё вдвое, зона текста уже прежней (160 вместо 192)', () => {
+    const m = cloudFillMetrics(224, 88);
+    assert.equal(m.iconZoneWidth, 56);
+    assert.ok(Math.abs(m.iconSize - 35.2) < 1e-9);
+    assert.equal(m.iconCenterX, -84);
+    assert.ok(Math.abs(m.iconLeft - 10.4) < 1e-9);
+    assert.equal(m.textLeft, -56);
+    assert.equal(m.padRight, 8);
+    assert.equal(m.padTop, 4);
+    assert.equal(m.maxTextWidth, 160);
+    assert.ok(m.maxTextWidth < 224 - 28 - 4, 'зона текста уже прежнего 192: иконка выросла');
+    assert.equal(m.maxLines, 5, '88 px: (88 − 8)/15 = 5 строк');
+    assert.equal(m.iconSize / m.h, 0.4);
+    assert.equal(m.iconCenterX / m.w, -0.375, 'iconCenterX = −3w/8');
+  });
+
+  it('короткое имя: кегль растёт с облачком, на сетке 12..64 шаг 2, при 12 влезает', () => {
+    const small = cloudFillMetrics(112, 44, 'Москва', fakeMeasure);
+    const big = cloudFillMetrics(224, 88, 'Москва', fakeMeasure);
+    assert.ok(small.fontPx > 12, 'кегль вырос с 12');
+    assert.ok(small.fontPx <= CLOUD_FONT_MAX_PX);
+    assert.equal((small.fontPx - CLOUD_FONT_PX) % CLOUD_FONT_STEP_PX, 0, 'кегль на сетке шага 2');
+    assert.equal(small.truncated, false);
+    assert.deepEqual(small.lines, ['Москва']);
+    assert.equal(small.fontPx, 22, '112×44: «Москва» влезает до 22 px');
+    assert.equal(big.fontPx, 44, '224×88: «Москва» влезает до 44 px');
+    assert.ok(big.fontPx > small.fontPx, 'на большем зуме кегль больше');
+    assert.equal(big.lineHeight, Math.round(big.fontPx * CLOUD_LINE_HEIGHT_RATIO));
+    assert.equal(big.maxLines, 1, 'при 44 px в 88-px облачко влезает одна строка');
+  });
+
+  it('короткое имя на огромном облачке упирается в кап 64', () => {
+    const huge = cloudFillMetrics(2000, 1000, 'Я', fakeMeasure);
+    assert.equal(huge.fontPx, CLOUD_FONT_MAX_PX);
+    assert.equal(huge.fontPx, 64);
+    assert.equal(huge.truncated, false);
+    assert.deepEqual(huge.lines, ['Я']);
+    for (const f of [12, 14, 16, 18, 20, 22, 24]) {
+      const m = cloudFillMetrics(200, 100 + f, 'Москва', fakeMeasure);
+      assert.ok(m.fontPx >= CLOUD_FONT_PX && m.fontPx <= CLOUD_FONT_MAX_PX);
+      assert.equal((m.fontPx - CLOUD_FONT_PX) % CLOUD_FONT_STEP_PX, 0);
+    }
+  });
+
+  it('длинное имя при 112×44: 12 px, перенос с многоточием, truncated', () => {
+    const title = 'Очень длинное название мысли для проверки переноса и многоточия';
+    const m = cloudFillMetrics(112, 44, title, fakeMeasure);
+    assert.equal(m.fontPx, 12);
+    assert.equal(m.truncated, true);
+    assert.ok(m.lines.length > 0 && m.lines.length <= m.maxLines, 'строк не больше maxLines(12)');
+    assert.equal(m.lines.length, 2);
+    assert.ok(m.lines[m.lines.length - 1]?.endsWith('…'), 'последняя строка с многоточием');
+  });
+
+  it('без меры/пустой title — 12 px и пустые строки; NaN/0 — геометрия нулей и maxLines=1', () => {
+    const noMeasure = cloudFillMetrics(112, 44, 'Москва');
+    assert.equal(noMeasure.fontPx, 12);
+    assert.deepEqual(noMeasure.lines, []);
+    assert.equal(noMeasure.truncated, false);
+    assert.equal(noMeasure.iconZoneWidth, 28, 'геометрия считается и без меры');
+    const blank = cloudFillMetrics(112, 44, '   ', fakeMeasure);
+    assert.equal(blank.fontPx, 12);
+    assert.deepEqual(blank.lines, []);
+    assert.equal(blank.truncated, false);
+    const zero = cloudFillMetrics(Number.NaN, 0, 'Москва', fakeMeasure);
+    assert.equal(zero.w, 0);
+    assert.equal(zero.h, 0);
+    assert.equal(zero.iconZoneWidth, 0);
+    assert.equal(zero.iconSize, 0);
+    assert.equal(zero.maxTextWidth, 0);
+    assert.equal(zero.padTop, 1);
+    assert.equal(zero.padRight, 1);
+    assert.equal(zero.maxLines, 1);
+    assert.equal(zero.fontPx, 12);
+    assert.deepEqual(zero.lines, []);
+    assert.equal(cloudFillMetrics(60, 10).maxLines, 1, 'минимум одна строка при малой высоте');
+  });
+});
+
+describe('linkScreenWidthPx (волна 25: толщина линии с капом по облачку)', () => {
+  it('таблица: тонкая не меняется, толстая упирается в половину меньшей высоты, пол 1 px', () => {
+    assert.equal(linkScreenWidthPx(6, 40, 40), 6, 'W=6 ≤ 20 — без капа');
+    assert.equal(linkScreenWidthPx(30, 40, 60), 20, '30 > min(40,60)/2 = 20');
+    assert.equal(linkScreenWidthPx(30, 22, 40), 11, '22/2 = 11 < 30');
+    assert.equal(linkScreenWidthPx(5, 1, 40), 1, 'кап 0.5 < 1 — пол 1 px');
+    assert.equal(linkScreenWidthPx(0.2, 40, 40), 1, 'base < 1 → 1');
+  });
+
+  it('симметрия по концам и монотонность по base; кап доминирует', () => {
+    assert.equal(linkScreenWidthPx(30, 40, 60), linkScreenWidthPx(30, 60, 40));
+    assert.ok(linkScreenWidthPx(10, 40, 40) < linkScreenWidthPx(20, 40, 40));
+    assert.equal(linkScreenWidthPx(100, 40, 40), 20);
+    assert.equal(linkScreenWidthPx(100, 40, 100), 20, 'кап — по меньшему концу');
+    assert.equal(linkScreenWidthPx(30, 40, 100), 20, '40/2 = 20');
+    assert.ok(
+      linkScreenWidthPx(30, 20, 20) < linkScreenWidthPx(30, 40, 40),
+      'рост высоты концов повышает кап',
+    );
+  });
+
+  it('нечисловые/≤0 высоты концов отключают кап; нечисло/≤0 base → 1', () => {
+    assert.equal(linkScreenWidthPx(12, Number.NaN, 40), 12);
+    assert.equal(linkScreenWidthPx(12, 40, 0), 12);
+    assert.equal(linkScreenWidthPx(12, -5, 40), 12);
+    assert.equal(linkScreenWidthPx(Number.NaN, 40, 40), 1);
+    assert.equal(linkScreenWidthPx(0, 40, 40), 1);
+    assert.equal(linkScreenWidthPx(0.2, 1, 1), 1, 'пол 1 px сильнее капа 0.5');
   });
 });
 

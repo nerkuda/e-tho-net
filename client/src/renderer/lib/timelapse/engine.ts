@@ -7,9 +7,11 @@ let hoverContextSeq = 0;
  * 44c469cc, fd469055, 851c65e6, 53d4c2d1, fc340a40, eaea1293, e66de4d9,
  * 09eba8ab, 7a6e7cdd, 11338ebf, 97be1611, b08948d0; ревизия 24.12.2026 по
  * повторной приёмке заказчика, ошибка 24bd993c — движок сменён с cosmos.gl на
- * force-graph, DOM-слой эллипсов отменён; ревизия 4, 24.12.2026 — кегль 12 и
- * иконка 18 внутри детального облачка — фиксированные экранные px (не
- * масштабируются зумом, текст переносится по ширине облачка); ревизия 5,
+ * force-graph, DOM-слой эллипсов отменён; волна 25, 28.12.2026 (ошибка
+ * 56637a57; ревизия 8 требования 7a6e7cdd, спека волны 25) — наполнение
+ * облачка пропорционально облачку (зона иконки ¼ ширины, иконка 0.4 высоты,
+ * кегль 12…64 по влезанию полного текста) и экранная толщина связи ограничена
+ * половиной высоты меньшего облачка на концах; ревизия 5,
  * 24.12.2026 — вес виден по размеру облачка (ширина и высота), драг — штатная
  * волновая симуляция d3-force без lerp-вмешательства (буст пружин связей
  * перетаскиваемой мысли ×2, заряд базовый, без d3ReheatSimulation); ревизия 7,
@@ -41,15 +43,17 @@ let hoverContextSeq = 0;
  *    темы, как на карте): два профиля детализации по зуму с плавным переходом —
  *    мини-облачко (без иконки/текста внутри, имя мысли СВЕРХУ) при удалении и
  *    обычное облачко (иконка + текст внутри) при детальном масштабе; форма
- *    облачка не меняется никогда (ревизия 7a6e7cdd); кегль текста внутри и
- *    иконка — фиксированные экранные px (12 и 18, ревизия 4, 24.12.2026),
- *    текст переносится по ширине и высоте облачка на экране;
+ *    облачка не меняется никогда (ревизия 7a6e7cdd); наполнение облачка
+ *    пропорционально облачку (волна 25): зона иконки — левая ¼ ширины, иконка
+ *    0.4 высоты, кегль надписи 12…64 растёт, пока полный текст влезает в зону
+ *    надписи (длинное имя — 12 px с переносом/многоточием);
  *  - размер облачка в графовых единицах растёт с числом связей (вес = размер,
  *    851c65e6) — на любом масштабе экранный размер пропорционален весу;
  *  - линии связей рисуются в том же canvas ПОД облачками цветом/стилем/
  *    толщиной из свойств связи, как рёбра карты (`resolveLinkTypeVisual`,
  *    переопределения `color`/`style`/`width`; ревизия 24bd993c) — видны на
- *    любом масштабе (толщина не ниже 1 CSS px, растёт при приближении);
+ *    любом масштабе (толщина не ниже 1 CSS px, растёт при приближении, но не
+ *    толще половины высоты меньшего облачка на концах — волна 25);
  *  - силовая укладка d3-force: связи притягивают, мысли отталкиваются; все
  *    связи равны (2996b7d6), сила пружины выводится из давности (fd469055) и
  *    числа связей лёгкого конца (`cloudSpringStrength`) — лёгкие мысли следуют
@@ -163,6 +167,7 @@ import {
   HOVER_HIGHLIGHT_DELAY_MS,
   IDLE_HOVER_HIGHLIGHT,
   linkArrowAlpha,
+  linkScreenWidthPx,
   HIGHLIGHT_BORDER_DETAIL_EXTRA,
   HIGHLIGHT_BORDER_WIDTH,
   TIMELAPSE_ALPHA_MIN,
@@ -201,6 +206,7 @@ import {
   playbackReheatScale,
   playbackSettleScale,
   pointRadius,
+  type CloudFillMetrics,
   type CloudNameCandidate,
   type CloudNameLayoutAdapterState,
   type CloudNameLayoutEntry,
@@ -212,7 +218,6 @@ import {
   type HoverHighlightTarget,
   type IsolatedForce,
 } from './layout.js';
-import { wrapTitleLines } from './export.js';
 import {
   parseCssColor,
   resolveTimelapsePalette,
@@ -510,17 +515,21 @@ interface TimelapseNode extends NodeObject {
   iconColor: string | null;
   /**
    * Кэш обрезанных по ширине подписей (З.6, производительность ~1000
-   * облачков): мини-имя сверху (ширина постоянная — считается один раз на
-   * название) и детальный текст (ключ — название + округлённая доступная
-   * ширина + начертание), чтобы не гонять бинарный `measureText` каждый кадр.
+   * облачков; волна 25 — кэш метрик наполнения на узле): мини-имя сверху
+   * (ширина постоянная — считается один раз на название) и метрики
+   * детального наполнения облачка `fill` (ключ `fillKey` — название +
+   * округлённые экранные ширина/высота + начертание), чтобы не гонять
+   * `measureText` на каждом кадре.
    */
   textCache: {
     /** Ключ имени сверху: название + настройка «Максимальная ширина подписи». */
     nameKey: string;
     nameText: string;
     nameWidth: number;
-    detailKey: string;
-    detailLines: string[];
+    /** Ключ метрик наполнения: название + округлённые w/h + начертание (волна 25). */
+    fillKey: string;
+    /** Метрики наполнения облачка на последнем зуме (`null` — ещё не считали). */
+    fill: CloudFillMetrics | null;
   };
 }
 
@@ -592,12 +601,16 @@ export interface TimelapseProbeNode {
   iconKind: 'emoji' | 'image' | 'icon' | 'default';
   /** Иконка детального профиля реально отрисуется (эмодзи есть / растр готов). */
   iconDrawn: boolean;
-  /** Кегль текста детального наполнения на экране, CSS px (фиксирован 12, ревизия 4). */
+  /** Кегль надписи детального наполнения на экране, CSS px (сетка 12…64 шаг 2, волна 25). */
   fontPx: number;
-  /** Сторона иконки детального наполнения на экране, CSS px (фиксирована 18, ревизия 4). */
+  /** Сторона иконки детального наполнения на экране, CSS px (0.4 высоты облачка, волна 25). */
   iconPx: number;
-  /** Сколько строк текста помещается в облачке при текущем зуме (ревизия 4). */
+  /** Сколько строк помещается по высоте облачка при подобранном кегле (волна 25). */
   maxTextLines: number;
+  /** Полный текст не влёз даже при 12 px — показан перенос с многоточием (волна 25). */
+  fontTruncated: boolean;
+  /** Наполнение внутри облачка реально рисуется (режим облачков и detail > 0.01, волна 25). */
+  fillDrawn: boolean;
   /** Мысль новая в текущем периоде воспроизведения (подсветка периода, волна 12). */
   playbackNew: boolean;
   /** Силуэт мысли в поле зрения холста — предикат `cloudSilhouetteInView` (волна 14). */
@@ -618,6 +631,19 @@ export interface TimelapseProbeNode {
    * пустой заголовок).
    */
   nameSuppressReason: CloudNameSuppressReason | null;
+}
+
+/** Связь в снимке стенда (волна 25): заданная и итоговая экранная толщина линии. */
+export interface TimelapseProbeLink {
+  id: string;
+  source: string;
+  target: string;
+  /** Итоговая экранная толщина линии с капом по меньшему облачку, CSS px. */
+  widthPx: number;
+  /** Толщина линии «по свойствам» до капа (с ростом при приближении), CSS px. */
+  baseWidthPx: number;
+  /** Кап — половина высоты меньшего облачка на концах (`null` — режим точек/без капа). */
+  capPx: number | null;
 }
 
 /** Состояние растров иконок движка (диагностика стенда). */
@@ -733,6 +759,8 @@ export interface TimelapseProbeSnapshot {
   /** Демо-слой преддемонстрации новых мыслей (волна 12). */
   demo: TimelapseProbeDemo;
   nodes: TimelapseProbeNode[];
+  /** Видимые связи кадра с заданной и итоговой экранной толщиной (волна 25). */
+  links: TimelapseProbeLink[];
 }
 
 /** Сила d3-force link (доступ к настройкам через `d3Force('link')`). */
@@ -1153,6 +1181,95 @@ function themeSignature(): string {
   return `${s.uiTheme}|${s.theme}|${layerPart}|${canvasPart}`;
 }
 
+/** Предел общего кэша замеров наполнения облачков (волна 25). */
+const FILL_MEASURE_CACHE_MAX = 4096;
+
+/** Offscreen-контекст замеров текста наполнения облачков (волна 25). */
+let measureCtx: CanvasRenderingContext2D | null = null;
+
+function measureContext(): CanvasRenderingContext2D | null {
+  if (measureCtx === null) {
+    try {
+      measureCtx = document.createElement('canvas').getContext('2d');
+    } catch {
+      measureCtx = null;
+    }
+  }
+  return measureCtx;
+}
+
+/** Кэш метрик наполнения облачка на узле движка (волна 25). */
+export interface CloudFillTextCache {
+  fillKey: string;
+  fill: CloudFillMetrics | null;
+}
+
+/**
+ * Ширина текста для наполнения облачка с общим кэшем (волна 25): ключ
+ * `${fontSpec}|${text}`, мера — offscreen-контекст (`measureContext`), при
+ * его отсутствии — переданный `fallback` (контекст отрисовки/экспорта).
+ * При переполнении кэш очищается целиком.
+ */
+export function measureFillText(
+  text: string,
+  fontSpec: string,
+  measureTextCache: Map<string, number>,
+  fallback?: CanvasRenderingContext2D | null,
+): number {
+  const key = `${fontSpec}|${text}`;
+  const cached = measureTextCache.get(key);
+  if (cached !== undefined) return cached;
+  const ctx = measureContext() ?? fallback ?? null;
+  if (ctx === null) return 0;
+  ctx.save();
+  ctx.font = fontSpec;
+  const width = ctx.measureText(text).width;
+  ctx.restore();
+  if (measureTextCache.size >= FILL_MEASURE_CACHE_MAX) measureTextCache.clear();
+  measureTextCache.set(key, width);
+  return width;
+}
+
+/**
+ * Метрики наполнения облачка узла с кэшем на узле (волна 25): ключ
+ * `название|round(w)|round(h)|weight|italic` — на статичной камере и драге
+ * совпадает (ноль `measureText` на кадр), на зуме пересчитывается только
+ * для дошедших до отрисовки детальных облачков; промежуточные меры ложатся в
+ * общий `measureTextCache`. `fallback` — контекст отрисовки/экспорта на случай
+ * недоступного offscreen-канваса (`measureContext`).
+ */
+export function fillMetricsForNode(
+  node: {
+    title: string;
+    bold: boolean;
+    italic: boolean;
+    textCache: CloudFillTextCache;
+  },
+  w: number,
+  h: number,
+  fontFamily: string,
+  measureTextCache: Map<string, number>,
+  fallback?: CanvasRenderingContext2D | null,
+): CloudFillMetrics {
+  const weight = node.bold ? '600' : '400';
+  const italic = node.italic ? 'italic ' : '';
+  const key = `${node.title}|${Math.round(w)}|${Math.round(h)}|${weight}|${italic}`;
+  if (node.textCache.fillKey === key && node.textCache.fill !== null) {
+    return node.textCache.fill;
+  }
+  const metrics = cloudFillMetrics(
+    w,
+    h,
+    node.title,
+    (text, f) =>
+      measureFillText(text, `${italic}${weight} ${f}px ${fontFamily}`, measureTextCache, fallback),
+    { bold: node.bold, italic: node.italic },
+  );
+  node.textCache.fillKey = key;
+  node.textCache.fill = metrics;
+  return metrics;
+}
+
 /**
  * Создаёт адаптер движка таймлапса. Движок — force-graph (Canvas 2D): WebGL2
  * не требуется. Рантайм движка грузится динамически (см. `loadForceGraph`);
@@ -1328,7 +1445,13 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let iconCatalog: IconCatalog | null = null;
   let iconCatalogLoading = false;
   let defaultIconSrc: string | null | undefined;
-  let measureCtx: CanvasRenderingContext2D | null = null;
+  /**
+   * Общий кэш `measureText` для наполнения облачков (волна 25): ключ —
+   * `шрифт|текст`, значение — ширина, CSS px. Очищается при смене
+   * шрифта/темы (`refreshTheme`) и ширины окна (`handleResize`), при
+   * переполнении (`FILL_MEASURE_CACHE_MAX`) — целиком.
+   */
+  const measureTextCache = new Map<string, number>();
 
   let openMs = 0;
   let firstFrameDone = false;
@@ -1613,6 +1736,10 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   function applyNodeDetails(node: TimelapseNode, ref: ThoughtRef): void {
     node.title = ref.title;
     node.iconAttachmentId = ref.icon_attachment_id ?? null;
+    // Волна 25: название/начертание могли смениться — кэш метрик наполнения
+    // узла (fillKey/fill) сбрасывается, чтобы наполнение пересчиталось.
+    node.textCache.fillKey = '';
+    node.textCache.fill = null;
     try {
       const style = resolveCloudStyle(ref);
       const adapted = adaptThoughtColors({ fg: style.fg, bg: style.bg });
@@ -1987,13 +2114,14 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   }
 
   /**
-   * Наполнение детального облачка: иконка + название (чип панели закреплённых,
-   * `.prop-ref-cloud`: паддинги 8/2/1, иконка 18, зазор 4, кегль 12). Ревизия 4
-   * (24.12.2026): кегль 12 px и иконка 18 px — фиксированные ЭКРАННЫЕ px, не
-   * масштабируются зумом (как имя сверху мини-облачка 11 px); текст переносится
-   * по ширине облачка на экране (`wrapTitleLines`) и по высоте (число строк
-   * `cloudFillMetrics.maxLines`) — при большом зуме в том же облачке видно
-   * больше строк/символов.
+   * Наполнение детального облачка (волна 25): левая четверть облачка — зона
+   * иконки (`iconSize = 0.4·h`, центр зоны `iconCenterX`), правая — текст с
+   * паддингами, пропорциональными высоте. Кегль: минимум 12 px; если полный
+   * перенос названия влезает по высоте — максимальный влезающий кегль сетки
+   * 12..64 шагом 2 (кап 64); не влезает при 12 — 12 px + перенос с
+   * многоточием (`truncated`). Метрики — `fillMetricsFor` (кэш на узле):
+   * на статичной камере и драге `measureText` не повторяется; во время зума
+   * пересчитываются только дошедшие до отрисовки детальные облачка.
    */
   function drawCloudFill(
     ctx: CanvasRenderingContext2D,
@@ -2003,31 +2131,18 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     fg: string,
     showIcon = true,
   ): void {
-    const metrics = cloudFillMetrics(w, h);
-    const { fontPx, iconSize, textLeft, maxTextWidth, lineHeight, maxLines } = metrics;
+    const metrics = fillMetricsFor(node, w, h, ctx);
+    const { fontPx, iconSize, iconCenterX, textLeft, lineHeight, lines } = metrics;
     if (showIcon) {
-      drawNodeCloudIcon(ctx, node, -w / 2 + metrics.padLeft + iconSize / 2, 0, iconSize, fg);
+      drawNodeCloudIcon(ctx, node, iconCenterX, 0, iconSize, fg);
     }
-    if (maxTextWidth <= 4 || node.title === '') return;
+    if (metrics.maxTextWidth <= 4 || node.title === '' || lines.length === 0) return;
     const weight = node.bold ? '600' : '400';
     const italic = node.italic ? 'italic ' : '';
-    ctx.font = `${italic}${weight} ${fontPx}px ${tokens.fontFamily}`;
+    const fontSpec = `${italic}${weight} ${fontPx}px ${tokens.fontFamily}`;
+    ctx.font = fontSpec;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    // Кэш перенесённого текста (З.6): на неподвижном зуме ключ совпадает —
-    // measureText не повторяется каждый кадр для ~1000 пилюль.
-    const detailKey = `${node.title}|${Math.round(maxTextWidth * 10)}|${maxLines}|${weight}|${italic}`;
-    if (node.textCache.detailKey !== detailKey) {
-      node.textCache.detailKey = detailKey;
-      node.textCache.detailLines = wrapTitleLines(
-        node.title,
-        maxTextWidth,
-        (text) => ctx.measureText(text).width,
-        maxLines,
-      );
-    }
-    const lines = node.textCache.detailLines;
-    if (lines.length === 0) return;
     const totalHeight = lines.length * lineHeight;
     let lineY = -totalHeight / 2 + lineHeight / 2;
     const strokeWidth = Math.max(1, fontPx / 14);
@@ -2035,7 +2150,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       ctx.fillStyle = fg;
       ctx.fillText(line, textLeft, lineY);
       if (node.underline || node.strike) {
-        const lineWidthPx = ctx.measureText(line).width;
+        const lineWidthPx = measureFillText(line, fontSpec, measureTextCache, ctx);
         ctx.save();
         ctx.strokeStyle = fg;
         ctx.lineWidth = strokeWidth;
@@ -2353,8 +2468,9 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     }
     const metrics = cloudFillMetrics(w, h);
     // Якорь расширяет облачко на одинаковый отступ со всех сторон: центр якоря
-    // совпадает с центром облачка, иконка стоит слева по метрикам наполнения.
-    const iconCenterX = -w / 2 + metrics.padLeft + metrics.iconSize / 2;
+    // совпадает с центром облачка, иконка стоит в левой зоне по метрикам
+    // наполнения (волна 25: iconCenterX, iconSize = 0.4h).
+    const iconCenterX = metrics.iconCenterX;
     const left = anchorWidth / 2 + iconCenterX - metrics.iconSize / 2;
     const top = anchorHeight / 2 - metrics.iconSize / 2;
     hoverIcon.style.left = `${Math.round(left * 100) / 100}px`;
@@ -2597,7 +2713,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       iconSrc: '',
       iconAttachmentId: null,
       iconColor: null,
-      textCache: { nameKey: '', nameText: '', nameWidth: 0, detailKey: '', detailLines: [] },
+      textCache: { nameKey: '', nameText: '', nameWidth: 0, fillKey: '', fill: null },
     };
     const cached = detailsCache.get(thought.id);
     if (cached !== undefined) applyNodeDetails(node, cached);
@@ -2640,7 +2756,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       iconSrc: '',
       iconAttachmentId: null,
       iconColor: null,
-      textCache: { nameKey: '', nameText: '', nameWidth: 0, detailKey: '', detailLines: [] },
+      textCache: { nameKey: '', nameText: '', nameWidth: 0, fillKey: '', fill: null },
     };
   }
 
@@ -2916,11 +3032,28 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     return structureChanged;
   }
 
-  /** Толщина линии на экране, CSS px: от свойств связи, растёт при приближении, не ниже 1 px. */
-  function linkWidthPx(link: TimelapseGraphLink): number {
+  /**
+   * Экранная толщина линии «по свойствам связи» до капа облачками (волна 25):
+   * `W × clamp(scale / max(lastFitZoom, 1e-6), 1, 3)`, не ниже 1 px; `W` —
+   * `link.width > 0 ? link.width : 1`. Явный `scale` — для probe и подсветки.
+   */
+  function linkWidthPxAt(link: TimelapseGraphLink, scale: number): number {
     const base = link.width > 0 ? link.width : 1;
-    const factor = Math.max(1, Math.min(3, viewScale / Math.max(lastFitZoom, 1e-6)));
+    const factor = Math.max(1, Math.min(3, scale / Math.max(lastFitZoom, 1e-6)));
     return Math.max(1, base * factor);
+  }
+
+  /**
+   * Итоговая экранная толщина линии (волна 25): не толще половины высоты
+   * меньшего облачка на концах (`linkScreenWidthPx`), минимум 1 px; в режиме
+   * точек облачков нет — кап не применяется (`T = B`).
+   */
+  function linkScreenWidthFor(link: TimelapseGraphLink, scale: number): number {
+    const base = linkWidthPxAt(link, scale);
+    if (cloudMode === 'points') return base;
+    const s = link.sNode;
+    const t = link.tNode;
+    return linkScreenWidthPx(base, s.cloudHeight * scale, t.cloudHeight * scale);
   }
 
   /** Штрих линии в графовых единицах: постоянен на экране (делится на масштаб). */
@@ -3307,15 +3440,18 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
 
   // --- Замеры и диагностика -------------------------------------------------
 
-  function measureContext(): CanvasRenderingContext2D | null {
-    if (measureCtx === null) {
-      try {
-        measureCtx = document.createElement('canvas').getContext('2d');
-      } catch {
-        measureCtx = null;
-      }
-    }
-    return measureCtx;
+  /**
+   * Метрики наполнения облачка узла (волна 25): делегирует `fillMetricsForNode`
+   * с шрифтом темы и общим кэшем замеров движка; `fallback` — контекст
+   * отрисовки/экспорта на случай недоступного offscreen-канваса.
+   */
+  function fillMetricsFor(
+    node: TimelapseNode,
+    w: number,
+    h: number,
+    fallback?: CanvasRenderingContext2D | null,
+  ): CloudFillMetrics {
+    return fillMetricsForNode(node, w, h, tokens.fontFamily, measureTextCache, fallback);
   }
 
   /** Облачка для композитора ролика: геометрия/цвета/иконка/имя (задача de752e56). */
@@ -3406,16 +3542,14 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       let icon: ExportIconSnapshot | null = null;
       let title: ExportTitleSnapshot;
       if (normal) {
-        // Ревизия 4 (24.12.2026): кегль 12, иконка 18, паддинги и зазор —
-        // фиксированные экранные px, не зависят от зума; строки текста — по
-        // высоте облачка на экране (`cloudFillMetrics`).
-        const metrics = cloudFillMetrics(w, h);
+        // Волна 25: наполнение облачка ролика — те же метрики, что на холсте
+        // (`fillMetricsFor`: зона иконки ¼, кегль по влезанию 12..64, паддинги
+        // пропорциональны высоте, строки — перенос из метрик).
+        const metrics = fillMetricsFor(node, w, h, measurer);
         const fontPx = metrics.fontPx;
         const lineHeight = metrics.lineHeight;
         const iconSize = metrics.iconSize;
-        const padLeft = metrics.padLeft;
-        const gap = metrics.gap;
-        const iconX = padLeft;
+        const iconX = metrics.iconLeft;
         const iconY = (h - iconSize) / 2;
         if (node.iconKind === 'emoji' && node.iconText !== '') {
           icon = {
@@ -3447,24 +3581,11 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
             };
           }
         }
-        const textLeft = padLeft + iconSize + gap;
+        const textLeft = w / 2 + metrics.textLeft;
         const maxTextWidth = metrics.maxTextWidth;
-        // Ревизия 4 (24.12.2026): текст переносится по ширине облачка на экране
-        // и по высоте — строки фиксированного кегля 12; блок центрируется по
-        // вертикали (как на холсте), лишнее обрезает композитор.
-        let lineCount = 1;
-        if (measurer !== null && node.title !== '') {
-          const weight = node.bold ? '600' : '400';
-          const italic = node.italic ? 'italic ' : '';
-          measurer.font = `${italic}${weight} ${fontPx}px ${tokens.fontFamily}`;
-          const wrapped = wrapTitleLines(
-            node.title,
-            maxTextWidth,
-            (text) => measurer.measureText(text).width,
-            metrics.maxLines,
-          );
-          lineCount = Math.max(1, wrapped.length);
-        }
+        // Волна 25: строки уже подобраны `fillMetricsFor` тем же переносом
+        // `wrapTitleLines`; блок центрируется по вертикали (как на холсте).
+        const lineCount = Math.max(1, metrics.lines.length);
         const blockHeight = lineCount * lineHeight;
         title = {
           x: textLeft,
@@ -3563,7 +3684,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         width = node.cloudWidth * viewScale;
         height = node.cloudHeight * viewScale;
       }
-      const fill = cloudFillMetrics(width, height);
+      const fill = fillMetricsFor(node, width, height);
       const inactive = node.state !== NODE_ACTIVE;
       // Волна 16: диагностика имени — результат той же раскладки кадра
       // (`nameLayoutLastFrame`, чистая `layoutCloudNames`), что рисует экран и
@@ -3604,6 +3725,8 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         fontPx: fill.fontPx,
         iconPx: fill.iconSize,
         maxTextLines: fill.maxLines,
+        fontTruncated: fill.truncated,
+        fillDrawn: cloudMode === 'clouds' && cloudDetailFactor(width) > 0.01,
         playbackNew: node.playbackNew,
         inView,
         state: inactive ? 'inactive' : 'active',
@@ -3613,6 +3736,34 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       });
     }
     const demoNodes: TimelapseProbeDemoNode[] = [];
+    const probeScale = frameScale > 0 ? frameScale : viewScale;
+    const probeLinks: TimelapseProbeLink[] = [];
+    for (const link of links) {
+      const s = link.sNode;
+      const t = link.tNode;
+      if (!link.visible || !s.visible || !t.visible) continue;
+      const baseWidthPx = linkWidthPxAt(link, probeScale);
+      if (cloudMode === 'points') {
+        probeLinks.push({
+          id: link.id,
+          source: s.id,
+          target: t.id,
+          widthPx: baseWidthPx,
+          baseWidthPx,
+          capPx: null,
+        });
+      } else {
+        const capPx = Math.min(s.cloudHeight * probeScale, t.cloudHeight * probeScale) / 2;
+        probeLinks.push({
+          id: link.id,
+          source: s.id,
+          target: t.id,
+          widthPx: linkScreenWidthFor(link, probeScale),
+          baseWidthPx,
+          capPx,
+        });
+      }
+    }
     let demoHoldCount = 0;
     let demoFlowCount = 0;
     for (const node of nodes) {
@@ -3703,6 +3854,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         nodes: demoNodes,
       },
       nodes: visibleNodes,
+      links: probeLinks,
     };
   }
 
@@ -4025,7 +4177,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     const sourceClear = clearance(s);
     const targetClear = clearance(t);
     if (!(dist - sourceClear - targetClear > 0)) return;
-    const lineWidth = linkWidthPx(link) / scale;
+    const lineWidth = linkScreenWidthFor(link, scale) / scale;
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(sx + ux * sourceClear, sy + uy * sourceClear);
@@ -4233,6 +4385,9 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     if (w === viewWidth && h === viewHeight) return;
     viewWidth = w;
     viewHeight = h;
+    // Смена ширины окна/DPR может сменить метрики шрифта — кэш замеров
+    // наполнения облачков пересобирается (волна 25, арбитраж).
+    measureTextCache.clear();
     if (graph === null || !ready) return;
     graph.width(w);
     graph.height(h);
@@ -4366,7 +4521,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         paintPointerArea(node, paintColor, ctx, scaleNow);
       })
       .linkColor((link) => link.color)
-      .linkWidth((link) => linkWidthPx(link))
+      .linkWidth((link) => linkScreenWidthFor(link, viewScale))
       .linkLineDash((link) => linkLineDash(link))
       .linkCurvature(0)
       .minZoom(TIMELAPSE_MIN_ZOOM)
@@ -4756,10 +4911,14 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       // темы — пересобираем их, чтобы цвет не застрял от старой темы (З.5).
       defaultIconSrc = undefined;
       rasters.delete('default');
+      // Смена темы может сменить семейство/кегли шрифта — общий кэш замеров
+      // наполнения облачков сбрасывается (волна 25).
+      measureTextCache.clear();
       for (const link of links) link.styleKey = '';
       for (const node of nodes) {
         node.textCache.nameKey = '';
-        node.textCache.detailKey = '';
+        node.textCache.fillKey = '';
+        node.textCache.fill = null;
         const ref = detailsCache.get(node.id);
         if (ref !== undefined) applyNodeDetails(node, ref);
       }
@@ -4788,6 +4947,10 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       hoveredLinkId = null;
       clearHoverHighlight();
       externalHover = null;
+      for (const node of nodes) {
+        node.textCache.fillKey = '';
+        node.textCache.fill = null;
+      }
       nodes = [];
       links = [];
       nodeById = new Map();
