@@ -1,0 +1,728 @@
+{
+  "name": "a1b2ea26-filters-indicators",
+  "description": "Волна 24а (ошибка a1b2ea26, пункт 2): единая кнопка панели отборов показывает индикатор заданного отбора на всех столах — «Структуры мыслей», «Дневник» (хроника), «События», «Таймлапс». Проверяется на каждом столе: без отбора и со скрытой панелью кнопка обычная (24×24, без fp-toggle--indicator); при открытой панели индикатора нет при любом отборе; применённый отбор (условие задано) + скрытая панель → кнопка fp-toggle--indicator 36×36 с иконкой 24px; повторный показ панели снимает индикатор, скрытие возвращает. Хроника: стартовый дефолт «$today–$today» отбором НЕ считается — с ним индикатор не загорается; после очистки и применения — тоже нет. События: пустой фильтр не считается. Сид ui-probe.17938f0d-timelapse-seed.mjs (Alpha alphaword 17938f0d и др.). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.a1b2ea26-filters-indicators.scenario.json --server-language ru --out .tmp/a1b2ea26/gui-filters-indicators.",
+  "timeout": 30000,
+  "stand": {
+    "stubMain": true,
+    "scenarioSeed": "ui-probe.17938f0d-timelapse-seed.mjs"
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.view-switch') !== null"
+    },
+    {
+      "name": "switch-structures",
+      "expect": "ok",
+      "probe": {
+        "name": "switch_structures",
+        "expression": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[1]; if (button === undefined) return 'no-view-tab'; button.click(); return 'ok'; })()"
+      }
+    },
+    {
+      "name": "structures-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector('.structures'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "structures-toggle-ready",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.structures > .fp-toggle') !== null"
+    },
+    {
+      "name": "structures-hide-if-shown",
+      "eval": "(() => { const host = document.querySelector('.structures'); const t = document.querySelector('.structures > .fp-toggle'); if (!host || !t) return 'no-host-or-toggle'; if (!host.classList.contains('fp-hidden')) t.click(); return 'ok'; })()"
+    },
+    {
+      "name": "structures-hidden-initial",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('fp-hidden') === true"
+    },
+    {
+      "name": "structures-initial-no-indicator",
+      "probe": "(() => { const host = document.querySelector('.structures'); const t = host?.querySelector(':scope > .fp-toggle'); if (!t) return { reason: 'no-toggle' }; const r = t.getBoundingClientRect(); return { indicator: t.classList.contains('fp-toggle--indicator'), width: Math.round(r.width), height: Math.round(r.height), hidden: host.classList.contains('fp-hidden') }; })()",
+      "expect": {
+        "indicator": false,
+        "width": 24,
+        "height": 24,
+        "hidden": true
+      }
+    },
+    {
+      "name": "structures-show",
+      "click": ".structures > .fp-toggle"
+    },
+    {
+      "name": "structures-shown",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('fp-hidden') === false"
+    },
+    {
+      "name": "structures-filter-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const b = document.querySelector('.st-filter .ft-add-condition'); return b !== null && b.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "st-add-condition",
+      "probe": "(() => { const vis = (el) => el instanceof Element && el.getBoundingClientRect().width > 0; const buttons = [...document.querySelectorAll('.st-filter .ft-add-condition')].filter(vis); const b = buttons.pop(); if (b === undefined) return 'no-button'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "st-row-wait",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.st-filter .ft-row').length === 1"
+    },
+    {
+      "name": "st-open-what",
+      "probe": "(() => { const b = document.querySelectorAll('.st-filter .ft-row')[0]?.querySelector('.ft-row__what'); if (!b) return 'no-what'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "st-keywords-choice",
+      "timeout": 20000,
+      "waitFor": "[...document.querySelectorAll('.ft-choice__item[data-key=\"keywords\"]')].some((e) => e.getBoundingClientRect().width > 0)"
+    },
+    {
+      "name": "st-pick-keywords",
+      "probe": "(() => { const vis = (el) => el instanceof Element && el.getBoundingClientRect().width > 0; const item = [...document.querySelectorAll('.ft-choice__item[data-key=\"keywords\"]')].find(vis); if (!item) return 'no-item'; item.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "st-keyword-input-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const i = document.querySelector('.st-filter .ft-row input[data-input=\"keywords\"]'); return i !== null && i.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "st-set-keyword",
+      "probe": "(() => { const i = document.querySelector('.st-filter .ft-row input[data-input=\"keywords\"]'); if (!i) return 'no-input'; i.focus(); i.value = 'alphaword'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "st-apply-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const b = document.querySelector('.st-filter .ff-apply'); return b !== null && !b.disabled && b.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "st-apply",
+      "click": ".st-filter .ff-apply"
+    },
+    {
+      "name": "st-result-one",
+      "timeout": 30000,
+      "waitFor": "(() => { const results = document.querySelector('.st-results'); if (results === null) return false; const rows = [...results.querySelectorAll('.st-row')]; return rows.length === 1 && (rows[0]?.textContent ?? '').includes('Alpha'); })()"
+    },
+    {
+      "name": "st-open-indicator-off",
+      "probe": "(() => { const t = document.querySelector('.structures > .fp-toggle'); return { indicator: t?.classList.contains('fp-toggle--indicator') === true }; })()",
+      "expect": {
+        "indicator": false
+      }
+    },
+    {
+      "name": "st-hide",
+      "click": ".structures > .fp-toggle"
+    },
+    {
+      "name": "st-hidden-after-filter",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('fp-hidden') === true"
+    },
+    {
+      "name": "st-indicator-on",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.structures > .fp-toggle')?.classList.contains('fp-toggle--indicator') === true"
+    },
+    {
+      "name": "st-indicator-on-probe",
+      "probe": "(() => { const t = document.querySelector('.structures > .fp-toggle'); if (!t) return { reason: 'no-toggle' }; const r = t.getBoundingClientRect(); const svg = t.querySelector('.fp-toggle-icon svg'); const sr = svg ? svg.getBoundingClientRect() : null; return { indicator: t.classList.contains('fp-toggle--indicator'), width: Math.round(r.width), height: Math.round(r.height), svgWidth: sr ? Math.round(sr.width) : -1, svgHeight: sr ? Math.round(sr.height) : -1, hidden: document.querySelector('.structures')?.classList.contains('fp-hidden') === true }; })()",
+      "expect": {
+        "indicator": true,
+        "width": 36,
+        "height": 36,
+        "svgWidth": 24,
+        "svgHeight": 24,
+        "hidden": true
+      }
+    },
+    {
+      "name": "st-show-after",
+      "click": ".structures > .fp-toggle"
+    },
+    {
+      "name": "st-shown-after",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('fp-hidden') === false"
+    },
+    {
+      "name": "st-indicator-off-after-show",
+      "probe": "(() => { const t = document.querySelector('.structures > .fp-toggle'); return { indicator: t?.classList.contains('fp-toggle--indicator') === true }; })()",
+      "expect": {
+        "indicator": false
+      }
+    },
+    {
+      "name": "st-hide-again",
+      "click": ".structures > .fp-toggle"
+    },
+    {
+      "name": "st-hidden-again",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('fp-hidden') === true"
+    },
+    {
+      "name": "st-indicator-on-again",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.structures > .fp-toggle')?.classList.contains('fp-toggle--indicator') === true"
+    },
+    {
+      "name": "st-show-clear",
+      "click": ".structures > .fp-toggle"
+    },
+    {
+      "name": "st-shown-clear",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('fp-hidden') === false"
+    },
+    {
+      "name": "st-clear-click",
+      "probe": "(() => { const b = document.querySelector('.st-filter .ff-clear'); if (!b) return 'no-clear'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "st-clear-rows",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.st-filter .ft-row').length === 0"
+    },
+    {
+      "name": "st-apply-clear-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const b = document.querySelector('.st-filter .ff-apply'); return b !== null && !b.disabled; })()"
+    },
+    {
+      "name": "st-apply-clear",
+      "click": ".st-filter .ff-apply"
+    },
+    {
+      "name": "st-restored",
+      "timeout": 30000,
+      "waitFor": "(() => { const rows = [...document.querySelectorAll('.st-results .st-row')]; return rows.length >= 1 && rows.some((r) => (r.textContent ?? '').includes('HOME')); })()"
+    },
+    {
+      "name": "st-hide-final",
+      "click": ".structures > .fp-toggle"
+    },
+    {
+      "name": "st-hidden-final",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('fp-hidden') === true"
+    },
+    {
+      "name": "st-indicator-final-off",
+      "probe": "(() => { const t = document.querySelector('.structures > .fp-toggle'); return { indicator: t?.classList.contains('fp-toggle--indicator') === true, hidden: document.querySelector('.structures')?.classList.contains('fp-hidden') === true }; })()",
+      "expect": {
+        "indicator": false,
+        "hidden": true
+      }
+    },
+    {
+      "name": "switch-chronicle",
+      "expect": "ok",
+      "probe": {
+        "name": "switch_chronicle",
+        "expression": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[2]; if (button === undefined) return 'no-view-tab'; button.click(); return 'ok'; })()"
+      }
+    },
+    {
+      "name": "chronicle-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector('.chronicle'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "chronicle-toggle-ready",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.chron-frame > .fp-toggle') !== null"
+    },
+    {
+      "name": "chronicle-panel-ready",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.chron-filter-area .st-f-keywords') !== null && document.querySelector('.chron-feed-wrap') !== null"
+    },
+    {
+      "name": "chronicle-hide-if-shown",
+      "eval": "(() => { const host = document.querySelector('.chron-frame'); const t = document.querySelector('.chron-frame > .fp-toggle'); if (!host || !t) return 'no-host-or-toggle'; if (!host.classList.contains('fp-hidden')) t.click(); return 'ok'; })()"
+    },
+    {
+      "name": "chronicle-hidden-initial",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.chron-frame')?.classList.contains('fp-hidden') === true"
+    },
+    {
+      "name": "chronicle-default-no-indicator",
+      "probe": "(() => { const host = document.querySelector('.chron-frame'); const t = host?.querySelector(':scope > .fp-toggle'); return { indicator: t?.classList.contains('fp-toggle--indicator') === true, hidden: host?.classList.contains('fp-hidden') === true }; })()",
+      "expect": {
+        "indicator": false,
+        "hidden": true
+      }
+    },
+    {
+      "name": "chronicle-show",
+      "click": ".chron-frame > .fp-toggle"
+    },
+    {
+      "name": "chronicle-shown",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.chron-frame')?.classList.contains('fp-hidden') === false"
+    },
+    {
+      "name": "chronicle-keyword-set",
+      "eval": "(() => { const i = document.querySelector('.chron-filter-area .st-f-keywords'); if (!i) return 'no-input'; i.focus(); i.value = 'alphaword'; i.dispatchEvent(new Event('input', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "chronicle-keyword-settle",
+      "timeout": 15000,
+      "waitFor": "new Promise((resolve) => { setTimeout(() => resolve(true), 1500); })"
+    },
+    {
+      "name": "chronicle-open-indicator-off",
+      "probe": "(() => { const t = document.querySelector('.chron-frame > .fp-toggle'); return { indicator: t?.classList.contains('fp-toggle--indicator') === true }; })()",
+      "expect": {
+        "indicator": false
+      }
+    },
+    {
+      "name": "chronicle-hide",
+      "click": ".chron-frame > .fp-toggle"
+    },
+    {
+      "name": "chronicle-hidden-after-filter",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.chron-frame')?.classList.contains('fp-hidden') === true"
+    },
+    {
+      "name": "chronicle-indicator-on",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.chron-frame > .fp-toggle')?.classList.contains('fp-toggle--indicator') === true"
+    },
+    {
+      "name": "chronicle-show-2",
+      "click": ".chron-frame > .fp-toggle"
+    },
+    {
+      "name": "chronicle-shown-2",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.chron-frame')?.classList.contains('fp-hidden') === false"
+    },
+    {
+      "name": "chronicle-indicator-off-2",
+      "probe": "(() => { const t = document.querySelector('.chron-frame > .fp-toggle'); return { indicator: t?.classList.contains('fp-toggle--indicator') === true }; })()",
+      "expect": {
+        "indicator": false
+      }
+    },
+    {
+      "name": "chronicle-clear-click",
+      "probe": "(() => { const b = document.querySelector('.chron-filter-area .ff-clear'); if (!b) return 'no-clear'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "chronicle-keyword-cleared",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.chron-filter-area .st-f-keywords')?.value === ''"
+    },
+    {
+      "name": "chronicle-apply-clear",
+      "probe": "(() => { const b = document.querySelector('.chron-filter-area .ff-apply'); if (!b) return 'no-apply'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "chronicle-clear-settle",
+      "timeout": 15000,
+      "waitFor": "new Promise((resolve) => { setTimeout(() => resolve(true), 1200); })"
+    },
+    {
+      "name": "chronicle-hide-final",
+      "click": ".chron-frame > .fp-toggle"
+    },
+    {
+      "name": "chronicle-hidden-final",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.chron-frame')?.classList.contains('fp-hidden') === true"
+    },
+    {
+      "name": "chronicle-indicator-final-off",
+      "timeout": 10000,
+      "waitFor": "!document.querySelector('.chron-frame > .fp-toggle')?.classList.contains('fp-toggle--indicator')"
+    },
+    {
+      "name": "switch-activity",
+      "expect": "ok",
+      "probe": {
+        "name": "switch_activity",
+        "expression": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[5]; if (button === undefined) return 'no-view-tab'; button.click(); return 'ok'; })()"
+      }
+    },
+    {
+      "name": "activity-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector('.activity'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "activity-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.activity .ui-table') !== null && document.querySelector('.activity > .fp-toggle') !== null"
+    },
+    {
+      "name": "activity-hide-if-shown",
+      "eval": "(() => { const host = document.querySelector('.activity'); const t = document.querySelector('.activity > .fp-toggle'); if (!host || !t) return 'no-host-or-toggle'; if (!host.classList.contains('fp-hidden')) t.click(); return 'ok'; })()"
+    },
+    {
+      "name": "activity-hidden-initial",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.activity')?.classList.contains('fp-hidden') === true"
+    },
+    {
+      "name": "activity-initial-no-indicator",
+      "probe": "(() => { const t = document.querySelector('.activity > .fp-toggle'); return { indicator: t?.classList.contains('fp-toggle--indicator') === true, hidden: document.querySelector('.activity')?.classList.contains('fp-hidden') === true }; })()",
+      "expect": {
+        "indicator": false,
+        "hidden": true
+      }
+    },
+    {
+      "name": "activity-show",
+      "click": ".activity > .fp-toggle"
+    },
+    {
+      "name": "activity-shown",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.activity')?.classList.contains('fp-hidden') === false"
+    },
+    {
+      "name": "activity-filter-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const b = document.querySelector('.activity-filter .ft-add-condition'); return b !== null && b.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "af-add-condition",
+      "probe": "(() => { const vis = (el) => el instanceof Element && el.getBoundingClientRect().width > 0; const els = [...document.querySelectorAll('.activity-filter .ft-add-condition')].filter(vis); const el = els[els.length - 1]; if (el === undefined) return 'no-el'; el.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "af-row",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.activity-filter .ft-row').length === 1"
+    },
+    {
+      "name": "af-open-what",
+      "probe": "(() => { const vis = (el) => el instanceof Element && el.getBoundingClientRect().width > 0; const els = [...document.querySelectorAll('.activity-filter .ft-row__what')].filter(vis); const el = els[0]; if (el === undefined) return 'no-el'; el.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "af-occurred-choice",
+      "timeout": 20000,
+      "waitFor": "[...document.querySelectorAll('.ft-choice__item[data-key=\"occurred_at\"]')].some((e) => e.getBoundingClientRect().width > 0)"
+    },
+    {
+      "name": "af-pick-occurred",
+      "probe": "(() => { const vis = (el) => el instanceof Element && el.getBoundingClientRect().width > 0; const els = [...document.querySelectorAll('.ft-choice__item[data-key=\"occurred_at\"]')].filter(vis); const el = els[els.length - 1]; if (el === undefined) return 'no-el'; el.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "af-op-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const b = document.querySelector('.activity-filter .ft-row__op'); return b !== null && b.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "af-open-op",
+      "probe": "(() => { const vis = (el) => el instanceof Element && el.getBoundingClientRect().width > 0; const els = [...document.querySelectorAll('.activity-filter .ft-row__op')].filter(vis); const el = els[0]; if (el === undefined) return 'no-el'; el.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "af-between-choice",
+      "timeout": 20000,
+      "waitFor": "[...document.querySelectorAll('.ft-choice__item[data-key=\"between\"]')].some((e) => e.getBoundingClientRect().width > 0)"
+    },
+    {
+      "name": "af-pick-between",
+      "probe": "(() => { const vis = (el) => el instanceof Element && el.getBoundingClientRect().width > 0; const els = [...document.querySelectorAll('.ft-choice__item[data-key=\"between\"]')].filter(vis); const el = els[els.length - 1]; if (el === undefined) return 'no-el'; el.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "af-period-day-choice",
+      "timeout": 20000,
+      "waitFor": "[...document.querySelectorAll('.ft-choice__item[data-key=\"period:current:day\"]')].some((e) => e.getBoundingClientRect().width > 0)"
+    },
+    {
+      "name": "af-pick-period-day",
+      "probe": "(() => { const vis = (el) => el instanceof Element && el.getBoundingClientRect().width > 0; const els = [...document.querySelectorAll('.ft-choice__item[data-key=\"period:current:day\"]')].filter(vis); const el = els[els.length - 1]; if (el === undefined) return 'no-el'; el.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "af-apply-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const b = document.querySelector('.activity-filter .ff-apply'); return b !== null && !b.disabled && b.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "af-apply",
+      "probe": "(() => { const vis = (el) => el instanceof Element && el.getBoundingClientRect().width > 0; const els = [...document.querySelectorAll('.activity-filter .ff-apply')].filter(vis); const el = els[els.length - 1]; if (el === undefined) return 'no-el'; el.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "af-settle",
+      "timeout": 20000,
+      "waitFor": "new Promise((resolve) => { setTimeout(() => resolve(true), 1500); })"
+    },
+    {
+      "name": "af-open-indicator-off",
+      "probe": "(() => { const t = document.querySelector('.activity > .fp-toggle'); return { indicator: t?.classList.contains('fp-toggle--indicator') === true, error: document.querySelector('.activity-results .error-text') !== null }; })()",
+      "expect": {
+        "indicator": false,
+        "error": false
+      }
+    },
+    {
+      "name": "af-hide",
+      "click": ".activity > .fp-toggle"
+    },
+    {
+      "name": "af-hidden",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.activity')?.classList.contains('fp-hidden') === true"
+    },
+    {
+      "name": "af-indicator-on",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.activity > .fp-toggle')?.classList.contains('fp-toggle--indicator') === true"
+    },
+    {
+      "name": "af-show",
+      "click": ".activity > .fp-toggle"
+    },
+    {
+      "name": "af-shown",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.activity')?.classList.contains('fp-hidden') === false"
+    },
+    {
+      "name": "af-indicator-off-after-show",
+      "probe": "(() => { const t = document.querySelector('.activity > .fp-toggle'); return { indicator: t?.classList.contains('fp-toggle--indicator') === true }; })()",
+      "expect": {
+        "indicator": false
+      }
+    },
+    {
+      "name": "af-clear-click",
+      "probe": "(() => { const b = document.querySelector('.activity-filter .ff-clear'); if (!b) return 'no-clear'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "af-clear-rows",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.activity-filter .ft-row').length === 0"
+    },
+    {
+      "name": "af-apply-clear-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const b = document.querySelector('.activity-filter .ff-apply'); return b !== null && !b.disabled; })()"
+    },
+    {
+      "name": "af-apply-clear",
+      "probe": "(() => { const vis = (el) => el instanceof Element && el.getBoundingClientRect().width > 0; const els = [...document.querySelectorAll('.activity-filter .ff-apply')].filter(vis); const el = els[els.length - 1]; if (el === undefined) return 'no-el'; el.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "af-clear-settle",
+      "timeout": 20000,
+      "waitFor": "new Promise((resolve) => { setTimeout(() => resolve(true), 1500); })"
+    },
+    {
+      "name": "af-hide-final",
+      "click": ".activity > .fp-toggle"
+    },
+    {
+      "name": "af-hidden-final",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.activity')?.classList.contains('fp-hidden') === true"
+    },
+    {
+      "name": "af-indicator-final-off",
+      "timeout": 10000,
+      "waitFor": "!document.querySelector('.activity > .fp-toggle')?.classList.contains('fp-toggle--indicator')"
+    },
+    {
+      "name": "switch-timelapse",
+      "key": "6",
+      "modifiers": [
+        "alt",
+        "shift"
+      ]
+    },
+    {
+      "name": "timelapse-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.timelapse-view[data-timelapse-history-state=\"ready\"]') !== null && document.querySelector('.timelapse-stage > .fp-toggle') !== null"
+    },
+    {
+      "name": "timelapse-initial-no-indicator",
+      "probe": "(() => { const t = document.querySelector('.timelapse-stage > .fp-toggle'); return { indicator: t?.classList.contains('fp-toggle--indicator') === true, hidden: document.querySelector('.timelapse-stage')?.classList.contains('fp-hidden') === true }; })()",
+      "expect": {
+        "indicator": false,
+        "hidden": true
+      }
+    },
+    {
+      "name": "tl-show",
+      "click": ".timelapse-stage > .fp-toggle"
+    },
+    {
+      "name": "tl-shown",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.timelapse-stage')?.classList.contains('fp-hidden') === false"
+    },
+    {
+      "name": "tl-panel-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const p = document.querySelector('.timelapse-filter-panel'); if (p === null || p.hidden) return false; const b = p.querySelector('.ft-add-condition'); return b !== null && b.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "tl-install-helpers",
+      "eval": "(() => { const root = () => document.querySelector('.timelapse-filter-panel'); const vis = (el) => el instanceof Element && el.getBoundingClientRect().width > 0; const rows = () => [...(root()?.querySelectorAll('.ft-row') ?? [])]; window.__tl = { add: () => { const buttons = [...(root()?.querySelectorAll('.ft-add-condition') ?? [])].filter(vis); const b = buttons.pop(); if (b === undefined) return 'no-button'; b.click(); return 'ok'; }, openWhat: () => { const row = rows()[rows().length - 1]; const b = row?.querySelector('.ft-row__what'); if (b === null || b === undefined) return 'no-what'; b.click(); return 'ok'; }, pick: (key) => { const items = [...document.querySelectorAll('.ft-choice__item[data-key=\"' + key + '\"]')].filter(vis); const item = items.pop(); if (item === undefined) return 'no-item'; item.click(); return 'ok'; }, keywordInput: () => { const wraps = [...(root()?.querySelectorAll('.fv-keywords') ?? [])]; const wrap = wraps.pop(); return wrap?.querySelector('input[data-input=\"keywords\"]') ?? null; }, setKeyword: (value) => { const input = window.__tl.keywordInput(); if (input === null) return 'no-input'; input.focus(); input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); input.blur(); return 'ok'; } }; return true; })()"
+    },
+    {
+      "name": "tl-add-condition",
+      "probe": "window.__tl.add()",
+      "expect": "ok"
+    },
+    {
+      "name": "tl-open-what",
+      "probe": "window.__tl.openWhat()",
+      "expect": "ok"
+    },
+    {
+      "name": "tl-keywords-choice",
+      "timeout": 20000,
+      "waitFor": "[...document.querySelectorAll('.ft-choice__item[data-key=\"keywords\"]')].some((x) => x.getBoundingClientRect().width > 0)"
+    },
+    {
+      "name": "tl-pick-keywords",
+      "probe": "window.__tl.pick('keywords')",
+      "expect": "ok"
+    },
+    {
+      "name": "tl-keyword-input-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const input = window.__tl.keywordInput(); return input !== null && input.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "tl-set-keyword",
+      "probe": "window.__tl.setKeyword('alphaword')",
+      "expect": "ok"
+    },
+    {
+      "name": "tl-apply",
+      "probe": "(() => { const b = document.querySelector('.timelapse-filter-panel .fe-actions .ff-apply'); if (b === null) return 'no-apply'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "tl-filter-applied",
+      "timeout": 30000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; return view?.dataset.timelapseFilterActive === 'true' && view.dataset.timelapseFilterLoading === 'false' && p !== null && p.selectionActive === true; })()"
+    },
+    {
+      "name": "tl-open-indicator-off",
+      "probe": "(() => { const t = document.querySelector('.timelapse-stage > .fp-toggle'); return { indicator: t?.classList.contains('fp-toggle--indicator') === true }; })()",
+      "expect": {
+        "indicator": false
+      }
+    },
+    {
+      "name": "tl-hide",
+      "click": ".timelapse-stage > .fp-toggle"
+    },
+    {
+      "name": "tl-hidden-after-filter",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.timelapse-stage')?.classList.contains('fp-hidden') === true"
+    },
+    {
+      "name": "tl-indicator-on",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.timelapse-stage > .fp-toggle')?.classList.contains('fp-toggle--indicator') === true"
+    },
+    {
+      "name": "tl-show-2",
+      "click": ".timelapse-stage > .fp-toggle"
+    },
+    {
+      "name": "tl-shown-2",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.timelapse-stage')?.classList.contains('fp-hidden') === false"
+    },
+    {
+      "name": "tl-indicator-off-2",
+      "probe": "(() => { const t = document.querySelector('.timelapse-stage > .fp-toggle'); return { indicator: t?.classList.contains('fp-toggle--indicator') === true }; })()",
+      "expect": {
+        "indicator": false
+      }
+    },
+    {
+      "name": "tl-clear",
+      "click": ".timelapse-filter-panel .fe-actions .ff-clear"
+    },
+    {
+      "name": "tl-filter-cleared",
+      "timeout": 20000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; return view?.dataset.timelapseFilterActive === 'false' && p !== null && p.selectionActive === false; })()"
+    },
+    {
+      "name": "tl-hide-final",
+      "click": ".timelapse-stage > .fp-toggle"
+    },
+    {
+      "name": "tl-hidden-final",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.timelapse-stage')?.classList.contains('fp-hidden') === true"
+    },
+    {
+      "name": "tl-indicator-final-off",
+      "probe": "(() => { const t = document.querySelector('.timelapse-stage > .fp-toggle'); return { indicator: t?.classList.contains('fp-toggle--indicator') === true }; })()",
+      "expect": {
+        "indicator": false
+      }
+    }
+  ]
+}

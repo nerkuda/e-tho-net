@@ -37,7 +37,7 @@
     },
     {
       "name": "to-today",
-      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '2099-01-01'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date input'); if (inp === null) throw new Error('no-date-input'); inp.value = '2099-01-01'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
     },
     {
       "name": "at-today-ready",
@@ -131,7 +131,7 @@
     },
     {
       "name": "move-to-past",
-      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '2026-11-16'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date input'); if (inp === null) throw new Error('no-date-input'); inp.value = '2026-11-16'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
     },
     {
       "name": "past-frame-ready",
@@ -173,7 +173,7 @@
     },
     {
       "name": "back-to-today",
-      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '2099-01-01'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date input'); if (inp === null) throw new Error('no-date-input'); inp.value = '2099-01-01'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
     },
     {
       "name": "deferred-applied",
@@ -209,9 +209,9 @@
     {
       "name": "filter-panel-ready-to-open",
       "timeout": 20000,
-      "waitFor": "document.querySelector('.timelapse-settings') === null && document.querySelector('.timelapse-canvas-area > .fp-toggle') !== null"
+      "waitFor": "document.querySelector('.timelapse-settings') === null && document.querySelector('.timelapse-stage > .fp-toggle') !== null"
     },
-    { "name": "filter-panel-open", "click": ".timelapse-canvas-area > .fp-toggle" },
+    { "name": "filter-panel-open", "click": ".timelapse-stage > .fp-toggle" },
     {
       "name": "filter-panel-ready",
       "timeout": 20000,

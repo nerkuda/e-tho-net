@@ -1,0 +1,715 @@
+{
+  "name": "a1b2ea26-timelapse-wave24",
+  "description": "Волна 24а (ошибка a1b2ea26, пункты 1–6, 8): таймлапс. (1) Панель отборов — overlay поверх холста, ленты и хоста полосы до нижнего края вида: позиционирована абсолютно от левого/верхнего/нижнего края stage, ширины stage/холста/хоста/полосы и место полосы не меняются, клики в области панели над холстом и над полосой перехватывает панель, кнопка панели поверх всего. (2) Индикатор отбора: с применённым условием и скрытой панелью кнопка fp-toggle--indicator 36×36 (иконка 24), открытая панель индикатор снимает, очистка — гасит. (4) Поле точной даты полосы — dateField: type=text/numeric/pattern/maxlength 10, кнопки календаря и очистки, нативных input[type=date] в полосе нет; невалидный ввод откатывается без смены позиции, валидный применяется, очистка чистит поле без смены позиции, выбор в календаре применяется. (5) Порядок полосы: перемотка в начало → ось → перемотка в конец → поле даты → «Старт»/«Стоп» → переключатель записи; визуально слева направо. (6) Кнопка скриншота — только иконка фотоаппарата с подсказкой «Сделать скриншот» (без текста). (8) Флажок «Предварительный показ новых мыслей» в группе «Параметры воспроизведения» включён по умолчанию (старое сохранение без поля → включено); при включённом воспроизведение показывает новые мысли через demo-слой и подсвечивает playbackNew; при выключенном — сразу в места вставки (demo-батчи/показанные не растут), подсветка playbackNew сохраняется; выбор записывается в timelapse_state; на воспроизведении Ctrl-предпросмотра нет. (3) Ctrl-наведение на иконку мысли-картинки в детальном облачке открывает предпросмотр вложения (лупа, data-zoom-attachment), Ctrl-наведение на текст облачка — предпросмотр постоянного комментария; отпускание Ctrl/уход закрывают. Сид ui-probe.17938f0d-timelapse-seed.mjs (Alpha alphaword 17938f0d и др.). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.a1b2ea26-timelapse-wave24.scenario.json --server-language ru --out .tmp/a1b2ea26/gui-wave24.",
+  "timeout": 30000,
+  "stand": {
+    "stubMain": true,
+    "scenarioSeed": "ui-probe.17938f0d-timelapse-seed.mjs"
+  },
+  "texts": {
+    "screenshot": {
+      "ru": "Сделать скриншот",
+      "en": "Take screenshot",
+      "zh": "截图"
+    },
+    "previewNew": {
+      "ru": "Предварительный показ новых мыслей",
+      "en": "Preview new thoughts",
+      "zh": "新想法预览"
+    },
+    "groupPlayback": {
+      "ru": "Параметры воспроизведения",
+      "en": "Playback settings",
+      "zh": "播放参数"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.view-switch') !== null"
+    },
+    {
+      "name": "seed-icon-attachment",
+      "api": {
+        "name": "seedIconAttachment",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/thoughts/{{alphaId}}/attachments/file",
+        "body": {
+          "title": "icon24a.png",
+          "mime_type": "image/png",
+          "data_base64": "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAIAAADYYG7QAAAARElEQVR4nO3OMQ0AMAgAMJRMCcIQi5iJ2AFLmlRA41SvEuMDoZdQZ44QEhISEhISEhISEhISEhISEhISEhIS2kLou9AFHGZHNQ+pdfMAAAAASUVORK5CYII="
+        },
+        "expression": "data.id"
+      }
+    },
+    {
+      "name": "patch-alpha-icon",
+      "eval": "(async () => { const net='{{networkId}}', id='{{alphaId}}'; const list = await window.etn.attachments.list(net, 'thought', id); const att = list.find((a) => a.title === 'icon24a.png'); if (!att) return { error: 'attachment not found', count: list.length }; const t = await window.etn.thoughts.get(net, id); await window.etn.thoughts.update(net, id, { icon: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAIAAADYYG7QAAAARElEQVR4nO3OMQ0AMAgAMJRMCcIQi5iJ2AFLmlRA41SvEuMDoZdQZ44QEhISEhISEhISEhISEhISEhISEhIS2kLou9AFHGZHNQ+pdfMAAAAASUVORK5CYII=', icon_kind: 'image', icon_attachment_id: att.id }, t.version); window.__w24Att = att.id; const comments = await window.etn.comments.list(net, 'thought', id); const perm = (comments || []).find((c) => c.kind === 'permanent'); const body = 'Постоянный комментарий Alpha 24a-alpha-comment для Ctrl-предпросмотра.'; if (perm === undefined) { await window.etn.comments.create(net, 'thought', id, { kind: 'permanent', body_md: body }); } else { await window.etn.comments.update(net, perm.id, { body_md: body }, perm.version); } return { attachment: att.id }; })()"
+    },
+    {
+      "name": "seed-old-timelapse-state",
+      "eval": "(async () => { await window.etn.ui.setState('{{networkId}}', 'timelapse_state', JSON.stringify({ positionMs: null, scale: 'week', speedDaysPerSec: 1, quality: '1080p', filter: null })); return 'ok'; })()"
+    },
+    {
+      "name": "switch-to-timelapse",
+      "key": "6",
+      "modifiers": [
+        "alt",
+        "shift"
+      ]
+    },
+    {
+      "name": "timelapse-ready",
+      "timeout": 60000,
+      "waitFor": "(() => { const v = document.querySelector('.timelapse-view[data-timelapse-history-state=\"ready\"]'); const p = window.__etnTimelapseProbe?.() ?? null; return v !== null && p !== null && p.ready === true && document.querySelector('.timelapse-stage > .fp-toggle') !== null; })()"
+    },
+    {
+      "name": "old-saved-preview-new-on",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; const v = document.querySelector('.timelapse-view'); return { previewNew: p?.previewNew ?? null, scale: v?.dataset.timelapseScale ?? '' }; })()",
+      "expect": {
+        "previewNew": true,
+        "scale": "week"
+      }
+    },
+    {
+      "name": "stage-initial-state",
+      "probe": "(() => { const stage = document.querySelector('.timelapse-stage'); const panel = document.querySelector('.timelapse-filter-panel'); const toggle = document.querySelector('.timelapse-stage > .fp-toggle'); const canvas = document.querySelector('.timelapse-canvas-area'); const stripHost = document.querySelector('.timelapse-strip-host'); const strip = document.querySelector('.timestrip'); if (!stage || !panel || !toggle || !canvas || !stripHost || !strip) return { reason: 'missing' }; const sr = stage.getBoundingClientRect(); const tr = toggle.getBoundingClientRect(); const cr = canvas.getBoundingClientRect(); const hr = stripHost.getBoundingClientRect(); const str = strip.getBoundingClientRect(); window.__w24m = { stageW: Math.round(sr.width), stageH: Math.round(sr.height), canvasW: Math.round(cr.width), stripHostW: Math.round(hr.width), stripW: Math.round(str.width), stripLeft: Math.round(str.left - sr.left) }; return { stageOverlay: stage.classList.contains('fp-host') && stage.classList.contains('fp-overlay'), panelChildOfStage: panel.parentElement === stage, toggleChildOfStage: toggle.parentElement === stage, hidden: stage.classList.contains('fp-hidden'), panelDisplay: getComputedStyle(panel).display, toggleIndicator: toggle.classList.contains('fp-toggle--indicator'), toggleLeft: Math.round(tr.left - sr.left), toggleTop: Math.round(tr.top - sr.top), toggleW: Math.round(tr.width), toggleH: Math.round(tr.height), stripInsideStage: str.bottom <= sr.bottom + 1 && str.top >= sr.top }; })()",
+      "expect": {
+        "stageOverlay": true,
+        "panelChildOfStage": true,
+        "toggleChildOfStage": true,
+        "hidden": true,
+        "panelDisplay": "none",
+        "toggleIndicator": false,
+        "toggleLeft": 8,
+        "toggleTop": 8,
+        "toggleW": 24,
+        "toggleH": 24,
+        "stripInsideStage": true
+      }
+    },
+    {
+      "name": "open-panel",
+      "click": ".timelapse-stage > .fp-toggle"
+    },
+    {
+      "name": "panel-shown",
+      "timeout": 10000,
+      "waitFor": "(() => { const stage = document.querySelector('.timelapse-stage'); const panel = document.querySelector('.timelapse-filter-panel'); return stage !== null && !stage.classList.contains('fp-hidden') && getComputedStyle(panel).display !== 'none' && panel.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "panel-overlay-probe",
+      "probe": "(() => { const stage = document.querySelector('.timelapse-stage'); const panel = document.querySelector('.timelapse-filter-panel'); const toggle = document.querySelector('.timelapse-stage > .fp-toggle'); const canvas = document.querySelector('.timelapse-canvas-area'); const stripHost = document.querySelector('.timelapse-strip-host'); const strip = document.querySelector('.timestrip'); const sr = stage.getBoundingClientRect(); const pr = panel.getBoundingClientRect(); const cr = canvas.getBoundingClientRect(); const hr = stripHost.getBoundingClientRect(); const str = strip.getBoundingClientRect(); const cs = getComputedStyle(panel); const m = window.__w24m ?? {}; const x = pr.left + Math.min(40, pr.width / 2); const hitCanvas = document.elementFromPoint(x, cr.top + cr.height / 2); const hitStrip = document.elementFromPoint(x, hr.top + hr.height / 2); const hitToggle = document.elementFromPoint(sr.left + 20, sr.top + 20); return { position: cs.position, leftAligned: Math.abs(pr.left - sr.left) <= 1, topAligned: Math.abs(pr.top - sr.top) <= 1, bottomAligned: Math.abs(pr.bottom - sr.bottom) <= 1, panelWidthInRange: pr.width >= 230 && pr.width <= 420, coversStripHost: pr.top <= hr.top + 1 && pr.bottom >= hr.bottom - 1, stageWUnchanged: Math.round(sr.width) === m.stageW, stageHUnchanged: Math.round(sr.height) === m.stageH, canvasWUnchanged: Math.round(cr.width) === m.canvasW, stripHostWUnchanged: Math.round(hr.width) === m.stripHostW, stripWUnchanged: Math.round(str.width) === m.stripW, stripLeftUnchanged: Math.round(str.left - sr.left) === m.stripLeft, clickCanvasInPanel: hitCanvas !== null && panel.contains(hitCanvas), clickStripInPanel: hitStrip !== null && panel.contains(hitStrip), clickStripNotOnStrip: hitStrip !== null && !stripHost.contains(hitStrip) && !strip.contains(hitStrip), toggleOnTop: hitToggle !== null && toggle.contains(hitToggle) }; })()",
+      "expect": {
+        "position": "absolute",
+        "leftAligned": true,
+        "topAligned": true,
+        "bottomAligned": true,
+        "panelWidthInRange": true,
+        "coversStripHost": true,
+        "stageWUnchanged": true,
+        "stageHUnchanged": true,
+        "canvasWUnchanged": true,
+        "stripHostWUnchanged": true,
+        "stripWUnchanged": true,
+        "stripLeftUnchanged": true,
+        "clickCanvasInPanel": true,
+        "clickStripInPanel": true,
+        "clickStripNotOnStrip": true,
+        "toggleOnTop": true
+      }
+    },
+    {
+      "name": "close-panel-after-overlay",
+      "click": ".timelapse-stage > .fp-toggle"
+    },
+    {
+      "name": "panel-hidden-again",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.timelapse-stage')?.classList.contains('fp-hidden') === true"
+    },
+    {
+      "name": "panel-closed-widths-probe",
+      "probe": "(() => { const stage = document.querySelector('.timelapse-stage'); const canvas = document.querySelector('.timelapse-canvas-area'); const stripHost = document.querySelector('.timelapse-strip-host'); const strip = document.querySelector('.timestrip'); const sr = stage.getBoundingClientRect(); const cr = canvas.getBoundingClientRect(); const hr = stripHost.getBoundingClientRect(); const str = strip.getBoundingClientRect(); const m = window.__w24m ?? {}; return { canvasWUnchanged: Math.round(cr.width) === m.canvasW, stripHostWUnchanged: Math.round(hr.width) === m.stripHostW, stripWUnchanged: Math.round(str.width) === m.stripW, stripLeftUnchanged: Math.round(str.left - sr.left) === m.stripLeft }; })()",
+      "expect": {
+        "canvasWUnchanged": true,
+        "stripHostWUnchanged": true,
+        "stripWUnchanged": true,
+        "stripLeftUnchanged": true
+      }
+    },
+    {
+      "name": "tl-open-panel",
+      "click": ".timelapse-stage > .fp-toggle"
+    },
+    {
+      "name": "tl-panel-shown",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.timelapse-stage')?.classList.contains('fp-hidden') === false"
+    },
+    {
+      "name": "tl-panel-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const b = document.querySelector('.timelapse-filter-panel .ft-add-condition'); return b !== null && b.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "tl-install-helpers",
+      "eval": "(() => { const root = () => document.querySelector('.timelapse-filter-panel'); const vis = (el) => el instanceof Element && el.getBoundingClientRect().width > 0; const rows = () => [...(root()?.querySelectorAll('.ft-row') ?? [])]; window.__tl = { add: () => { const buttons = [...(root()?.querySelectorAll('.ft-add-condition') ?? [])].filter(vis); const b = buttons.pop(); if (b === undefined) return 'no-button'; b.click(); return 'ok'; }, openWhat: () => { const row = rows()[rows().length - 1]; const b = row?.querySelector('.ft-row__what'); if (b === null || b === undefined) return 'no-what'; b.click(); return 'ok'; }, pick: (key) => { const items = [...document.querySelectorAll('.ft-choice__item[data-key=\"' + key + '\"]')].filter(vis); const item = items.pop(); if (item === undefined) return 'no-item'; item.click(); return 'ok'; }, keywordInput: () => { const wraps = [...(root()?.querySelectorAll('.fv-keywords') ?? [])]; const wrap = wraps.pop(); return wrap?.querySelector('input[data-input=\"keywords\"]') ?? null; }, setKeyword: (value) => { const input = window.__tl.keywordInput(); if (input === null) return 'no-input'; input.focus(); input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); input.blur(); return 'ok'; } }; return true; })()"
+    },
+    {
+      "name": "tl-add",
+      "probe": "window.__tl.add()",
+      "expect": "ok"
+    },
+    {
+      "name": "tl-row-wait",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.timelapse-filter-panel .ft-row').length === 1"
+    },
+    {
+      "name": "tl-open-what",
+      "probe": "window.__tl.openWhat()",
+      "expect": "ok"
+    },
+    {
+      "name": "tl-keywords-choice",
+      "timeout": 15000,
+      "waitFor": "[...document.querySelectorAll('.ft-choice__item[data-key=\"keywords\"]')].some((x) => x.getBoundingClientRect().width > 0)"
+    },
+    {
+      "name": "tl-pick-keywords",
+      "probe": "window.__tl.pick('keywords')",
+      "expect": "ok"
+    },
+    {
+      "name": "tl-keyword-input-ready",
+      "timeout": 15000,
+      "waitFor": "(() => { const input = window.__tl.keywordInput(); return input !== null; })()"
+    },
+    {
+      "name": "tl-set-keyword",
+      "probe": "window.__tl.setKeyword('alphaword')",
+      "expect": "ok"
+    },
+    {
+      "name": "tl-apply",
+      "probe": "(() => { const b = document.querySelector('.timelapse-filter-panel .fe-actions .ff-apply'); if (b === null) return 'no-apply'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "tl-filter-applied",
+      "timeout": 30000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; return view?.dataset.timelapseFilterActive === 'true' && view.dataset.timelapseFilterLoading === 'false' && p !== null && p.selectionActive === true; })()"
+    },
+    {
+      "name": "tl-open-indicator-off",
+      "probe": "(() => { const t = document.querySelector('.timelapse-stage > .fp-toggle'); return { indicator: t?.classList.contains('fp-toggle--indicator') === true }; })()",
+      "expect": {
+        "indicator": false
+      }
+    },
+    {
+      "name": "tl-hide-panel",
+      "click": ".timelapse-stage > .fp-toggle"
+    },
+    {
+      "name": "tl-hidden-after-filter",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.timelapse-stage')?.classList.contains('fp-hidden') === true"
+    },
+    {
+      "name": "tl-indicator-on",
+      "timeout": 10000,
+      "waitFor": "(() => { const t = document.querySelector('.timelapse-stage > .fp-toggle'); if (t === null || !t.classList.contains('fp-toggle--indicator')) return false; const r = t.getBoundingClientRect(); const svg = t.querySelector('svg'); const s = svg ? svg.getBoundingClientRect() : null; return Math.round(r.width) === 36 && Math.round(r.height) === 36 && s !== null && Math.round(s.width) === 24 && Math.round(s.height) === 24; })()"
+    },
+    {
+      "name": "tl-show-panel-2",
+      "click": ".timelapse-stage > .fp-toggle"
+    },
+    {
+      "name": "tl-shown-2",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.timelapse-stage')?.classList.contains('fp-hidden') === false"
+    },
+    {
+      "name": "tl-indicator-off-2",
+      "probe": "(() => { const t = document.querySelector('.timelapse-stage > .fp-toggle'); return { indicator: t?.classList.contains('fp-toggle--indicator') === true }; })()",
+      "expect": {
+        "indicator": false
+      }
+    },
+    {
+      "name": "tl-clear",
+      "probe": "(() => { const b = document.querySelector('.timelapse-filter-panel .fe-actions .ff-clear'); if (b === null) return 'no-clear'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "tl-filter-cleared",
+      "timeout": 20000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; return view?.dataset.timelapseFilterActive === 'false' && p !== null && p.selectionActive === false; })()"
+    },
+    {
+      "name": "tl-hide-panel-final",
+      "click": ".timelapse-stage > .fp-toggle"
+    },
+    {
+      "name": "tl-hidden-final",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.timelapse-stage')?.classList.contains('fp-hidden') === true"
+    },
+    {
+      "name": "tl-indicator-final-off",
+      "probe": "(() => { const t = document.querySelector('.timelapse-stage > .fp-toggle'); return { indicator: t?.classList.contains('fp-toggle--indicator') === true }; })()",
+      "expect": {
+        "indicator": false
+      }
+    },
+    {
+      "name": "strip-order-probe",
+      "probe": "(() => { const strip = document.querySelector('.timestrip'); if (!strip) return { reason: 'no-strip' }; const jStart = strip.querySelector('.timestrip-jump-start'); const axis = strip.querySelector('.timestrip-axis'); const controls = strip.querySelector('.timestrip-controls'); const jEnd = strip.querySelector('.timestrip-jump-end'); const date = strip.querySelector('.timestrip-date'); const play = strip.querySelector('.timestrip-play'); const record = strip.querySelector('.timestrip-record'); const kids = [...strip.children]; const rect = (el) => el ? el.getBoundingClientRect() : null; const a = rect(jStart), b = rect(axis), c = rect(jEnd), d = rect(date), e = rect(play), f = rect(record); const input = date?.querySelector('input'); const pick = date?.querySelector('.date-field-pick'); const clear = date?.querySelector('.date-field-clear'); return { topOrder: kids.length === 3 && kids[0] === jStart && kids[1] === axis && kids[2] === controls, controlsExact: controls !== null && controls.children.length === 4 && controls.children[0] === jEnd && controls.children[1] === date && controls.children[2] === play && controls.children[3] === record, dateIsDateField: date !== null && date.classList.contains('date-field') && date.classList.contains('timestrip-date'), visualRow: a !== null && b !== null && c !== null && d !== null && e !== null && f !== null && a.right <= b.left + 1 && b.right <= c.left + 1 && c.right <= d.left + 1 && d.right <= e.left + 1 && e.right <= f.left + 1 && Math.abs((a.top + a.height / 2) - (d.top + d.height / 2)) <= 2, dateInputIsText: input !== null && input.getAttribute('type') === 'text', dateInputMode: input?.getAttribute('inputmode') ?? '', datePattern: input?.getAttribute('pattern') ?? '', dateMaxLength: input?.getAttribute('maxlength') ?? '', datePlaceholderNonEmpty: (input?.getAttribute('placeholder') ?? '') !== '', datePickExists: pick !== null && pick.getBoundingClientRect().width > 0, dateClearExists: clear !== null, nativeDateCount: strip.querySelectorAll('input[type=\"date\"]').length }; })()",
+      "expect": {
+        "topOrder": true,
+        "controlsExact": true,
+        "dateIsDateField": true,
+        "visualRow": true,
+        "dateInputIsText": true,
+        "dateInputMode": "numeric",
+        "datePattern": "\\d{4}-\\d{2}-\\d{2}",
+        "dateMaxLength": "10",
+        "datePlaceholderNonEmpty": true,
+        "datePickExists": true,
+        "dateClearExists": true,
+        "nativeDateCount": 0
+      }
+    },
+    {
+      "name": "screenshot-button-probe",
+      "probe": "(() => { const btn = document.querySelector('.timelapse-screenshot-btn'); if (!btn) return { reason: 'no-button' }; const text = (btn.textContent ?? '').trim(); const svg = btn.querySelector('svg'); return { tag: btn.tagName, hasSvg: svg !== null, text, title: btn.getAttribute('title') ?? '', aria: btn.getAttribute('aria-label') ?? '' }; })()",
+      "expect": {
+        "tag": "BUTTON",
+        "hasSvg": true,
+        "text": "",
+        "title": "{{text:screenshot}}",
+        "aria": "{{text:screenshot}}"
+      }
+    },
+    {
+      "name": "date-invalid-typed",
+      "eval": "(() => { const inp = document.querySelector('.timestrip-date input'); const strip = document.querySelector('.timestrip'); if (!inp || !strip) return 'no-input'; window.__w24date = { value: inp.value, pos: strip.getAttribute('data-timelapse-position') ?? '' }; inp.focus(); inp.value = '2026-13-40'; inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "date-invalid-reverted",
+      "probe": "(() => { const inp = document.querySelector('.timestrip-date input'); const strip = document.querySelector('.timestrip'); const b = window.__w24date; return { reverted: inp.value === b.value, valueNonEmpty: inp.value !== '', posUnchanged: (strip.getAttribute('data-timelapse-position') ?? '') === b.pos }; })()",
+      "expect": {
+        "reverted": true,
+        "valueNonEmpty": true,
+        "posUnchanged": true
+      }
+    },
+    {
+      "name": "date-valid-typed",
+      "eval": "(() => { const inp = document.querySelector('.timestrip-date input'); if (!inp) return 'no-input'; inp.focus(); inp.value = '2026-09-07'; inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "date-valid-applied",
+      "timeout": 20000,
+      "waitFor": "(() => { const strip = document.querySelector('.timestrip'); const inp = document.querySelector('.timestrip-date input'); const view = document.querySelector('.timelapse-view'); return inp?.value === '2026-09-07' && strip !== null && Number(strip.getAttribute('data-timelapse-position')) === new Date(2026, 8, 7).getTime() && view?.dataset.timelapseHistoryState === 'ready'; })()"
+    },
+    {
+      "name": "date-clear-click",
+      "click": ".timestrip-date .date-field-clear"
+    },
+    {
+      "name": "date-cleared",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.timestrip-date input')?.value === ''"
+    },
+    {
+      "name": "date-cleared-probe",
+      "probe": "(() => { const inp = document.querySelector('.timestrip-date input'); const strip = document.querySelector('.timestrip'); const clear = document.querySelector('.timestrip-date .date-field-clear'); return { cleared: inp?.value === '', clearHidden: clear?.hidden === true, posKept: Number(strip.getAttribute('data-timelapse-position')) === new Date(2026, 8, 7).getTime() }; })()",
+      "expect": {
+        "cleared": true,
+        "clearHidden": true,
+        "posKept": true
+      }
+    },
+    {
+      "name": "date-pick-open",
+      "click": ".timestrip-date .date-field-pick"
+    },
+    {
+      "name": "date-pick-dialog-ready",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dpd') !== null && document.querySelector('.dpd .cal-day[title=\"2026-09-14\"]') !== null"
+    },
+    {
+      "name": "date-pick-day-14",
+      "probe": "(() => { const day = document.querySelector('.dpd .cal-day[title=\"2026-09-14\"]'); if (!day) return 'no-day'; day.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "date-pick-ok",
+      "probe": "(() => { const backdrops = [...document.querySelectorAll('.dialog-backdrop')]; const d = backdrops.pop(); const b = d?.querySelector('.dialog-footer .ui-btn--primary'); if (!b) return 'no-ok'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "date-pick-applied",
+      "timeout": 15000,
+      "waitFor": "(() => { const strip = document.querySelector('.timestrip'); const inp = document.querySelector('.timestrip-date input'); return inp?.value === '2026-09-14' && strip !== null && Number(strip.getAttribute('data-timelapse-position')) === new Date(2026, 8, 14).getTime() && document.querySelector('.dpd') === null; })()"
+    },
+    {
+      "name": "open-settings-1",
+      "click": ".timelapse-toolbar .ui-btn--icon"
+    },
+    {
+      "name": "settings1-ready",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.timelapse-settings .timelapse-settings-speed-input') !== null"
+    },
+    {
+      "name": "settings1-set-speed",
+      "probe": "(() => { const inp = document.querySelector('.timelapse-settings .timelapse-settings-speed-input'); if (!inp) return 'no-input'; inp.focus(); inp.value = '30'; inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true })); return inp.value; })()",
+      "expect": "30"
+    },
+    {
+      "name": "settings1-apply",
+      "probe": "(() => { const backdrops = [...document.querySelectorAll('.dialog-backdrop')]; const d = backdrops.pop(); const b = d?.querySelector('.dialog-footer .ui-btn--primary'); if (!b) return 'no-ok'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "settings1-applied",
+      "timeout": 20000,
+      "waitFor": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; return document.querySelector('.timelapse-settings') === null && document.querySelector('.timelapse-view')?.dataset.timelapseHistoryState === 'ready' && p !== null && p.previewNew === true && p.playing === false; })()"
+    },
+    {
+      "name": "date-to-start-1",
+      "eval": "(() => { const inp = document.querySelector('.timestrip-date input'); if (!inp) return 'no-input'; inp.focus(); inp.value = '2026-09-07'; inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "date-to-start-1-applied",
+      "timeout": 20000,
+      "waitFor": "(() => { const strip = document.querySelector('.timestrip'); return strip !== null && Number(strip.getAttribute('data-timelapse-position')) === new Date(2026, 8, 7).getTime() && document.querySelector('.timestrip-date input')?.value === '2026-09-07'; })()"
+    },
+    {
+      "name": "play1-start-probe",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; if (!p) return { reason: 'no-probe' }; window.__w24Start1 = { batches: p.demo.batches, shown: p.demo.shown, spawns: p.counters.playbackSpawns }; return { playing: p.playing, previewNew: p.previewNew }; })()",
+      "expect": {
+        "playing": false,
+        "previewNew": true
+      }
+    },
+    {
+      "name": "install-observer1",
+      "eval": "(() => { const state = { seenNew: false, ids: [], previewNew: true }; window.__w24Obs1 = state; const sample = () => { const p = window.__etnTimelapseProbe?.(); if (!p) return; state.previewNew = p.previewNew; for (const n of p.nodes) { if (n.playbackNew === true) { state.seenNew = true; if (!state.ids.includes(n.id)) state.ids.push(n.id); } } }; let alive = true; let raf = 0; state.stop = () => { alive = false; if (raf) cancelAnimationFrame(raf); if (state.iv) clearInterval(state.iv); }; const tick = () => { if (!alive) return; sample(); raf = requestAnimationFrame(tick); }; tick(); state.iv = setInterval(sample, 10); return 'ok'; })()"
+    },
+    {
+      "name": "play1",
+      "click": ".timestrip-play"
+    },
+    {
+      "name": "play1-spawned",
+      "timeout": 30000,
+      "waitFor": "(() => { const v = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; const s = window.__w24Start1; if (!v || !p || !s) return false; return v.dataset.timelapsePlaying === 'true' && p.playing === true && p.counters.playbackSpawns > s.spawns && p.demo.batches > s.batches && p.demo.shown > s.shown; })()"
+    },
+    {
+      "name": "play1-probe",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; const o = window.__w24Obs1 ?? null; const s = window.__w24Start1; if (!p || !o || !s) return { reason: 'missing' }; return { playing: p.playing === true, previewNew: p.previewNew === true, spawnsPositive: p.counters.playbackSpawns > s.spawns, batchesPositive: p.demo.batches > s.batches, shownPositive: p.demo.shown > s.shown, obsSeenNew: o.seenNew === true, obsAlphaSeen: o.ids.includes('{{alphaId}}') === true, obsPreviewNew: o.previewNew === true }; })()",
+      "expect": {
+        "playing": true,
+        "previewNew": true,
+        "spawnsPositive": true,
+        "batchesPositive": true,
+        "shownPositive": true,
+        "obsSeenNew": true,
+        "obsAlphaSeen": true,
+        "obsPreviewNew": true
+      }
+    },
+    {
+      "name": "play1-no-ctrl-preview",
+      "probe": "(async () => { const p0 = window.__etnTimelapseProbe?.() ?? null; const canvas = document.querySelector('.timelapse-graph canvas'); if (!p0 || !canvas) return { reason: 'no-canvas' }; const node = p0.nodes.find((n) => n.inView === true) ?? p0.nodes[0] ?? null; const rect = canvas.getBoundingClientRect(); let x = rect.left + rect.width / 2; let y = rect.top + rect.height / 2; if (node) { x = rect.left + node.screenX; y = rect.top + node.screenY; } const mk = (buttons) => ({ bubbles: true, cancelable: true, clientX: x, clientY: y, view: window, button: 0, buttons, pointerId: 1, isPrimary: true, pointerType: 'mouse' }); canvas.dispatchEvent(new PointerEvent('pointermove', mk(0))); canvas.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: x, clientY: y, view: window })); await new Promise((r) => setTimeout(r, 150)); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control', ctrlKey: true, bubbles: true })); await new Promise((r) => setTimeout(r, 700)); const p = window.__etnTimelapseProbe?.() ?? null; const zoom = document.querySelector('img.image-zoom-popup'); const anchor = document.querySelector('.timelapse-hover-anchor'); const result = { hoveredNull: p?.hoveredNodeId === null, anchorHidden: anchor === null || anchor.classList.contains('hidden'), zoomHidden: zoom === null || zoom.classList.contains('hidden'), popovers: document.querySelectorAll('.ui-popover').length, playing: p?.playing === true }; window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Control', ctrlKey: false, bubbles: true })); return result; })()",
+      "expect": {
+        "hoveredNull": true,
+        "anchorHidden": true,
+        "zoomHidden": true,
+        "popovers": 0,
+        "playing": true
+      }
+    },
+    {
+      "name": "stop1",
+      "click": ".timestrip-play"
+    },
+    {
+      "name": "stopped1",
+      "timeout": 10000,
+      "waitFor": "(() => { const v = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; return v?.dataset.timelapsePlaying === 'false' && p !== null && p.playing === false; })()"
+    },
+    {
+      "name": "play1-observer-result",
+      "probe": "(() => { const o = window.__w24Obs1 ?? null; const r = { seenNew: o?.seenNew === true, alphaSeen: o?.ids.includes('{{alphaId}}') === true, previewNew: o?.previewNew === true }; if (o && typeof o.stop === 'function') o.stop(); return r; })()",
+      "expect": {
+        "seenNew": true,
+        "alphaSeen": true,
+        "previewNew": true
+      }
+    },
+    {
+      "name": "open-settings-2",
+      "click": ".timelapse-toolbar .ui-btn--icon"
+    },
+    {
+      "name": "settings2-ready",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.timelapse-settings .timelapse-settings-preview-new') !== null"
+    },
+    {
+      "name": "settings2-preview-row",
+      "probe": "(() => { const row = document.querySelector('.timelapse-settings .timelapse-settings-preview-new'); if (!row) return { reason: 'no-row' }; const label = row.querySelector('.ui-choice-row-label')?.textContent ?? ''; const input = row.querySelector('input[type=checkbox]'); const group = row.closest('.timelapse-settings-group'); const groupTitle = group?.querySelector('.settings-section-title')?.textContent ?? ''; return { label, checked: input?.checked === true, groupTitle }; })()",
+      "expect": {
+        "label": "{{text:previewNew}}",
+        "checked": true,
+        "groupTitle": "{{text:groupPlayback}}"
+      }
+    },
+    {
+      "name": "settings2-uncheck-preview",
+      "probe": "(() => { const input = document.querySelector('.timelapse-settings .timelapse-settings-preview-new input[type=checkbox]'); if (!input) return 'no-input'; input.click(); return input.checked === false ? 'unchecked' : 'still-checked'; })()",
+      "expect": "unchecked"
+    },
+    {
+      "name": "settings2-apply",
+      "probe": "(() => { const backdrops = [...document.querySelectorAll('.dialog-backdrop')]; const d = backdrops.pop(); const b = d?.querySelector('.dialog-footer .ui-btn--primary'); if (!b) return 'no-ok'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "settings2-applied",
+      "timeout": 20000,
+      "waitFor": "(() => { const v = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; return document.querySelector('.timelapse-settings') === null && v?.dataset.timelapseHistoryState === 'ready' && p !== null && p.previewNew === false && p.playing === false; })()"
+    },
+    {
+      "name": "saved-preview-new-false",
+      "probe": "(async () => { const raw = await window.etn.ui.getState('{{networkId}}', 'timelapse_state'); const s = typeof raw === 'string' ? JSON.parse(raw) : raw; return { previewNew: s?.previewNew ?? null, speed: s?.speedDaysPerSec ?? null }; })()",
+      "expect": {
+        "previewNew": false,
+        "speed": 30
+      }
+    },
+    {
+      "name": "date-to-start-2",
+      "eval": "(() => { const inp = document.querySelector('.timestrip-date input'); if (!inp) return 'no-input'; inp.focus(); inp.value = '2026-09-07'; inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "date-to-start-2-applied",
+      "timeout": 20000,
+      "waitFor": "(() => { const strip = document.querySelector('.timestrip'); return strip !== null && Number(strip.getAttribute('data-timelapse-position')) === new Date(2026, 8, 7).getTime() && document.querySelector('.timestrip-date input')?.value === '2026-09-07'; })()"
+    },
+    {
+      "name": "play2-start-probe",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; if (!p) return { reason: 'no-probe' }; window.__w24Start2 = { batches: p.demo.batches, shown: p.demo.shown, spawns: p.counters.playbackSpawns }; return { playing: p.playing, previewNew: p.previewNew }; })()",
+      "expect": {
+        "playing": false,
+        "previewNew": false
+      }
+    },
+    {
+      "name": "install-observer2",
+      "eval": "(() => { const state = { seenNew: false, ids: [], previewNew: false }; window.__w24Obs2 = state; const sample = () => { const p = window.__etnTimelapseProbe?.(); if (!p) return; state.previewNew = p.previewNew; for (const n of p.nodes) { if (n.playbackNew === true) { state.seenNew = true; if (!state.ids.includes(n.id)) state.ids.push(n.id); } } }; let alive = true; let raf = 0; state.stop = () => { alive = false; if (raf) cancelAnimationFrame(raf); if (state.iv) clearInterval(state.iv); }; const tick = () => { if (!alive) return; sample(); raf = requestAnimationFrame(tick); }; tick(); state.iv = setInterval(sample, 10); return 'ok'; })()"
+    },
+    {
+      "name": "play2",
+      "click": ".timestrip-play"
+    },
+    {
+      "name": "play2-spawned",
+      "timeout": 30000,
+      "waitFor": "(() => { const v = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; const s = window.__w24Start2; if (!v || !p || !s) return false; return v.dataset.timelapsePlaying === 'true' && p.playing === true && p.counters.playbackSpawns > s.spawns && p.demo.batches === s.batches && p.demo.shown === s.shown; })()"
+    },
+    {
+      "name": "play2-probe",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; const o = window.__w24Obs2 ?? null; const s = window.__w24Start2; if (!p || !o || !s) return { reason: 'missing' }; return { playing: p.playing === true, previewNew: p.previewNew === false, spawnsPositive: p.counters.playbackSpawns > s.spawns, batchesSame: p.demo.batches === s.batches, shownSame: p.demo.shown === s.shown, demoActiveZero: p.demo.active === 0, demoNodesEmpty: p.demo.nodes.length === 0, obsSeenNew: o.seenNew === true, obsAlphaSeen: o.ids.includes('{{alphaId}}') === true, obsPreviewNew: o.previewNew === false }; })()",
+      "expect": {
+        "playing": true,
+        "previewNew": true,
+        "spawnsPositive": true,
+        "batchesSame": true,
+        "shownSame": true,
+        "demoActiveZero": true,
+        "demoNodesEmpty": true,
+        "obsSeenNew": true,
+        "obsAlphaSeen": true,
+        "obsPreviewNew": true
+      }
+    },
+    {
+      "name": "stop2",
+      "click": ".timestrip-play"
+    },
+    {
+      "name": "stopped2",
+      "timeout": 10000,
+      "waitFor": "(() => { const v = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; return v?.dataset.timelapsePlaying === 'false' && p !== null && p.playing === false; })()"
+    },
+    {
+      "name": "play2-observer-result",
+      "probe": "(() => { const o = window.__w24Obs2 ?? null; const r = { seenNew: o?.seenNew === true, alphaSeen: o?.ids.includes('{{alphaId}}') === true, previewNew: o?.previewNew === false }; if (o && typeof o.stop === 'function') o.stop(); return r; })()",
+      "expect": {
+        "seenNew": true,
+        "alphaSeen": true,
+        "previewNew": true
+      }
+    },
+    {
+      "name": "goto-today",
+      "eval": "(() => { const inp = document.querySelector('.timestrip-date input'); if (!inp) return 'no-input'; inp.focus(); inp.value = '2099-01-01'; inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "today-ready",
+      "timeout": 30000,
+      "waitFor": "(() => { const v = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; if (!v || !p) return false; return v.dataset.timelapseAtToday === 'true' && p.playing === false && p.nodes.some((n) => n.id === '{{alphaId}}'); })()"
+    },
+    {
+      "name": "search-alpha-open",
+      "click": ".timelapse-search-input"
+    },
+    {
+      "name": "search-alpha-typed",
+      "text": "{{alphaTitle}}"
+    },
+    {
+      "name": "search-alpha-suggest",
+      "timeout": 30000,
+      "waitFor": "[...document.querySelectorAll('.type-combo-item')].some((row) => row.getBoundingClientRect().width > 0 && (row.textContent || '').includes('{{alphaTitle}}'))"
+    },
+    {
+      "name": "search-alpha-pick",
+      "probe": "(() => { const row = [...document.querySelectorAll('.type-combo-item')].find((r) => r.getBoundingClientRect().width > 0 && (r.textContent || '').includes('{{alphaTitle}}')); if (!row) return 'no-row'; row.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "search-alpha-camera",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.timelapse-view')?.dataset.timelapseCameraTarget === '{{alphaId}}'"
+    },
+    {
+      "name": "search-alpha-detailed",
+      "timeout": 30000,
+      "waitFor": "(() => { const v = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; const a = p?.nodes?.find((n) => n.id === '{{alphaId}}') ?? null; return v?.dataset.timelapseCloudMode === 'clouds' && a !== null && a.detail === 1 && a.width >= 112 && a.iconKind === 'image' && a.iconDrawn === true && a.inView === true; })()"
+    },
+    {
+      "name": "search-alpha-settle",
+      "timeout": 40000,
+      "probe": "(async () => { const read = () => window.__etnTimelapseProbe?.()?.framesRendered ?? -1; let prev = read(); let stable = 0; for (let i = 0; i < 30; i += 1) { await new Promise((r) => setTimeout(r, 200)); const cur = read(); if (cur === prev && cur >= 0) { stable += 1; if (stable >= 3) return { settled: true }; } else { stable = 0; prev = cur; } } return { settled: false }; })()",
+      "expect": {
+        "settled": true
+      }
+    },
+    {
+      "name": "hover-alpha-icon",
+      "probe": "(async () => { const canvas = document.querySelector('.timelapse-graph canvas'); if (!canvas) return { reason: 'no-canvas' }; const mk = (x, y, buttons) => ({ bubbles: true, cancelable: true, clientX: x, clientY: y, view: window, button: 0, buttons, pointerId: 1, isPrimary: true, pointerType: 'mouse' }); let hovered = false; let detailed = false; for (let i = 0; i < 15; i += 1) { const p = window.__etnTimelapseProbe?.() ?? null; const a = p?.nodes?.find((n) => n.id === '{{alphaId}}') ?? null; if (a === null) return { reason: 'no-alpha' }; const rect = canvas.getBoundingClientRect(); const x = rect.left + a.screenX - a.width / 2 + 8 + 9; const y = rect.top + a.screenY; canvas.dispatchEvent(new PointerEvent('pointermove', mk(x, y, 0))); canvas.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: x, clientY: y, view: window })); await new Promise((r) => setTimeout(r, 150)); const q = window.__etnTimelapseProbe?.() ?? null; hovered = q?.hoveredNodeId === '{{alphaId}}'; detailed = a.detail === 1; if (hovered) { window.__w24Hover = { x, y }; break; } } return { hovered, detailed }; })()",
+      "expect": {
+        "hovered": true,
+        "detailed": true
+      }
+    },
+    {
+      "name": "ctrl-down-on-icon",
+      "eval": "(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control', ctrlKey: true, bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "icon-target-visible",
+      "timeout": 5000,
+      "waitFor": "(() => { const icon = document.querySelector('.timelapse-hover-anchor-icon'); return icon !== null && !icon.classList.contains('hidden') && (icon.dataset.zoomThought ?? '') === '{{alphaId}}' && (icon.dataset.zoomAttachment ?? '') !== ''; })()"
+    },
+    {
+      "name": "icon-zoom-open",
+      "timeout": 8000,
+      "waitFor": "(() => { const p = document.querySelector('img.image-zoom-popup'); return p !== null && !p.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "icon-preview-probe",
+      "probe": "(() => { const icon = document.querySelector('.timelapse-hover-anchor-icon'); const popup = document.querySelector('img.image-zoom-popup'); const anchor = document.querySelector('.timelapse-hover-anchor'); return { zoomVisible: popup !== null && !popup.classList.contains('hidden'), zoomAttachmentMatches: (icon?.dataset.zoomAttachment ?? '') === (window.__w24Att ?? ''), zoomAttachmentNonEmpty: (icon?.dataset.zoomAttachment ?? '') !== '', zoomThought: icon?.dataset.zoomThought ?? '', popovers: document.querySelectorAll('.ui-popover').length, anchorActive: anchor?.classList.contains('timelapse-hover-anchor--active') === true }; })()",
+      "expect": {
+        "zoomVisible": true,
+        "zoomAttachmentMatches": true,
+        "zoomAttachmentNonEmpty": true,
+        "zoomThought": "{{alphaId}}",
+        "popovers": 0,
+        "anchorActive": true
+      }
+    },
+    {
+      "name": "move-ctrl-to-cloud-text",
+      "eval": "(() => { const canvas = document.querySelector('.timelapse-graph canvas'); const anchor = document.querySelector('.timelapse-hover-anchor'); if (!canvas || !anchor) return 'no-context'; const p = window.__etnTimelapseProbe?.() ?? null; const a = p?.nodes?.find((n) => n.id === '{{alphaId}}') ?? null; if (a === null) return 'no-alpha'; const rect = canvas.getBoundingClientRect(); const x = rect.left + a.screenX - a.width / 2 + 8 + 18 + 4 + 12; const y = rect.top + a.screenY; anchor.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true, clientX: x, clientY: y, ctrlKey: true })); anchor.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: x, clientY: y, ctrlKey: true })); return 'ok'; })()"
+    },
+    {
+      "name": "text-comment-preview-open",
+      "timeout": 10000,
+      "waitFor": "[...document.querySelectorAll('.ui-popover')].some((pop) => (pop.querySelector('.ui-popover-head')?.textContent ?? '').includes('{{alphaTitle}}'))"
+    },
+    {
+      "name": "text-comment-preview-probe",
+      "probe": "(() => { const pops = [...document.querySelectorAll('.ui-popover')]; const pop = pops.find((p) => (p.querySelector('.ui-popover-head')?.textContent ?? '').includes('{{alphaTitle}}')) ?? pops[pops.length - 1] ?? null; const popup = document.querySelector('img.image-zoom-popup'); const text = pop?.textContent ?? ''; return { popoverCount: pops.length, head: pop?.querySelector('.ui-popover-head')?.textContent ?? '', bodyHasMarker: text.includes('24a-alpha-comment'), zoomVisible: popup !== null && !popup.classList.contains('hidden') }; })()",
+      "expect": {
+        "popoverCount": 1,
+        "head": "{{alphaTitle}}",
+        "bodyHasMarker": true,
+        "zoomVisible": false
+      }
+    },
+    {
+      "name": "release-ctrl-and-leave",
+      "eval": "(async () => { window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Control', ctrlKey: false, bubbles: true })); const canvas = document.querySelector('.timelapse-graph canvas'); const root = document.querySelector('.timelapse-canvas') ?? canvas; if (canvas) { const r = canvas.getBoundingClientRect(); const x = r.left + 6; const y = r.top + 6; canvas.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true, clientX: x, clientY: y, view: window })); canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, clientX: x, clientY: y, view: window, button: 0, buttons: 0, pointerId: 1, isPrimary: true, pointerType: 'mouse' })); canvas.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: x, clientY: y, view: window })); } if (root) root.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false })); await new Promise((r) => setTimeout(r, 250)); return 'ok'; })()"
+    },
+    {
+      "name": "previews-closed",
+      "timeout": 8000,
+      "waitFor": "(() => { const zoom = document.querySelector('img.image-zoom-popup'); const anchor = document.querySelector('.timelapse-hover-anchor'); return document.querySelectorAll('.ui-popover').length === 0 && (zoom === null || zoom.classList.contains('hidden')) && anchor !== null && anchor.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "ctrl-clean-probe",
+      "probe": "(() => { const zoom = document.querySelector('img.image-zoom-popup'); const anchor = document.querySelector('.timelapse-hover-anchor'); const icon = document.querySelector('.timelapse-hover-anchor-icon'); const p = window.__etnTimelapseProbe?.() ?? null; return { popovers: document.querySelectorAll('.ui-popover').length, zoomHidden: zoom === null || zoom.classList.contains('hidden'), anchorHidden: anchor?.classList.contains('hidden') === true, hoverIconHidden: icon === null || icon.classList.contains('hidden'), hoveredNotAlpha: (p?.hoveredNodeId ?? null) !== '{{alphaId}}' }; })()",
+      "expect": {
+        "popovers": 0,
+        "zoomHidden": true,
+        "anchorHidden": true,
+        "hoverIconHidden": true,
+        "hoveredNotAlpha": true
+      }
+    }
+  ]
+}
