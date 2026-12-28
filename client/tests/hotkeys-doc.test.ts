@@ -196,16 +196,21 @@ describe('hotkeys-doc: полнота реестра', () => {
     // 39 глобальных, сочетаний по-прежнему 326, missing = 3.
     // +8 команд поверхности «Таймлапс» (волна 23, ошибка 909ebbf3,
     // требование a78dabe1): jumpStart (Ctrl+Alt+Home), jumpEnd (Ctrl+Alt+End),
-    // recordToggle (Ctrl+Alt+V), screenshot (Ctrl+Alt+P), settings
-    // (Ctrl+Alt+,), fitNetwork (Ctrl+Alt+F), toggleHideInactive (Ctrl+Alt+H),
-    // toggleShowDiary (Ctrl+Alt+D) — та же область `panel-timelapse`:
-    // 344 действия, 340 строк, 56 областей, 305 локальных, сочетаний 334.
+    // recordToggle (Ctrl+Alt+V), settings (Ctrl+Alt+,), fitNetwork (Ctrl+Alt+F),
+    // toggleHideInactive (Ctrl+Alt+H), toggleShowDiary (Ctrl+Alt+D) — та же
+    // область `panel-timelapse`: 344 действия, 340 строк, 56 областей,
+    // сочетаний 334.
+    // Волна 26 (задача 9ad1ea8d): `timelapse.screenshot` (Ctrl+Alt+P) убрана
+    // (−1 локальная команда), добавлено глобальное действие `app.screenshot`
+    // (Ctrl+F3, меню «Мыслесеть») — действий и сочетаний столько же:
+    // 344 действия, 340 строк, 56 областей, 40 глобальных, 304 локальных,
+    // сочетаний 334, без сочетаний 6, жестов 4.
     assert.equal(model.coverage.actions, 344);
     assert.equal(model.coverage.rows, 340);
     assert.equal(model.coverage.merged, 4);
     assert.equal(model.coverage.scopes, 56);
-    assert.equal(model.coverage.global, 39);
-    assert.equal(model.coverage.local, 305);
+    assert.equal(model.coverage.global, 40);
+    assert.equal(model.coverage.local, 304);
     assert.equal(model.coverage.gestures, 4);
     assert.equal(model.coverage.withChords, 334);
 

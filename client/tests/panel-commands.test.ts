@@ -81,7 +81,6 @@ const TIMELAPSE_SCREEN_COMMANDS = [
   'timelapse.jumpStart',
   'timelapse.jumpEnd',
   'timelapse.recordToggle',
-  'timelapse.screenshot',
   'timelapse.settings',
   'timelapse.fitNetwork',
 ] as const;
@@ -129,7 +128,6 @@ const DELEGATES: Readonly<Record<string, string>> = {
   'timelapse.jumpStart': 'jumpTimelapseToEdge',
   'timelapse.jumpEnd': 'jumpTimelapseToEdge',
   'timelapse.recordToggle': 'toggleTimelapseRecord',
-  'timelapse.screenshot': 'takeTimelapseScreenshot',
   'timelapse.settings': 'openTimelapseSettings',
   'timelapse.fitNetwork': 'fitTimelapseNetwork',
   'timelapse.toggleHideInactive': 'toggleTimelapseHideInactive',
@@ -712,7 +710,6 @@ describe('panel-commands: безопасный отказ тел', () => {
       'timelapse.jumpStart',
       'timelapse.jumpEnd',
       'timelapse.recordToggle',
-      'timelapse.screenshot',
       'timelapse.settings',
       'timelapse.fitNetwork',
       'timelapse.toggleHideInactive',

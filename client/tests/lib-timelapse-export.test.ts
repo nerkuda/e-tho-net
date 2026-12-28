@@ -181,7 +181,7 @@ describe('export: имя файла, data-URL и расширение', () => {
     const ms = new Date(2026, 11, 24, 9, 5, 7, 0).getTime();
     assert.equal(
       suggestExportFilename('screenshot', 'png', ms),
-      'etn-timelapse-screenshot-20261224-090507.png',
+      'etn-screenshot-20261224-090507.png',
     );
     assert.equal(
       suggestExportFilename('video', '.WebM', ms),

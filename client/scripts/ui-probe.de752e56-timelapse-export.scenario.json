@@ -1,6 +1,6 @@
 {
   "name": "de752e56-timelapse-export",
-  "description": "GUI-сценарий задачи de752e56 (волна 5 ТП aa432b2b, сценарий 01bd76fd «похвастаться сетью»): экспорт таймлапса. Проверяет DOM-уровень без живой записи ролика (скрытое окно тормозит rAF — ролик пользователь проверяет на видимом клиенте): кнопка «Скриншот» в строке над холстом и переключатель записи у полосы времени (ревизия 6), доступность по готовности истории; клик «Скриншот» — снимок страницы через system.capturePage с логотипом ETN (system.writeClipboardImage): первый клик с отменённым диалогом показывает в статусной строке «Скриншот скопирован в буфер обмена» (одновременное чтение ОС-буфера в стенде недоступно — буфер не читается ни Electron, ни PowerShell этого окружения), второй клик предлагает сохранение в {{workDir}}/etn-shot.png (стаб showSaveDialog, шаг fileLog сверяет два вызова с заголовком и фильтром PNG); сохранённый PNG проверяется после прогона (логотип ETN в левом нижнем углу). Затем переключатель записи включается и снимается без записи; на «сегодня» при включённой записи «Старт» ничего не делает (310a577c). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.de752e56-timelapse-export.scenario.json --work .tmp/de752e56/stand --out .tmp/de752e56/out.",
+  "description": "GUI-сценарий задачи de752e56 (волна 5 ТП aa432b2b, сценарий 01bd76fd «похвастаться сетью»): экспорт таймлапса. Волна 26 (задача 9ad1ea8d): кнопки «Скриншот» в панели таймлапса больше нет — снимок окна запускается глобальной командой `app.screenshot`: пункт «Сделать скриншот» в меню «Мыслесеть» (с показом сочетания Ctrl+F3), палитра Ctrl+F1 (`action:app.screenshot`) и сочетание Ctrl+F3 с любого экрана. Проверяет DOM-уровень без живой записи ролика (скрытое окно тормозит rAF — ролик пользователь проверяет на видимом клиенте): переключатель записи у полосы времени (ревизия 6), доступность по готовности истории; кнопки скриншота в тулбаре и атрибута стенда нет; меню — пункт «Сделать скриншот» с сочетанием Ctrl+F3 в конце меню и запуском снимка: первый вызов с отменённым диалогом показывает в статусной строке «Скриншот скопирован в буфер обмена» (одновременное чтение ОС-буфера в стенде недоступно — буфер не читается ни Electron, ни PowerShell этого окружения); палитра показывает `action:app.screenshot` доступным; Ctrl+F3 — второй снимок предлагает сохранение в {{workDir}}/etn-shot.png (стаб showSaveDialog, шаг fileLog сверяет два вызова с заголовком и фильтром PNG); сохранённый PNG проверяется после прогона (логотип ETN в левом нижнем углу). Затем переключатель записи включается и снимается без записи; на «сегодня» при включённой записи «Старт» ничего не делает (310a577c). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.de752e56-timelapse-export.scenario.json --work .tmp/de752e56/stand --out .tmp/de752e56/out.",
   "timeout": 240000,
   "stand": {
     "stubMain": true,
@@ -77,20 +77,18 @@
     },
     {
       "name": "export-controls",
-      "probe": "(() => { const bar = document.querySelector('.timelapse-toolbar'); const shot = bar?.querySelector('.timelapse-screenshot-btn'); const rec = document.querySelector('.timestrip-record'); const view = document.querySelector('.timelapse-view'); const label = (el) => (el?.textContent || '').trim(); return { toolbarPresent: bar !== null, screenshotInToolbar: shot !== null, recordInStrip: rec !== null && rec.closest('.timestrip-controls') !== null, recordNotInToolbar: bar?.querySelector('.timestrip-record') === null, fitInToolbar: bar?.querySelector('.timelapse-fit-btn') !== null, screenshotLabel: (shot?.getAttribute('title') || '') === '{{text:screenshot}}' && (shot?.getAttribute('aria-label') || '') === '{{text:screenshot}}' && label(shot) === '' && shot?.querySelector('svg') !== null, recordIcon: rec !== null && rec.querySelector('svg') !== null, recordTitle: rec?.getAttribute('aria-label') === '{{text:recordToggle}}', recordPressedFalse: rec?.getAttribute('aria-pressed') === 'false', screenshotEnabled: shot !== null && !shot.disabled, recordEnabled: rec !== null && !rec.disabled, screenshotDisabledAttr: view?.dataset.timelapseScreenshotDisabled === 'false', recordDisabledAttr: view?.dataset.timelapseRecordDisabled === 'false', recordArmedFalse: view?.dataset.timelapseRecordArmed === 'false', notRecording: view?.dataset.timelapseRecording === 'false', exportIdle: view?.dataset.timelapseExportBusy === 'false', playEnabled: view?.dataset.timelapsePlayDisabled === 'false' }; })()",
+      "probe": "(() => { const bar = document.querySelector('.timelapse-toolbar'); const rec = document.querySelector('.timestrip-record'); const view = document.querySelector('.timelapse-view'); return { toolbarPresent: bar !== null, screenshotNotInToolbar: bar?.querySelector('.timelapse-screenshot-btn') === null, recordInStrip: rec !== null && rec.closest('.timestrip-controls') !== null, recordNotInToolbar: bar?.querySelector('.timestrip-record') === null, fitInToolbar: bar?.querySelector('.timelapse-fit-btn') !== null, recordIcon: rec !== null && rec.querySelector('svg') !== null, recordTitle: rec?.getAttribute('aria-label') === '{{text:recordToggle}}', recordPressedFalse: rec?.getAttribute('aria-pressed') === 'false', recordEnabled: rec !== null && !rec.disabled, screenshotDisabledAttrGone: view?.dataset.timelapseScreenshotDisabled === undefined, recordDisabledAttr: view?.dataset.timelapseRecordDisabled === 'false', recordArmedFalse: view?.dataset.timelapseRecordArmed === 'false', notRecording: view?.dataset.timelapseRecording === 'false', exportIdle: view?.dataset.timelapseExportBusy === 'false', playEnabled: view?.dataset.timelapsePlayDisabled === 'false' }; })()",
       "expect": {
         "toolbarPresent": true,
-        "screenshotInToolbar": true,
+        "screenshotNotInToolbar": true,
         "recordInStrip": true,
         "recordNotInToolbar": true,
         "fitInToolbar": true,
-        "screenshotLabel": true,
         "recordIcon": true,
         "recordTitle": true,
         "recordPressedFalse": true,
-        "screenshotEnabled": true,
         "recordEnabled": true,
-        "screenshotDisabledAttr": true,
+        "screenshotDisabledAttrGone": true,
         "recordDisabledAttr": true,
         "recordArmedFalse": true,
         "notRecording": true,
@@ -98,7 +96,27 @@
         "playEnabled": true
       }
     },
-    { "name": "take-screenshot-cancel", "click": ".timelapse-toolbar .timelapse-screenshot-btn" },
+    {
+      "name": "open-net-menu",
+      "probe": "(() => { const list = [...document.querySelectorAll('.toolbar button[data-menu-trigger=\"1\"]')]; const btn = list[list.length - 1]; if (btn === undefined) return 'no-button'; btn.click(); return 'ok'; })()"
+    },
+    {
+      "name": "net-menu-open",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.menu .menu-item[data-action-id=\"app.screenshot\"]') !== null"
+    },
+    {
+      "name": "net-menu-screenshot-item",
+      "probe": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const row = rows.find((r) => r.getAttribute('data-action-id') === 'app.screenshot') ?? null; if (row === null) return { found: false }; const label = (row.querySelector('.menu-item-label')?.textContent || '').trim(); const chord = (row.querySelector('.menu-item-chord')?.textContent || '').trim(); return { found: true, label: label, chord: chord, disabled: row.classList.contains('menu-item-disabled'), lastItem: row === rows[rows.length - 1] }; })()",
+      "expect": {
+        "found": true,
+        "label": "{{text:screenshot}}",
+        "chord": "Ctrl+F3",
+        "disabled": false,
+        "lastItem": true
+      }
+    },
+    { "name": "take-screenshot-menu", "click": ".menu .menu-item[data-action-id=\"app.screenshot\"]" },
     {
       "name": "copied-status",
       "timeout": 15000,
@@ -106,16 +124,33 @@
     },
     {
       "name": "clipboard-write-ok",
-      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const shot = document.querySelector('.timelapse-screenshot-btn'); const m = document.querySelector('.sb-message'); const errors = [...document.querySelectorAll('.notice')].map((n) => (n.querySelector('.notice-text')?.textContent || '').trim()); return { statusIsCopied: (m?.title || '') === '{{text:copied}}', errorNotices: errors.length, screenshotEnabled: shot !== null && !shot.disabled, exportIdle: view.dataset.timelapseExportBusy === 'false', notSavedYet: !(m?.title || '').includes('etn-shot.png') }; })()",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const m = document.querySelector('.sb-message'); const errors = [...document.querySelectorAll('.notice')].map((n) => (n.querySelector('.notice-text')?.textContent || '').trim()); return { statusIsCopied: (m?.title || '') === '{{text:copied}}', errorNotices: errors.length, menuClosed: document.querySelector('.menu') === null, exportIdle: view.dataset.timelapseExportBusy === 'false', notSavedYet: !(m?.title || '').includes('etn-shot.png') }; })()",
       "expect": {
         "statusIsCopied": true,
         "errorNotices": 0,
-        "screenshotEnabled": true,
+        "menuClosed": true,
         "exportIdle": true,
         "notSavedYet": true
       }
     },
-    { "name": "take-screenshot-save", "click": ".timelapse-toolbar .timelapse-screenshot-btn" },
+    { "name": "palette-open", "key": "F1", "modifiers": ["ctrl"] },
+    {
+      "name": "palette-visible",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "palette-screenshot-row",
+      "probe": "(() => { const n = document.querySelector('.command-palette-row[data-key=\"action:app.screenshot\"]'); return { present: n !== null, available: n?.dataset.available ?? '' }; })()",
+      "expect": { "present": true, "available": "true" }
+    },
+    { "name": "palette-close", "key": "Escape" },
+    {
+      "name": "palette-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    { "name": "take-screenshot-chord", "key": "F3", "modifiers": ["ctrl"] },
     {
       "name": "screenshot-saved-status",
       "timeout": 30000,
@@ -123,11 +158,11 @@
     },
     {
       "name": "screenshot-result",
-      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const shot = document.querySelector('.timelapse-screenshot-btn'); const rec = document.querySelector('.timestrip-record'); const title = document.querySelector('.sb-message')?.title || ''; const errors = [...document.querySelectorAll('.notice')].map((n) => (n.querySelector('.notice-text')?.textContent || '').trim()); return { savedInStatus: title.startsWith('{{text:savedPrefix}}') && title.includes('etn-shot.png'), errorNotices: errors.length, screenshotEnabledAfter: shot !== null && !shot.disabled, exportIdle: view.dataset.timelapseExportBusy === 'false', recordingFalse: view.dataset.timelapseRecording === 'false', recordPressedFalse: rec?.getAttribute('aria-pressed') === 'false', armedFalse: view.dataset.timelapseRecordArmed === 'false' }; })()",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timestrip-record'); const title = document.querySelector('.sb-message')?.title || ''; const errors = [...document.querySelectorAll('.notice')].map((n) => (n.querySelector('.notice-text')?.textContent || '').trim()); return { savedInStatus: title.startsWith('{{text:savedPrefix}}') && title.includes('etn-shot.png'), errorNotices: errors.length, noScreenshotButton: document.querySelector('.timelapse-screenshot-btn') === null, exportIdle: view.dataset.timelapseExportBusy === 'false', recordingFalse: view.dataset.timelapseRecording === 'false', recordPressedFalse: rec?.getAttribute('aria-pressed') === 'false', armedFalse: view.dataset.timelapseRecordArmed === 'false' }; })()",
       "expect": {
         "savedInStatus": true,
         "errorNotices": 0,
-        "screenshotEnabledAfter": true,
+        "noScreenshotButton": true,
         "exportIdle": true,
         "recordingFalse": true,
         "recordPressedFalse": true,
