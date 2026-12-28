@@ -97,6 +97,7 @@ import { declarePanel, registerFilterPanelsControl } from '../../lib/ui/panel-na
 import { menuAction } from '../../lib/menu.js';
 import { saveBinaryResultFailure, videoDialogLabels } from '../../lib/main-failure.js';
 import { suggestExportFilename } from '../../lib/timelapse/export.js';
+import { ensureLogoLoaded } from '../../lib/timelapse/export-canvas.js';
 import {
   blobToBase64,
   startTimelapseRecording,
@@ -2201,6 +2202,9 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   syncStrip();
   syncAttrs();
   syncCurrentThought();
+  // Логотип ETN для экспорта грузится заранее, чтобы к первому кадру ролика
+  // и скриншоту растровый кэш был готов.
+  void ensureLogoLoaded();
   if (engine.available) setTimelapsePlaybackDriver(localDriver);
   if (store.state.activeView === 'timelapse' && store.state.networkId !== null) {
     void startLoad();

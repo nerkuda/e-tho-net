@@ -34,7 +34,9 @@
  *     «Скриншот» и панельная команда `timelapse.screenshot` убраны, снимок
  *     окна перенесён в `lib/screenshot.ts` — отдельная линия
  *     `SCREENSHOT_EXPORT_CHECKS` (глобальная команда `app.screenshot`); экран
- *     отдаёт наружу `timelapseExportActive` (`isExportActive`).
+ *     отдаёт наружу `timelapseExportActive` (`isExportActive`). Предзагрузка
+ *     логотипа ETN на монтировании (`ensureLogoLoaded`) держит логотип в
+ *     первом кадре ролика (блокер верификатора — предзагрузка возвращена).
  *  8. Ключи экспорта (кнопки, диалоги, уведомления, `mainFailure.invalidData`)
  *     есть во всех трёх словарях (`ru.ts`, `en.ts`, `zh.ts`).
  *
@@ -498,9 +500,10 @@ const RECORDER_CHECKS: readonly RequirementCheck[] = [
     reason: 'битрейт берётся по качеству из настроек (65e4d452)',
   },
   {
-    name: 'ensureLogoLoaded',
-    pattern: /ensureLogoLoaded\(\)/,
-    reason: 'логотип готов к первому кадру ролика',
+    name: 'ensureLogoLoaded из общего растрового кэша',
+    pattern: /import \{ drawRecordingFrame, ensureLogoLoaded \} from '\.\/export-canvas\.js';/,
+    reason:
+      'рекордер стартует загрузку логотипа в общий кэш композитора; готовность к первому кадру обеспечивает предзагрузка на монтировании вида (SCREEN_EXPORT_CHECKS)',
   },
 ];
 
@@ -594,6 +597,13 @@ const SCREEN_EXPORT_CHECKS: readonly RequirementCheck[] = [
     name: 'запись со «Старта»',
     pattern: /if \(recordArmed\) startRecording\(\);/,
     reason: 'включённый переключатель записи запускает запись с ближайшего «Старта»',
+  },
+  {
+    name: 'волна 26: предзагрузка логотипа на монтировании',
+    pattern:
+      /syncCurrentThought\(\);\s*\n(?:[ \t]*\/\/[^\n]*\n)*[ \t]*void ensureLogoLoaded\(\);\s*\n[ \t]*if \(engine\.available\) setTimelapsePlaybackDriver\(localDriver\);/,
+    reason:
+      'логотип ETN грузится заранее на монтировании вида — к первому кадру ролика растровый кэш готов (ADR 648922f3: ни одного кадра без логотипа; предзагрузка возвращена после потери в волне 26)',
   },
   {
     name: 'конец записи на остановке',
@@ -1531,7 +1541,7 @@ describe('guard: экспорт таймлапса — скриншот и ро�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'f3b7d5e1e86d17ea';
+const SELF_SOURCE_SKELETON_HASH = '0514136cf95b1f13';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'экспорт чист: без DOM, Electron и сервера; константы и форматы на месте', hash: '90cd960c644d0ba6' },
