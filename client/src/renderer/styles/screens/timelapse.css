@@ -52,6 +52,20 @@
 /* Ревизия 6: верхняя кнопка «Запись» с текстом убрана — переключатель записи
    с иконкой видеокамеры живёт у полосы времени (`.timestrip-record`). */
 
+/* Волна 24 (требования b7227b2b, 7bc5c36d): stage — единый `fp-host` (его
+   вешает каркас панели отбора), в котором лежат холст, лента дневниковых
+   записей и хост полосы времени. Панель отбора в overlay-режиме
+   (`.fp-host.fp-overlay` из filter-panel.css) лежит поверх всех трёх до
+   нижнего края вида, не сжимая ряд полосы. */
+.timelapse-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
 .timelapse-canvas-area {
   flex: 1;
   min-height: 0;
@@ -60,24 +74,10 @@
   position: relative;
 }
 
-/* Панель условий отбора (волна 7): слева поверх холста на общем каркасе
-   «Структур мыслей» (`.st-filter`, `.fp-host`, `.fp-panel`, `.fp-side`,
-   `.fp-splitter` из filter-panel.css). Холст движка лежит абсолютом на всю
-   область и остаётся под панелью, поэтому панель его не сужает (решение 17
-   ТП). Здесь только слой поверх холста: панель выше `.timelapse-canvas`
-   (z-index 1), шов — выше панели, плавающая кнопка каркаса — выше панели и
-   шва. */
+/* Маркер панели отбора для стенда; геометрию и слои задаёт overlay-каркас
+   (`filter-panel.css`). */
 .timelapse-filter-panel {
-  position: relative;
   z-index: 20;
-}
-
-.timelapse-canvas-area > .fp-splitter {
-  z-index: 21;
-}
-
-.timelapse-canvas-area > .fp-toggle {
-  z-index: 22;
 }
 
 /* --- Полоса дневниковых записей (волна 19, задача bf964f1d) --------------- */
@@ -244,6 +244,17 @@
   pointer-events: auto;
 }
 
+/* Мишень иконки-вложения детального облачка (волна 24, cff7a443): прозрачная
+   картинка поверх нарисованной иконки; ловит Ctrl-наведение для лупы
+   (`image-zoom.ts`) по data-zoom-thought/data-zoom-attachment. */
+.timelapse-hover-anchor-icon {
+  position: absolute;
+  display: block;
+  opacity: 0;
+  pointer-events: auto;
+  user-select: none;
+}
+
 /* Подпись типа связи на паузе — DOM-слой поверх полотна (09eba8ab). */
 .timelapse-link-label {
   position: absolute;
@@ -405,9 +416,10 @@
   display: none;
 }
 
-/* Контейнер поля точной даты и кнопок справа от оси (ревизия 6): «в конец»,
-   «Старт/Стоп», поле даты, запись. Второго ряда с ползунком здесь нет.
-   При нехватке ширины сжимается (решение 18 ТП), поле даты — первым. */
+/* Контейнер поля точной даты и кнопок справа от оси (волна 24, требование
+   44ab45ce): «в конец», поле даты, «Старт/Стоп», запись. Второго ряда с
+   ползунком здесь нет. При нехватке ширины сжимается (решение 18 ТП),
+   поле даты — первым. */
 .timestrip-controls {
   display: flex;
   align-items: center;
@@ -427,13 +439,26 @@
   flex: 0 0 auto;
 }
 
-/* Поле точной даты — штатное поле ввода даты из свойств мысли
-   (`fieldInput` с `type="date"`): ширина как у прежнего поля в полосе;
-   при нехватке ширины сжимается (решение 18 ТП, задача волны 8). */
+/* Поле точной даты — компонент `dateField` (волна 24, S4): текст
+   yyyy-MM-dd, кнопка календаря и очистка в одной строке; ширина как у
+   прежнего поля в полосе; при нехватке ширины сжимается. */
 .timestrip-date {
+  display: flex;
+  align-items: center;
   flex: 0 1 132px;
   width: 132px;
   min-width: 0;
+}
+
+.timestrip-date .date-field-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+}
+
+.timestrip-date .date-field-pick,
+.timestrip-date .date-field-clear {
+  flex: 0 0 auto;
 }
 
 /* Переключатель записи ролика: иконка видеокамеры, нажатое состояние —

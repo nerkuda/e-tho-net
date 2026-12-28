@@ -92,7 +92,7 @@ import type ForceGraph from 'force-graph';
 import type { LinkObject, NodeObject } from 'force-graph';
 import type { ThoughtRef } from '@etn/shared';
 
-import { div, span } from '../dom.js';
+import { div, el, span } from '../dom.js';
 import { etn } from '../etn.js';
 import { adaptThoughtColors } from '../adaptive-context.js';
 import { contrastText } from '../pure.js';
@@ -370,6 +370,13 @@ export interface TimelapseEngineHandle {
       maxNameWidthPx?: number;
       /** Активен ли отбор: видимые активные мысли получают имя всегда (волна 16). */
       selectionActive?: boolean;
+      /**
+       * Предварительный показ новых мыслей (волна 24, требование d32c34cd):
+       * `true` (по умолчанию) — демо-пачка и плавное перемещение в место
+       * вставки; `false` — мысль появляется сразу в месте вставки, без
+       * предпоказа; подсветка новой мысли сохраняется в обоих режимах.
+       */
+      previewNew?: boolean;
     },
   ): void;
   /** Установить позицию вручную (ползунок, дата, поиск-перенос). */
@@ -498,6 +505,8 @@ interface TimelapseNode extends NodeObject {
   iconKind: 'emoji' | 'image' | 'icon' | 'default';
   iconText: string;
   iconSrc: string;
+  /** Вложение-источник иконки-картинки (`ThoughtRef.icon_attachment_id`, волна 24). */
+  iconAttachmentId: string | null;
   iconColor: string | null;
   /**
    * Кэш обрезанных по ширине подписей (З.6, производительность ~1000
@@ -709,6 +718,8 @@ export interface TimelapseProbeSnapshot {
   maxNameWidthPx: number;
   /** Активен ли отбор: видимые активные мысли с именем всегда (волна 16). */
   selectionActive: boolean;
+  /** Предварительный показ новых мыслей (волна 24, требование d32c34cd). */
+  previewNew: boolean;
   /** Сколько уникальных надписей сверху нарисовано за последний кадр (волна 16). */
   namesDrawn: number;
   /** Сколько стрелок направления реально нарисовано за последний кадр (волна 18). */
@@ -1169,6 +1180,16 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   // облачком (иначе не перехватывает жесты холста).
   const hoverAnchor = div('timelapse-hover-anchor hidden');
   hoverAnchor.setAttribute('aria-hidden', 'true');
+  // Волна 24 (требование cff7a443, ошибка a1b2ea26): прозрачная мишень
+  // иконки-картинки внутри якоря Ctrl-наведения. Наведение на неё отдаёт точку
+  // лупе (`lib/image-zoom.ts`) через `data-zoom-thought`/`data-zoom-attachment`,
+  // как у иконки на карте; остальная поверхность якоря остаётся триггером
+  // предпросмотра постоянного комментария. Ядро `hover-preview.ts` не меняется.
+  const hoverIcon = el('img', 'timelapse-hover-anchor-icon hidden');
+  hoverIcon.alt = '';
+  hoverIcon.draggable = false;
+  hoverIcon.setAttribute('aria-hidden', 'true');
+  hoverAnchor.append(hoverIcon);
   root.append(graphHost, hoverAnchor, linkLabel);
   container.append(root);
 
@@ -1186,6 +1207,8 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let scale: TimelapseScale = 'day';
   let firstDayOfWeek = 1;
   let speedDaysPerSec = 1;
+  /** Предварительный показ новых мыслей (волна 24); по умолчанию включён. */
+  let previewNew = true;
   let playing = false;
   let clock: PlaybackClockState | null = null;
   let tokens: ThemeTokens = readThemeTokens();
@@ -1589,6 +1612,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
    */
   function applyNodeDetails(node: TimelapseNode, ref: ThoughtRef): void {
     node.title = ref.title;
+    node.iconAttachmentId = ref.icon_attachment_id ?? null;
     try {
       const style = resolveCloudStyle(ref);
       const adapted = adaptThoughtColors({ fg: style.fg, bg: style.bg });
@@ -2286,11 +2310,62 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     return ctrlHeld && !playing && hoveredNodeId !== null;
   }
 
+  /** Скрыть мишень иконки-вложения и снять её привязку к мысли. */
+  function hideHoverIcon(): void {
+    hoverIcon.classList.add('hidden');
+    delete hoverIcon.dataset['zoomThought'];
+    delete hoverIcon.dataset['zoomAttachment'];
+    hoverIcon.removeAttribute('src');
+  }
+
   /** Скрыть якорь и вернуть холсту обычные жесты. */
   function hideHoverAnchor(): void {
     hoverAnchorNodeId = null;
     hoverAnchor.classList.add('hidden');
     hoverAnchor.classList.remove('timelapse-hover-anchor--active');
+    hideHoverIcon();
+  }
+
+  /**
+   * Мишень иконки-картинки внутри якоря (волна 24, требование cff7a443):
+   * только детальное облачко (`cloudDetailFactor > 0.01`) с иконкой `image`,
+   * подкреплённой вложением (`iconAttachmentId`) и реально отрисованной
+   * (`iconRasterFor(node) !== null`), получает прозрачный позиционированный
+   * `<img data-zoom-thought data-zoom-attachment>` поверх иконки. Остальные
+   * случаи (мини-облачко, точки, иконка не вложение) мишени не имеют —
+   * предпросмотр постоянного комментария остаётся как раньше.
+   */
+  function updateHoverIcon(node: TimelapseNode, anchorWidth: number, anchorHeight: number): boolean {
+    const scaleNow = Math.max(viewScale, 1e-6);
+    const w = node.cloudWidth * scaleNow;
+    const h = node.cloudHeight * scaleNow;
+    const attachmentId = node.iconAttachmentId ?? '';
+    const drawable =
+      cloudMode === 'clouds' &&
+      node.iconKind === 'image' &&
+      node.iconSrc !== '' &&
+      attachmentId !== '' &&
+      cloudDetailFactor(w) > 0.01 &&
+      iconRasterFor(node) !== null;
+    if (!drawable) {
+      hideHoverIcon();
+      return false;
+    }
+    const metrics = cloudFillMetrics(w, h);
+    // Якорь расширяет облачко на одинаковый отступ со всех сторон: центр якоря
+    // совпадает с центром облачка, иконка стоит слева по метрикам наполнения.
+    const iconCenterX = -w / 2 + metrics.padLeft + metrics.iconSize / 2;
+    const left = anchorWidth / 2 + iconCenterX - metrics.iconSize / 2;
+    const top = anchorHeight / 2 - metrics.iconSize / 2;
+    hoverIcon.style.left = `${Math.round(left * 100) / 100}px`;
+    hoverIcon.style.top = `${Math.round(top * 100) / 100}px`;
+    hoverIcon.style.width = `${metrics.iconSize}px`;
+    hoverIcon.style.height = `${metrics.iconSize}px`;
+    if (hoverIcon.getAttribute('src') !== node.iconSrc) hoverIcon.src = node.iconSrc;
+    hoverIcon.dataset['zoomThought'] = node.id;
+    hoverIcon.dataset['zoomAttachment'] = attachmentId;
+    hoverIcon.classList.remove('hidden');
+    return true;
   }
 
   /**
@@ -2298,6 +2373,8 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
    * зажат, якорь ловит наведение и даёт общему движку hover-preview.ts
    * открыть предпросмотр постоянного комментария мысли (как у облачка на
    * карте/в списках мыслей); без Ctrl он не перехватывает события холста.
+   * Поверх иконки-вложения детального облачка лежит прозрачная `<img>`-мишень
+   * (волна 24): наведение на неё уступает точку лупе `image-zoom.ts`.
    */
   function updateHoverAnchor(): void {
     if (destroyed || graph === null || !ready || !hoverAnchorActive()) {
@@ -2338,6 +2415,27 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     hoverAnchor.style.height = `${Math.round(height * 100) / 100}px`;
     hoverAnchor.classList.remove('hidden');
     hoverAnchor.classList.add('timelapse-hover-anchor--active');
+    updateHoverIcon(node, width, height);
+  }
+
+  /**
+   * Куда адресовать синтетическое наведение при нажатии Ctrl над облачком:
+   * мишень иконки, если курсор лежит на ней, иначе сам якорь облачка
+   * (предпросмотр комментария).
+   */
+  function hoverAnchorPointerTarget(): HTMLElement {
+    if (!hoverIcon.classList.contains('hidden')) {
+      const rect = hoverIcon.getBoundingClientRect();
+      if (
+        lastMouse.x >= rect.left &&
+        lastMouse.x <= rect.right &&
+        lastMouse.y >= rect.top &&
+        lastMouse.y <= rect.bottom
+      ) {
+        return hoverIcon;
+      }
+    }
+    return hoverAnchor;
   }
 
   /** Различение одиночного и двойного клика по облачку (волна 10). */
@@ -2497,6 +2595,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       iconKind: 'default',
       iconText: '',
       iconSrc: '',
+      iconAttachmentId: null,
       iconColor: null,
       textCache: { nameKey: '', nameText: '', nameWidth: 0, detailKey: '', detailLines: [] },
     };
@@ -2539,6 +2638,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       iconKind: 'default',
       iconText: '',
       iconSrc: '',
+      iconAttachmentId: null,
       iconColor: null,
       textCache: { nameKey: '', nameText: '', nameWidth: 0, detailKey: '', detailLines: [] },
     };
@@ -2694,47 +2794,59 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     // Демо-слой преддемонстрации (волна 12): новые мысли кадра — одна пачка
     // вокруг центра холста, одинаковые читабельные облачка в экранных px.
     // Позиция/скорость/размер узла и физика не меняются: мысль уже в графе.
+    // Волна 24 (требование d32c34cd): при выключенном «Предварительном показе
+    // новых мыслей» демо-слой и плавное перемещение не запускаются — мысль
+    // сразу в месте вставки (узел графа), но подсветка новой мысли остаётся.
     if (playing && spawned.length > 0) {
       const at = nowMs();
-      // Уточнение решения 19 (замечание заказчика): на демо-слое всегда только
-      // ОДНА пачка — текущего шага воспроизведения. Следующий шаг никогда не
-      // накладывается на неулетевшую пачку: предыдущая мгновенно приземляется
-      // по своим готовым позициям графа, затем раскладывается новая (чистый
-      // слой, без очередей и «дожидающихся» узлов).
-      landAllDemo();
-      const fallbackW = typeof window !== 'undefined' ? window.innerWidth : 1;
-      const fallbackH = typeof window !== 'undefined' ? window.innerHeight : 1;
-      const layout: DemoPackLayout = demoPackLayout(spawned.length, {
-        width: viewWidth > 0 ? viewWidth : Math.max(1, fallbackW),
-        height: viewHeight > 0 ? viewHeight : Math.max(1, fallbackH),
-      });
-      const stepMs = nextStepIntervalMs();
-      const schedule = demoPackSchedule(stepMs, speedDaysPerSec);
-      const holdMs = schedule.holdMs;
-      const flightMs = schedule.flightMs;
-      const showIcons = demoShowIcons(flightMs);
-      demoBatchSeq += 1;
-      demoShownCount += spawned.length;
-      lastDemoHoldMs = holdMs;
-      lastDemoShowIcons = showIcons;
-      for (let k = 0; k < spawned.length; k += 1) {
-        const node = nodes[spawned[k]!]!;
-        const slot = layout.slots[k];
-        node.playbackNew = true;
-        node.demo =
-          slot === undefined
-            ? null
-            : {
-                startAt: at,
-                holdMs,
-                flightMs,
-                slotX: slot.x,
-                slotY: slot.y,
-                width: layout.width,
-                height: layout.height,
-                showIcons,
-                batch: demoBatchSeq,
-              };
+      if (!previewNew) {
+        landAllDemo();
+        for (const i of spawned) {
+          const node = nodes[i]!;
+          node.demo = null;
+          node.playbackNew = true;
+        }
+      } else {
+        // Уточнение решения 19 (замечание заказчика): на демо-слое всегда только
+        // ОДНА пачка — текущего шага воспроизведения. Следующий шаг никогда не
+        // накладывается на неулетевшую пачку: предыдущая мгновенно приземляется
+        // по своим готовым позициям графа, затем раскладывается новая (чистый
+        // слой, без очередей и «дожидающихся» узлов).
+        landAllDemo();
+        const fallbackW = typeof window !== 'undefined' ? window.innerWidth : 1;
+        const fallbackH = typeof window !== 'undefined' ? window.innerHeight : 1;
+        const layout: DemoPackLayout = demoPackLayout(spawned.length, {
+          width: viewWidth > 0 ? viewWidth : Math.max(1, fallbackW),
+          height: viewHeight > 0 ? viewHeight : Math.max(1, fallbackH),
+        });
+        const stepMs = nextStepIntervalMs();
+        const schedule = demoPackSchedule(stepMs, speedDaysPerSec);
+        const holdMs = schedule.holdMs;
+        const flightMs = schedule.flightMs;
+        const showIcons = demoShowIcons(flightMs);
+        demoBatchSeq += 1;
+        demoShownCount += spawned.length;
+        lastDemoHoldMs = holdMs;
+        lastDemoShowIcons = showIcons;
+        for (let k = 0; k < spawned.length; k += 1) {
+          const node = nodes[spawned[k]!]!;
+          const slot = layout.slots[k];
+          node.playbackNew = true;
+          node.demo =
+            slot === undefined
+              ? null
+              : {
+                  startAt: at,
+                  holdMs,
+                  flightMs,
+                  slotX: slot.x,
+                  slotY: slot.y,
+                  width: layout.width,
+                  height: layout.height,
+                  showIcons,
+                  batch: demoBatchSeq,
+                };
+        }
       }
     } else if (!playing && spawned.length > 0) {
       for (const i of spawned) nodes[i]!.demo = null;
@@ -3553,6 +3665,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       selectionActive,
       namesDrawn: namesDrawnLastFrame,
       hoveredNodeId,
+      previewNew,
       arrowsDrawn: arrowsDrawnLastFrame,
       icons: {
         total: rasters.size,
@@ -4175,16 +4288,20 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     if (next && hoverAnchorNodeId !== null) {
       // Ctrl нажат, когда курсор уже лежит на облачке: курсор не двигался,
       // поэтому отдаём движку предпросмотра наведение на якорь сами —
-      // задержка открытия остаётся общей (lib/preview-open-delay).
-      hoverAnchor.dispatchEvent(
-        new MouseEvent('mousemove', {
-          bubbles: true,
-          clientX: lastMouse.x,
-          clientY: lastMouse.y,
-          ctrlKey: event.key === 'Control',
-          metaKey: event.key === 'Meta',
-        }),
-      );
+      // задержка открытия остаётся общей (lib/preview-open-delay). Если курсор
+      // на иконке-вложении, цель — мишень иконки: лупа получает `mouseover`
+      // (волна 24), а комментарий уступает точку по общему предикату
+      // `zoom-anchor.ts`.
+      const target = hoverAnchorPointerTarget();
+      const init: MouseEventInit = {
+        bubbles: true,
+        clientX: lastMouse.x,
+        clientY: lastMouse.y,
+        ctrlKey: event.key === 'Control',
+        metaKey: event.key === 'Meta',
+      };
+      target.dispatchEvent(new MouseEvent('mousemove', init));
+      if (target === hoverIcon) target.dispatchEvent(new MouseEvent('mouseover', init));
     }
     return false;
   };
@@ -4426,6 +4543,9 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       minNameWidthPx = clampMinNameWidthPx(opts.minNameWidthPx ?? minNameWidthPx);
       maxNameWidthPx = clampMaxNameWidthPx(opts.maxNameWidthPx ?? maxNameWidthPx);
       selectionActive = opts.selectionActive === true;
+      // Волна 24: по умолчанию предварительный показ включён; только явное
+      // `false` выключает демо-слой и плавное перемещение новых мыслей.
+      previewNew = opts.previewNew !== false;
       // Волна 16, ревизия 12: смена данных (дата, отбор, настройки) сбрасывает
       // состояние стабилизации имён — первый кадр после смены точный.
       nameLayoutState = null;
