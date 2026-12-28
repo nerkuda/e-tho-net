@@ -741,7 +741,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     labelKey: 'panel.timelapse.diary',
     root: diaryStrip.root,
     caretContainerId: null,
-    isHidden: () => diaryStrip.root.hidden,
+    isHidden: () => diaryStrip.root.hidden !== false,
     firstFocusable: () => diaryStrip.root.querySelector<HTMLElement>('.diarystrip-chip'),
   });
   // Полоса времени: корень — корень полосы, вход — ползунок.
