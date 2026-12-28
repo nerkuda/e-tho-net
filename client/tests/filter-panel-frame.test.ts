@@ -16,6 +16,7 @@ import {
   DEFAULT_FILTER_PANEL_STATE,
   FILTER_PANEL_SIDE_MIN_WIDTH,
   clampFilterPanelSize,
+  clampOverlayPanelWidth,
   filterPanelPlacement,
   parseFilterPanelState,
   serializeFilterPanelState,
@@ -213,8 +214,8 @@ describe('размер панели перетаскиванием границ�
     );
     assert.match(
       frame,
-      /if \(overlay\) \{[\s\S]*?container\.style\.setProperty\('--fp-panel-size', `\$\{size\}px`\);/,
-      'в overlay-режиме размер панели задаёт переменная --fp-panel-size контейнера',
+      /if \(overlay\) \{[\s\S]*?const width = clampOverlayPanelWidth\(size, container\.clientWidth\);[\s\S]*?container\.style\.setProperty\('--fp-panel-size', `\$\{width\}px`\);/,
+      'в overlay-режиме размер панели задаёт переменная --fp-panel-size контейнера (зажатая шириной вида)',
     );
     assert.match(
       css,
@@ -233,6 +234,25 @@ describe('размер панели перетаскиванием границ�
     );
     const timelapse = readText(resolve(RENDERER, 'screens', 'timelapse', 'timelapse.ts'));
     assert.match(timelapse, /overlay: true,/, 'таймлапс включает overlay-режим каркаса');
+  });
+
+  it('волна 24: в узком окне overlay-панель зажата шириной вида, шов остаётся доступен', () => {
+    assert.equal(clampOverlayPanelWidth(null, 1400), 300, 'широкое полотно — фолбэк CSS 300px');
+    assert.equal(clampOverlayPanelWidth(340, 1400), 340, 'сохранённая ширина на широком полотне сохраняется');
+    assert.equal(clampOverlayPanelWidth(null, 286), 286, 'узкий вид (окно 626px): 300px зажаты до ширины вида');
+    assert.equal(clampOverlayPanelWidth(340, 286), 286, 'сохранённая ширина тоже зажимается видом');
+    assert.equal(clampOverlayPanelWidth(null, 0), 300, 'неизмеренное полотно (0) не зажимает');
+    const frame = readText(FRAME_TS);
+    assert.match(
+      frame,
+      /const width = clampOverlayPanelWidth\(size, container\.clientWidth\);/,
+      'каркас зажимает ширину overlay-панели фактической шириной контейнера на каждом apply()',
+    );
+    const narrowWidth = clampOverlayPanelWidth(null, 286);
+    assert.ok(
+      narrowWidth <= 286 && narrowWidth - 2 < 286 && narrowWidth > 2,
+      'шов (left = ширина − 2px) остаётся внутри вида — ресайз доступен',
+    );
   });
 });
 

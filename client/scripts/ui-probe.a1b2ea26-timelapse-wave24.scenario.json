@@ -1,6 +1,6 @@
 {
   "name": "a1b2ea26-timelapse-wave24",
-  "description": "Волна 24а (ошибка a1b2ea26, пункты 1–6, 8): таймлапс. (1) Панель отборов — overlay поверх холста, ленты и хоста полосы до нижнего края вида: позиционирована абсолютно от левого/верхнего/нижнего края stage, ширины stage/холста/хоста/полосы и место полосы не меняются, клики в области панели над холстом и над полосой перехватывает панель, кнопка панели поверх всего. (2) Индикатор отбора: с применённым условием и скрытой панелью кнопка fp-toggle--indicator 36×36 (иконка 24), открытая панель индикатор снимает, очистка — гасит. (4) Поле точной даты полосы — dateField: type=text/numeric/pattern/maxlength 10, кнопки календаря и очистки, нативных input[type=date] в полосе нет; невалидный ввод откатывается без смены позиции, валидный применяется, очистка чистит поле без смены позиции, выбор в календаре применяется. (5) Порядок полосы: перемотка в начало → ось → перемотка в конец → поле даты → «Старт»/«Стоп» → переключатель записи; визуально слева направо. (6) Кнопка скриншота — только иконка фотоаппарата с подсказкой «Сделать скриншот» (без текста). (8) Флажок «Предварительный показ новых мыслей» в группе «Параметры воспроизведения» включён по умолчанию (старое сохранение без поля → включено); при включённом воспроизведение показывает новые мысли через demo-слой и подсвечивает playbackNew; при выключенном — сразу в места вставки (demo-батчи/показанные не растут), подсветка playbackNew сохраняется; выбор записывается в timelapse_state; на воспроизведении Ctrl-предпросмотра нет. (3) Ctrl-наведение на иконку мысли-картинки в детальном облачке открывает предпросмотр вложения (лупа, data-zoom-attachment), Ctrl-наведение на текст облачка — предпросмотр постоянного комментария; отпускание Ctrl/уход закрывают. Сид ui-probe.17938f0d-timelapse-seed.mjs (Alpha alphaword 17938f0d и др.). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.a1b2ea26-timelapse-wave24.scenario.json --server-language ru --out .tmp/a1b2ea26/gui-wave24.",
+  "description": "Волна 24а (ошибка a1b2ea26, пункты 1–6, 8): таймлапс. (1) Панель отборов — overlay поверх холста, ленты и хоста полосы до нижнего края вида: позиционирована абсолютно от левого/верхнего/нижнего края stage, ширины stage/холста/хоста/полосы и место полосы не меняются, клики в области панели над холстом и над полосой перехватывает панель, кнопка панели поверх всего. (2) Индикатор отбора: с применённым условием и скрытой панелью кнопка fp-toggle--indicator 36×36 (иконка 24), открытая панель индикатор снимает, очистка — гасит. (4) Поле точной даты полосы — dateField: type=text/numeric/pattern/maxlength 10, кнопки календаря и очистки, нативных input[type=date] в полосе нет; невалидный ввод откатывается без смены позиции, валидный применяется, очистка чистит поле без смены позиции, выбор в календаре применяется. (5) Порядок полосы: перемотка в начало → ось → перемотка в конец → поле даты → «Старт»/«Стоп» → переключатель записи; визуально слева направо. (6) Кнопка скриншота — только иконка фотоаппарата с подсказкой «Сделать скриншот» (без текста). (8) Флажок «Предварительный показ новых мыслей» в группе «Параметры воспроизведения» включён по умолчанию (старое сохранение без поля → включено); при включённом воспроизведение показывает новые мысли через demo-слой и подсвечивает playbackNew; при выключенном — сразу в места вставки (demo-батчи/показанные не растут), подсветка playbackNew сохраняется; выбор записывается в timelapse_state; на воспроизведении Ctrl-предпросмотра нет. (3) Ctrl-наведение на иконку мысли-картинки в детальном облачке открывает предпросмотр вложения (лупа, data-zoom-attachment), Ctrl-наведение на текст облачка — предпросмотр постоянного комментария; отпускание Ctrl/уход закрывают. Лента дневниковых записей (доводка волны 24а): showDiary включается в настройках; при включённой ленте overlay-панель покрывает .diarystrip, hit-test в точке ленты под панелью — элемент панели, вне панели — лента, ширины холста/ленты/хоста и top ленты не меняются; после закрытия панели клик по чипу ленты открывает мысль записи (cameraTarget = homeId). Сид ui-probe.17938f0d-timelapse-seed.mjs (Alpha alphaword 17938f0d и др.). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.a1b2ea26-timelapse-wave24.scenario.json --server-language ru --out .tmp/a1b2ea26/gui-wave24.",
   "timeout": 30000,
   "stand": {
     "stubMain": true,
@@ -171,6 +171,107 @@
         "stripWUnchanged": true,
         "stripLeftUnchanged": true
       }
+    },
+    {
+      "name": "diary-open-settings",
+      "click": ".timelapse-toolbar .ui-btn--icon"
+    },
+    {
+      "name": "diary-settings-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const box = document.querySelector('.dialog-timelapse-settings'); const row = box ? box.querySelector('.timelapse-settings-show-diary') : null; return box !== null && row !== null && row.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "diary-toggle-show",
+      "click": ".timelapse-settings-show-diary input[type=checkbox]"
+    },
+    {
+      "name": "diary-toggle-checked",
+      "waitFor": "document.querySelector('.timelapse-settings-show-diary input[type=checkbox]')?.checked === true"
+    },
+    {
+      "name": "diary-apply-settings",
+      "click": ".dialog-footer .ui-btn--primary"
+    },
+    {
+      "name": "diary-strip-visible",
+      "timeout": 30000,
+      "waitFor": "(() => { const v = document.querySelector('.timelapse-view'); const strip = document.querySelector('.diarystrip'); return v?.dataset.timelapseShowDiary === 'true' && v.dataset.timelapseDiaryVisible === 'true' && v.dataset.timelapseDiaryLabels === 'ready' && v.dataset.timelapseDiaryCount === '1' && strip?.hidden === false; })()"
+    },
+    {
+      "name": "diary-overlay-baseline",
+      "probe": "(() => { const stage = document.querySelector('.timelapse-stage'); const canvas = document.querySelector('.timelapse-canvas-area'); const stripHost = document.querySelector('.timelapse-strip-host'); const strip = document.querySelector('.diarystrip'); const chip = document.querySelector('.diarystrip-chip'); const v = document.querySelector('.timelapse-view'); if (!stage || !canvas || !stripHost || !strip || !chip) return { reason: 'missing' }; const sr = stage.getBoundingClientRect(), cr = canvas.getBoundingClientRect(), hr = stripHost.getBoundingClientRect(), str = strip.getBoundingClientRect(), chr = chip.getBoundingClientRect(); window.__w24diary = { stageW: Math.round(sr.width), stageH: Math.round(sr.height), canvasW: Math.round(cr.width), stripHostW: Math.round(hr.width), diaryW: Math.round(str.width), diaryTop: Math.round(str.top), chip: { l: Math.round(chr.left), t: Math.round(chr.top), w: Math.round(chr.width), h: Math.round(chr.height) }, cameraTarget: v?.dataset.timelapseCameraTarget ?? '' }; return { showDiary: v?.dataset.timelapseShowDiary ?? '', visible: v?.dataset.timelapseDiaryVisible ?? '', labels: v?.dataset.timelapseDiaryLabels ?? '', count: v?.dataset.timelapseDiaryCount ?? '', stripVisible: strip.hidden === false && Math.round(str.height) > 0, chipCount: document.querySelectorAll('.diarystrip-chip').length, chipTitle: chip.querySelector('.diarystrip-title')?.textContent ?? '', widthPositive: Math.round(str.width) > 0 }; })()",
+      "expect": {
+        "showDiary": "true",
+        "visible": "true",
+        "labels": "ready",
+        "count": "1",
+        "stripVisible": true,
+        "chipCount": 1,
+        "chipTitle": "Home diary record",
+        "widthPositive": true
+      }
+    },
+    {
+      "name": "diary-open-panel",
+      "click": ".timelapse-stage > .fp-toggle"
+    },
+    {
+      "name": "diary-panel-shown",
+      "timeout": 10000,
+      "waitFor": "(() => { const stage = document.querySelector('.timelapse-stage'); const panel = document.querySelector('.timelapse-filter-panel'); return stage !== null && !stage.classList.contains('fp-hidden') && panel !== null && getComputedStyle(panel).display !== 'none' && panel.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "diary-overlay-probe",
+      "probe": "(() => { const stage = document.querySelector('.timelapse-stage'); const panel = document.querySelector('.timelapse-filter-panel'); const toggle = document.querySelector('.timelapse-stage > .fp-toggle'); const canvas = document.querySelector('.timelapse-canvas-area'); const stripHost = document.querySelector('.timelapse-strip-host'); const strip = document.querySelector('.diarystrip'); const chip = document.querySelector('.diarystrip-chip'); const sr = stage.getBoundingClientRect(), pr = panel.getBoundingClientRect(), cr = canvas.getBoundingClientRect(), hr = stripHost.getBoundingClientRect(), str = strip.getBoundingClientRect(); const chr = chip ? chip.getBoundingClientRect() : null; const m = window.__w24diary ?? {}; const x = pr.left + Math.min(40, pr.width / 2); const yStrip = str.top + Math.min(26, str.height / 2); const hitStrip = document.elementFromPoint(x, yStrip); const hitCanvas = document.elementFromPoint(x, cr.top + cr.height / 2); const hitToggle = document.elementFromPoint(sr.left + 20, sr.top + 20); const outsideX = Math.min(sr.right - 20, pr.right + 40); const hitOutside = document.elementFromPoint(outsideX, yStrip); const chipHit = chr ? document.elementFromPoint(chr.left + Math.min(10, chr.width / 2), chr.top + chr.height / 2) : null; return { position: getComputedStyle(panel).position, panelCoversDiary: pr.top <= str.top + 1 && pr.bottom >= str.bottom - 1, leftAligned: Math.abs(pr.left - sr.left) <= 1, topAligned: Math.abs(pr.top - sr.top) <= 1, bottomAligned: Math.abs(pr.bottom - sr.bottom) <= 1, panelWidthInRange: pr.width >= 230 && pr.width <= 420, stageWUnchanged: Math.round(sr.width) === m.stageW, canvasWUnchanged: Math.round(cr.width) === m.canvasW, stripHostWUnchanged: Math.round(hr.width) === m.stripHostW, diaryWUnchanged: Math.round(str.width) === m.diaryW, diaryTopUnchanged: Math.round(str.top) === m.diaryTop, hitStripIsPanel: hitStrip !== null && panel.contains(hitStrip), hitStripNotOnDiary: hitStrip !== null && !strip.contains(hitStrip) && !stripHost.contains(hitStrip), hitCanvasIsPanel: hitCanvas !== null && panel.contains(hitCanvas), hitOutsideIsDiary: hitOutside !== null && (strip.contains(hitOutside) || stripHost.contains(hitOutside)), chipHitIsPanel: chipHit !== null && panel.contains(chipHit), toggleOnTop: hitToggle !== null && toggle.contains(hitToggle) }; })()",
+      "expect": {
+        "position": "absolute",
+        "panelCoversDiary": true,
+        "leftAligned": true,
+        "topAligned": true,
+        "bottomAligned": true,
+        "panelWidthInRange": true,
+        "stageWUnchanged": true,
+        "canvasWUnchanged": true,
+        "stripHostWUnchanged": true,
+        "diaryWUnchanged": true,
+        "diaryTopUnchanged": true,
+        "hitStripIsPanel": true,
+        "hitStripNotOnDiary": true,
+        "hitCanvasIsPanel": true,
+        "hitOutsideIsDiary": true,
+        "chipHitIsPanel": true,
+        "toggleOnTop": true
+      }
+    },
+    {
+      "name": "diary-close-panel",
+      "click": ".timelapse-stage > .fp-toggle"
+    },
+    {
+      "name": "diary-panel-hidden",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.timelapse-stage')?.classList.contains('fp-hidden') === true"
+    },
+    {
+      "name": "diary-after-close-probe",
+      "probe": "(() => { const stage = document.querySelector('.timelapse-stage'); const strip = document.querySelector('.diarystrip'); const chip = document.querySelector('.diarystrip-chip'); const sr = stage.getBoundingClientRect(), str = strip.getBoundingClientRect(); const hit = document.elementFromPoint(sr.left + 40, str.top + Math.min(26, str.height / 2)); const chr = chip ? chip.getBoundingClientRect() : null; const chipHit = chr ? document.elementFromPoint(chr.left + Math.min(10, chr.width / 2), chr.top + chr.height / 2) : null; const m = window.__w24diary ?? {}; return { panelHidden: stage.classList.contains('fp-hidden'), hitBackOnDiary: hit !== null && (strip.contains(hit) || document.querySelector('.timelapse-strip-host')?.contains(hit)), chipHitIsChip: chipHit !== null && chip !== null && chip.contains(chipHit), diaryWUnchanged: Math.round(str.width) === m.diaryW, diaryTopUnchanged: Math.round(str.top) === m.diaryTop }; })()",
+      "expect": {
+        "panelHidden": true,
+        "hitBackOnDiary": true,
+        "chipHitIsChip": true,
+        "diaryWUnchanged": true,
+        "diaryTopUnchanged": true
+      }
+    },
+    {
+      "name": "diary-click-chip",
+      "click": ".diarystrip-chip"
+    },
+    {
+      "name": "diary-chip-opens",
+      "timeout": 20000,
+      "waitFor": "(() => { const v = document.querySelector('.timelapse-view'); const editor = document.querySelector('.editor'); return v !== null && (v.dataset.timelapseCameraTarget ?? '') === '{{homeId}}' && editor !== null && !editor.classList.contains('hidden'); })()"
     },
     {
       "name": "tl-open-panel",

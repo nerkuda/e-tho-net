@@ -35,6 +35,7 @@ import {
   type FilterPanelPlacement,
   type FilterPanelState,
   clampFilterPanelSize,
+  clampOverlayPanelWidth,
   filterPanelPlacement,
   filterPanelTopLimit,
   filterPanelWidthLimit,
@@ -239,11 +240,13 @@ export function mountFilterPanelFrame(opts: FilterPanelFrameOptions): FilterPane
   const applyPanelSize = (size: number | null): void => {
     if (overlay) {
       panel.style.removeProperty('flex-basis');
-      if (size === null) {
-        container.style.removeProperty('--fp-panel-size');
-      } else {
-        container.style.setProperty('--fp-panel-size', `${size}px`);
-      }
+      // Волна 24 (замечание 2 приёмки a1b2ea26): в overlay-режиме панель не
+      // шире полотна вида — в узком окне 300px-панель выходила за правый край,
+      // а её шов оказывался под соседней панелью редактора. Ширина зажимается
+      // на каждом apply() (ResizeObserver ловит ресайз), сохранённый размер
+      // state не меняется — на широком полотне вернётся своё значение.
+      const width = clampOverlayPanelWidth(size, container.clientWidth);
+      container.style.setProperty('--fp-panel-size', `${width}px`);
       return;
     }
     if (size === null) {
