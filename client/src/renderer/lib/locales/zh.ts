@@ -745,6 +745,8 @@ export const zh = {
   'shortcutEditor.group.publications': '出版物',
   'shortcutEditor.group.chronicle': '日记',
   'shortcutEditor.group.activity': '事件',
+  /** 时间轴组（第 23 波，问题 909ebbf3）。 */
+  'shortcutEditor.group.timelapse': '时间轴',
   /** Group «editor commands» (требование 1a4dbd86, задача d4286655). */
   'shortcutEditor.group.editor': '编辑器命令',
   'shortcutEditor.tab.1': '标签页 1',
@@ -1853,6 +1855,10 @@ export const zh = {
   'panel.publicationsReader': '阅读发布',
   'panel.activity': '动态',
   'panel.filters': '筛选',
+  // 时间轴视图的面板部分（第 23 波，问题 909ebbf3）。
+  'panel.timelapse.toolbar': '时间轴工具栏',
+  'panel.timelapse.diary': '日记条目条带',
+  'panel.timelapse.timeline': '时间条',
   // 「时间轴」视图（任务 f94af44b，技术项目 aa432b2b 第 1 波；第 3 波——任务
   // 17938f0d：时间条、设置、搜索、启动/停止）。
   'timelapse.stub.title': '网络时间轴',
@@ -1929,6 +1935,14 @@ export const zh = {
   'timelapse.export.recordStartFailed': '无法开始录制视频',
   'timelapse.export.recordFailed': '无法录制视频',
   'action.timelapse.play': '启动/停止时间轴',
+  'action.timelapse.jumpStart': '跳到范围开头',
+  'action.timelapse.jumpEnd': '跳到范围末尾',
+  'action.timelapse.recordToggle': '切换视频录制',
+  'action.timelapse.screenshot': '截取时间轴截图',
+  'action.timelapse.settings': '打开时间轴设置',
+  'action.timelapse.fitNetwork': '使网络适应画布',
+  'action.timelapse.toggleHideInactive': '隐藏或显示非当前想法',
+  'action.timelapse.toggleShowDiary': '显示或隐藏日记记录',
   'admin.key': '密钥',
   'admin.sgenerirovatApiKey': '生成 API 密钥',
   'admin.vklyuchit': '启用',

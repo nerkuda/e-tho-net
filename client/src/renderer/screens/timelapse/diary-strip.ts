@@ -20,7 +20,9 @@
  * `--border`), высота 24 px, обвязка ширины 36 px; запись не мысль — стиль
  * облачка не наследует. Чип несёт атрибуты Ctrl-предпросмотра
  * `markDiaryRecordPreview` (`data-hp-kind="diary-record"`, id записи, полное
- * имя, период).
+ * имя, период). Чип — фокусируемая нативная кнопка (`type="button"`): Enter и
+ * Space открывают запись тем же путём, что клик (волна 23, требование
+ * a78dabe1).
  *
  * **Компоновка (вариант A, ревизия 27.12.2026).** Ряд в общем потоке
  * `.timelapse-view` между областью холста и хостом полосы времени
@@ -355,7 +357,11 @@ export function createDiaryStrip(options: DiaryStripOptions): DiaryStripHandle {
   }
 
   function buildChip(view: ChipView): HTMLElement {
-    const chip = el('span', 'chron-chip diarystrip-chip');
+    // Волна 23 (ошибка 909ebbf3, требование a78dabe1): чип — фокусируемая
+    // нативная кнопка; Enter/Space открывают запись нативно (меню для 2+
+    // целей — как при клике), локального keydown нет.
+    const chip = el('button', 'chron-chip diarystrip-chip');
+    chip.type = 'button';
     markChip(chip, view);
     const iconSlot = span('', 'chip-icon');
     iconSlot.append(svgIcon('calendar-month', 12));

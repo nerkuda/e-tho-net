@@ -611,6 +611,29 @@ const SCREEN_WIRING_CHECKS: readonly RequirementCheck[] = [
     reason:
       'при загрузке/смене сети текст строки поиска восстанавливается из сохранённого состояния (волна 22)',
   },
+  // Волна 23 (ошибка 909ebbf3, требование a78dabe1): клавиатурные команды
+  // вида — тогглы настроек инвертируют настройку путём диалога настроек,
+  // перемотки идут через выведенную в рукоятку полосы jumpToEdge.
+  {
+    name: 'волна 23: тоггл «Скрывать неактуальные» — инверсия путём applySettings',
+    pattern:
+      /function toggleHideInactive\(\): boolean \{[\s\S]*?applySettings\(\{ \.\.\.currentSettings\(\), hideInactive: !saved\.hideInactive \}\);/,
+    reason:
+      'тело команды timelapse.toggleHideInactive — инверсия saved.hideInactive тем же путём, что диалог настроек (applySettings: пересчёт/движок/persistState/ensureDiaryLabels) (волна 23)',
+  },
+  {
+    name: 'волна 23: тоггл «Показывать дневниковые записи» — инверсия путём applySettings',
+    pattern:
+      /function toggleShowDiary\(\): boolean \{[\s\S]*?applySettings\(\{ \.\.\.currentSettings\(\), showDiary: !saved\.showDiary \}\);/,
+    reason:
+      'тело команды timelapse.toggleShowDiary — инверсия saved.showDiary тем же путём, что диалог настроек (включая ensureDiaryLabels) (волна 23)',
+  },
+  {
+    name: 'волна 23: перемотка к границе — рукоятка полосы jumpToEdge',
+    pattern: /function jumpEdge\(edge: 'start' \| 'end'\): boolean \{[\s\S]*?strip\.jumpToEdge\(edge\);/,
+    reason:
+      'перемотки timelapse.jumpStart/jumpEnd идут через выведенную в рукоятку полосы jumpToEdge (волна 23)',
+  },
 ];
 
 /** Фасады диалога настроек: сегменты, числовое поле скорости, фильтр связей. */
@@ -905,6 +928,20 @@ const FILTER_PANEL_CHECKS: readonly RequirementCheck[] = [
     pattern: /function applyCurrent\(\): void \{[\s\S]*?callbacks\.onApply\(filter\)/,
     reason: 'кнопка «Применить» передаёт текущие условия в граф',
   },
+  // Волна 23 (ошибка 909ebbf3, требование a78dabe1): панель отбора таймлапса
+  // — панель фильтр-команд Ctrl+F1; тела — прежние функции подвала.
+  {
+    name: 'волна 23: команды панели отбора — набор «timelapse»',
+    pattern:
+      /registerFilterPanelCommands\('timelapse', \{\s*apply: \(\) => applyCurrent\(\),\s*clear: \(\) => clearAll\(\),\s*save: \(\) => saveCurrent\(\),\s*openSaved: \(\) => openSavedPicker\(\),\s*\}\);/,
+    reason:
+      'панель отбора таймлапса регистрирует набор filter.apply/clear/save/saved телами прежних кнопок подвала (волна 23)',
+  },
+  {
+    name: 'волна 23: набор команд снимается при destroy панели',
+    pattern: /destroy: \(\) => \{[\s\S]*?unregisterFilterPanelCommands\('timelapse'\);/,
+    reason: 'снятие панели отбора таймлапса снимает её набор команд (волна 23)',
+  },
 ];
 
 /**
@@ -1101,8 +1138,9 @@ const DIARY_MODULE_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'волна 19: чип — нейтральный стиль .chron-chip',
-    pattern: /el\('span', 'chron-chip diarystrip-chip'\)/,
-    reason: 'чип записи собран штатным .chron-chip без стиля облачка мысли (волна 19)',
+    pattern: /el\('button', 'chron-chip diarystrip-chip'\);\s*chip\.type = 'button';/,
+    reason:
+      'чип записи — нативная кнопка type=button (фокусируемая, Enter/Space открывают запись) со стилем .chron-chip без стиля облачка мысли (волна 19; волна 23)',
   },
   {
     name: 'волна 21: в чипе нет периода и нативного title',
@@ -3437,7 +3475,7 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'a401822142b786d7';
+const SELF_SOURCE_SKELETON_HASH = '025a0c33b7938d5d';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: '6337efa6f0ff1076' },

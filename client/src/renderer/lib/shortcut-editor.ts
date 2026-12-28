@@ -453,6 +453,23 @@ export const EDITOR_GROUP_DEFS: readonly EditorGroupDef[] = Object.freeze([
     titleKey: 'shortcutEditor.group.activity',
     actions: Object.freeze(['activity.rollup', 'activity.truncate']),
   }),
+  // «Таймлапс» (волна 23, ошибка 909ebbf3): команды поверхности вида и
+  // настраиваемые тогглы вида — переназначаются в редакторе сочетаний.
+  Object.freeze({
+    id: 'timelapse-commands',
+    titleKey: 'shortcutEditor.group.timelapse',
+    actions: Object.freeze([
+      'timelapse.play',
+      'timelapse.jumpStart',
+      'timelapse.jumpEnd',
+      'timelapse.recordToggle',
+      'timelapse.screenshot',
+      'timelapse.settings',
+      'timelapse.fitNetwork',
+      'timelapse.toggleHideInactive',
+      'timelapse.toggleShowDiary',
+    ]),
+  }),
 ]);
 
 /** Модель строки списка: действие реестра в текущем состоянии черновика. */

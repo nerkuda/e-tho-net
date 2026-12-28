@@ -34,7 +34,14 @@ import {
   type FilterCriteriaState,
 } from '../../lib/filter-builder.js';
 import { buildFilterEditor, type FilterEditorHandle } from '../../lib/filter-editor.js';
-import type { FilterFooterButtonSpec } from '../../lib/filter-footer.js';
+import {
+  filterSaveRequest,
+  type FilterFooterButtonSpec,
+} from '../../lib/filter-footer.js';
+import {
+  registerFilterPanelCommands,
+  unregisterFilterPanelCommands,
+} from '../../lib/filter-panel-commands.js';
 import { matchesKeyPrefix, onQueryInvalidated, queryKeys } from '../../lib/live/index.js';
 import {
   propertyCatalogueWithSides,
@@ -172,6 +179,11 @@ export function buildTimelapseFilterPanel(
     void ensureController().openPicker();
   }
 
+  /** «Сохранить»: тот же запрос, что строит кнопка подвала (`filterSaveRequest`). */
+  function saveCurrent(): void {
+    void ensureController().save(filterSaveRequest(filterName, savedFilterName));
+  }
+
   /** Кнопки места в строке имени — выбор сохранённого отбора (как у структур). */
   function footerExtraButtons(): FilterFooterButtonSpec[] {
     return [
@@ -293,6 +305,16 @@ export function buildTimelapseFilterPanel(
     }
   });
 
+  // Команды Ctrl+F1 панели отбора таймлапса (волна 23, ошибка 909ebbf3):
+  // тела — прежние функции кнопок подвала; регистрация на время жизни панели,
+  // снятие — в destroy().
+  registerFilterPanelCommands('timelapse', {
+    apply: () => applyCurrent(),
+    clear: () => clearAll(),
+    save: () => saveCurrent(),
+    openSaved: () => openSavedPicker(),
+  });
+
   return {
     root,
     setNetwork: (next) => {
@@ -330,6 +352,7 @@ export function buildTimelapseFilterPanel(
       if (destroyed) return;
       destroyed = true;
       unsubscribeLive();
+      unregisterFilterPanelCommands('timelapse');
       editor?.destroy();
       editor = null;
       controller = null;

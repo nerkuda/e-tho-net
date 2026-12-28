@@ -995,6 +995,11 @@ export interface TimeStripHandle {
   setState(state: TimeStripViewState): void;
   /** Текущее состояние и видимый отрезок оси. */
   state(): TimeStripViewState & { window: AxisWindow | null };
+  /**
+   * Перемотка к границе диапазона — то же, что кнопки «В начало»/«В конец»
+   * (волна 23, ошибка 909ebbf3: выход в рукоятку для команд Ctrl+F1).
+   */
+  jumpToEdge(edge: 'start' | 'end'): void;
   /** Показать/скрыть плашку «Перемотка…» (d5e7d388). */
   setSkipping(skipping: boolean): void;
   /** Снять слушатели (teardown вида). */
@@ -1402,6 +1407,7 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
       recordDisabled: viewRecordDisabled,
       window: windowMs,
     }),
+    jumpToEdge,
     setSkipping,
     destroy,
   };

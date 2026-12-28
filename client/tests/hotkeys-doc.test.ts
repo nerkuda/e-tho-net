@@ -194,14 +194,20 @@ describe('hotkeys-doc: полнота реестра', () => {
     // +1 действие без сочетания `timelapse.freeInput` — свободный ввод на
     // таймлапсе (волна 22, ошибка 9270fbc6): 336 действий, 332 строки,
     // 39 глобальных, сочетаний по-прежнему 326, missing = 3.
-    assert.equal(model.coverage.actions, 336);
-    assert.equal(model.coverage.rows, 332);
+    // +8 команд поверхности «Таймлапс» (волна 23, ошибка 909ebbf3,
+    // требование a78dabe1): jumpStart (Ctrl+Alt+Home), jumpEnd (Ctrl+Alt+End),
+    // recordToggle (Ctrl+Alt+V), screenshot (Ctrl+Alt+P), settings
+    // (Ctrl+Alt+,), fitNetwork (Ctrl+Alt+F), toggleHideInactive (Ctrl+Alt+H),
+    // toggleShowDiary (Ctrl+Alt+D) — та же область `panel-timelapse`:
+    // 344 действия, 340 строк, 56 областей, 305 локальных, сочетаний 334.
+    assert.equal(model.coverage.actions, 344);
+    assert.equal(model.coverage.rows, 340);
     assert.equal(model.coverage.merged, 4);
     assert.equal(model.coverage.scopes, 56);
     assert.equal(model.coverage.global, 39);
-    assert.equal(model.coverage.local, 297);
+    assert.equal(model.coverage.local, 305);
     assert.equal(model.coverage.gestures, 4);
-    assert.equal(model.coverage.withChords, 326);
+    assert.equal(model.coverage.withChords, 334);
 
     const rows = rowsById(model);
     for (const action of visible) {
