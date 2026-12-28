@@ -15,7 +15,9 @@
  *    (фокус штатно уходит дальше — обход панелей/F6 цел);
  *  • Backspace/Delete работают по активному сегменту;
  *  • частичный и невалидный ввод откатывается на `change`/`blur` как раньше,
- *    пустой — очищает; календарь и крестик очистки не изменились.
+ *    пустой — очищает; календарь и крестик очистки не изменились;
+ *  • волна 28 (ошибка 581f5edb): `hideClear` скрывает крестик, `revertOnEmpty`
+ *    возвращает прежнее значение при ручной очистке всех сегментов.
  */
 
 import assert from 'node:assert/strict';
@@ -337,6 +339,34 @@ describe('dateField: сегментная маска yyyy-MM-dd', () => {
     input.emit('change');
     assert.equal(handle.value(), '', 'пустое поле — «не задано»');
     assert.deepEqual(seen, [''], 'очистка сообщает onChange пустое значение');
+  });
+
+  it('hideClear скрывает крестик, revertOnEmpty возвращает прежнее значение при ручной очистке', () => {
+    installShim();
+    const seen: string[] = [];
+    const handle = dateField({
+      value: '2026-09-10',
+      hideClear: true,
+      revertOnEmpty: true,
+      onChange: (v) => seen.push(v),
+    });
+    const root = handle.root as unknown as ShimElement;
+    const input = handle.input as unknown as ShimElement;
+    assert.equal(root.querySelector(`.${DATE_FIELD_CLEAR_CLASS}`), null, 'крестик очистки скрыт');
+    input.focus();
+    press(input, 'Delete'); // год
+    press(input, 'ArrowRight');
+    press(input, 'Delete'); // месяц
+    press(input, 'ArrowRight');
+    press(input, 'Delete'); // день
+    assert.equal(handle.input.value, '', 'черновик всех сегментов пуст');
+    input.emit('change');
+    assert.equal(handle.value(), '2026-09-10', 'ручная очистка вернула прежнее значение');
+    assert.equal(handle.input.value, '2026-09-10');
+    assert.deepEqual(segmentTexts(root), ['2026', '09', '10'], 'маска восстановлена');
+    assert.deepEqual(seen, [], 'возврат прежнего значения не зовёт onChange');
+    input.emit('blur');
+    assert.equal(handle.value(), '2026-09-10', 'blur не очищает поле');
   });
 
   it('внешняя правка input.value (вставка/сценарий) обновляет сегменты', () => {

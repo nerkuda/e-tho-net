@@ -18,7 +18,12 @@
  *      формат (yyyy-MM-dd целиком, без обрезки «2026-1», замечание заказчика
  *      28.12.2026) в обычном и компактном режимах;
  *   5. `lib/timelapse/time-strip.ts` продолжает собирать поле точной даты через
- *      `dateField` и управлять им через `setDisabled`/`setValue`.
+ *      `dateField` и управлять им через `setDisabled`/`setValue`;
+ *   6. волна 28 (ошибка 581f5edb): `dateField` сохраняет API очистки (крестик
+ *      для прочих потребителей, скрывается только `hideClear`) и возвращает
+ *      прежнее значение при ручной очистке (`revertOnEmpty`); полоса таймлапса
+ *      скрывает крестик (`hideClear: true`) и включает возврат прежней даты
+ *      (`revertOnEmpty: true`).
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  */
@@ -96,6 +101,21 @@ function dateFieldContractViolations(sourceText: string): string[] {
   if (!code.includes("setAttribute('aria-hidden', 'true')")) {
     violations.push('визуальный слой сегментов обязан быть aria-hidden — значение несёт один input');
   }
+  if (!/DATE_FIELD_CLEAR_CLASS\s*=\s*'date-field-clear'/.test(code)) {
+    violations.push('константа крестика очистки dateField обязана сохраняться для прочих потребителей');
+  }
+  if (!/if \(opts\.hideClear !== true\) root\.append\(clearBtn\);/.test(code)) {
+    violations.push('крестик очистки dateField обязан оставаться у прочих потребителей (скрывается только hideClear)');
+  }
+  if (
+    !/if \(raw === ''\) \{\s*if \(opts\.revertOnEmpty === true && current !== ''\) \{\s*input\.value = current;\s*syncSegments\(current\);\s*return;\s*\}/.test(
+      code,
+    )
+  ) {
+    violations.push(
+      'ручная очистка при revertOnEmpty обязана возвращать прежнее значение (волна 28, ошибка 581f5edb)',
+    );
+  }
   return violations;
 }
 
@@ -169,6 +189,16 @@ function timeStripIntegrationViolations(sourceText: string): string[] {
   if (!code.includes('dateControl.setValue(')) {
     violations.push('полоса обязана обновлять поле даты через setValue');
   }
+  if (!/const dateControl = dateField\(\{[\s\S]*?hideClear: true/.test(code)) {
+    violations.push(
+      'поле даты полосы обязано скрывать кнопку очистки (hideClear: true, волна 28, ошибка 581f5edb)',
+    );
+  }
+  if (!/const dateControl = dateField\(\{[\s\S]*?revertOnEmpty: true/.test(code)) {
+    violations.push(
+      'ручная очистка поля даты полосы обязана возвращать прежнее значение (revertOnEmpty: true, волна 28, ошибка 581f5edb)',
+    );
+  }
   return violations;
 }
 
@@ -233,6 +263,27 @@ describe('guard: поле даты dateField — сегментная маска
       ).some((m) => m.includes('активный сегмент')),
       'снятие toggle активного сегмента в render() обязано краснеть',
     );
+    assert.ok(
+      dateFieldContractViolations(
+        cleanField.replace('if (opts.hideClear !== true) root.append(clearBtn);', ''),
+      ).some((m) => m.includes('крестик очистки')),
+      'снятие крестика очистки dateField (API для прочих потребителей) обязано краснеть',
+    );
+    assert.ok(
+      dateFieldContractViolations(
+        cleanField.replace(
+          "DATE_FIELD_CLEAR_CLASS = 'date-field-clear'",
+          "DATE_FIELD_CLEAR_CLASS = 'date-field-clear-legacy'",
+        ),
+      ).some((m) => m.includes('константа крестика очистки')),
+      'подмена константы DATE_FIELD_CLEAR_CLASS (класс крестика очистки) обязана краснеть',
+    );
+    assert.ok(
+      dateFieldContractViolations(
+        cleanField.replace('opts.revertOnEmpty === true', 'false'),
+      ).some((m) => m.includes('revertOnEmpty')),
+      'снятие возврата прежнего значения при ручной очистке (revertOnEmpty) обязано краснеть',
+    );
     const cleanCss = readRenderer('styles/condition-combo.css');
     assert.ok(dateFieldCssViolations(cleanCss).length === 0, 'CSS чист');
     assert.ok(
@@ -272,6 +323,16 @@ describe('guard: поле даты dateField — сегментная маска
         .some((m) => m.includes('использовать dateField')),
       'снятие импорта dateField обязано краснеть',
     );
+    assert.ok(
+      timeStripIntegrationViolations(cleanStrip.replace('hideClear: true,', ''))
+        .some((m) => m.includes('hideClear')),
+      'возврат кнопки очистки в поле даты полосы (снятие hideClear) обязан краснеть',
+    );
+    assert.ok(
+      timeStripIntegrationViolations(cleanStrip.replace('revertOnEmpty: true,', ''))
+        .some((m) => m.includes('revertOnEmpty')),
+      'снятие возврата прежней даты при ручной очистке в полосе обязано краснеть',
+    );
   });
 });
 
@@ -282,13 +343,13 @@ describe('guard: поле даты dateField — сегментная маска
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '86d46cbe9a0f0627';
+const SELF_SOURCE_SKELETON_HASH = '1d6b88449a873f83';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'dateField собирает сегментную маску yyyy-MM-dd через фасад fieldInput', hash: 'e47efbbf0f9600f6' },
   { name: 'CSS маски: прозрачный ввод, подсветка активного сегмента, слой без кликов', hash: '67a723d40efba82c' },
   { name: 'поле даты полосы держит минимальную ширину под полный формат', hash: '19d833adf7964f85' },
   { name: 'полоса времени использует dateField и управляет им через рукоятку', hash: '3099bb7634aff5b7' },
-  { name: 'правила краснеют на умышленных нарушениях', hash: '1b5f605d5232b546' },
+  { name: 'правила краснеют на умышленных нарушениях', hash: '2826d99aab2fd83c' },
 ];
 /* self-source-anchors:end */
 selfSourceAnchorSuite(

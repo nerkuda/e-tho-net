@@ -7,8 +7,10 @@
  * напрямую):
  *  1. Полоса времени — отдельный модуль `lib/timelapse/time-strip.ts`,
  *     который собирает контролы фасадами `lib/ui`: ползунок — `uiSlider`,
- *     поле точной даты — компонент `dateField` (yyyy-MM-dd, календарь,
- *     очистка; волна 24, S4; нативное `type="date"` в полосе снято);
+ *     поле точной даты — компонент `dateField` (yyyy-MM-dd, календарь;
+ *     волна 24, S4; волна 27 — сегментная маска; волна 28, ошибка 581f5edb —
+ *     без кнопки очистки, ручная очистка возвращает прежнюю дату; нативное
+ *     `type="date"` в полосе снято);
  *     собственный `<input type="range">` / `createElement('input')` в модуле
  *     запрещён (стандарт a2488f05). Модуль знает о фасадах слайдера и поля
  *     (импорт), а не только упоминает их в комментариях: детектор смотрит
@@ -1069,11 +1071,23 @@ const SINGLE_ROW_CHECKS: readonly RequirementCheck[] = [
     reason: 'переключатель записи — иконка видеокамеры (нажатое состояние aria-pressed, ревизия 6, B2)',
   },
   {
-    name: 'поле даты — dateField (yyyy-MM-dd, календарь, очистка)',
+    name: 'поле даты — dateField (yyyy-MM-dd, календарь)',
     pattern:
       /dateField\(\{[\s\S]*?onPick: \(\) => pickDateFromDialog\(\)[\s\S]*?onChange: \(value\) => \{[\s\S]*?onDateTyped\(value\)/,
     reason:
-      'поле точной даты — компонент dateField: ввод yyyy-MM-dd, календарь и очистка (волна 24, S4)',
+      'поле точной даты — компонент dateField: ввод yyyy-MM-dd и календарь (волна 24, S4; волна 27 — сегментная маска)',
+  },
+  {
+    name: 'волна 28: кнопки очистки даты в полосе нет',
+    pattern: /const dateControl = dateField\(\{[\s\S]*?hideClear: true/,
+    reason:
+      'в поле даты полосы нет кнопки очистки (hideClear: true; волна 28, ошибка 581f5edb)',
+  },
+  {
+    name: 'волна 28: ручная очистка возвращает прежнюю дату',
+    pattern: /const dateControl = dateField\(\{[\s\S]*?revertOnEmpty: true/,
+    reason:
+      'ручная очистка даты полосы возвращает прежнее значение (revertOnEmpty: true; волна 28, ошибка 581f5edb)',
   },
   {
     name: 'нативного type=date в полосе нет',
@@ -3160,14 +3174,55 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
         SINGLE_ROW_CHECKS.map((check) => check.name).filter(
           (name) =>
             name === 'порядок контролов справа от оси' ||
-            name === 'поле даты — dateField (yyyy-MM-dd, календарь, очистка)' ||
+            name === 'поле даты — dateField (yyyy-MM-dd, календарь)' ||
             name === 'нативного type=date в полосе нет',
         ),
         [
           'порядок контролов справа от оси',
-          'поле даты — dateField (yyyy-MM-dd, календарь, очистка)',
+          'поле даты — dateField (yyyy-MM-dd, календарь)',
           'нативного type=date в полосе нет',
         ],
+      ),
+  },
+  {
+    name: 'волна 28: перечень проверок даты полосы не снят',
+    run: () =>
+      assert.deepEqual(
+        SINGLE_ROW_CHECKS.map((check) => check.name).filter((name) =>
+          name.startsWith('волна 28:'),
+        ),
+        [
+          'волна 28: кнопки очистки даты в полосе нет',
+          'волна 28: ручная очистка возвращает прежнюю дату',
+        ],
+      ),
+  },
+  {
+    name: 'волна 28: hideClear — проверка краснеет без скрытия крестика',
+    run: () =>
+      assert.equal(
+        requirementCheckViolations(
+          'const dateControl = dateField({ revertOnEmpty: true, onPick: () => pickDateFromDialog(), onChange: (value) => { onDateTyped(value); } });',
+          SINGLE_ROW_CHECKS.filter(
+            (check) => check.name === 'волна 28: кнопки очистки даты в полосе нет',
+          ),
+          'SINGLE_ROW_CHECKS',
+        ).length,
+        1,
+      ),
+  },
+  {
+    name: 'волна 28: revertOnEmpty — проверка краснеет без возврата прежней даты',
+    run: () =>
+      assert.equal(
+        requirementCheckViolations(
+          'const dateControl = dateField({ hideClear: true, onPick: () => pickDateFromDialog(), onChange: (value) => { onDateTyped(value); } });',
+          SINGLE_ROW_CHECKS.filter(
+            (check) => check.name === 'волна 28: ручная очистка возвращает прежнюю дату',
+          ),
+          'SINGLE_ROW_CHECKS',
+        ).length,
+        1,
       ),
   },
   {
@@ -3219,7 +3274,7 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
         requirementCheckViolations(
           "const d = fieldInput({ type: 'date' });",
           SINGLE_ROW_CHECKS.filter(
-            (check) => check.name === 'поле даты — dateField (yyyy-MM-dd, календарь, очистка)',
+            (check) => check.name === 'поле даты — dateField (yyyy-MM-dd, календарь)',
           ),
           'SINGLE_ROW_CHECKS',
         ).length,
@@ -3379,6 +3434,9 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'волна 24: previewNew по умолчанию — проверка краснеет при false',
   'волна 24: previewNew в setData — проверка краснеет без опции',
   'волна 24: опция previewNew — проверка краснеет без checkboxRow',
+  'волна 28: перечень проверок даты полосы не снят',
+  'волна 28: hideClear — проверка краснеет без скрытия крестика',
+  'волна 28: revertOnEmpty — проверка краснеет без возврата прежней даты',
 ];
 
 /**
@@ -3840,7 +3898,7 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'c93101228ffb1a40';
+const SELF_SOURCE_SKELETON_HASH = '388d50415bdb8924';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: '6337efa6f0ff1076' },
