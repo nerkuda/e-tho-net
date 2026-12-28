@@ -800,6 +800,34 @@ describe('панельный уровень: стрелки-геометрия',
     assert.equal(runAction('panel.move.up'), true);
     assert.equal(activePanel(), 'workspace.search', 'над редактором — строка поиска');
   });
+
+  it('регресс 326617e8: строка поиска внутри холста — ← из редактора ведёт в плекс', () => {
+    // Раскладка «Основного» после ADR d5430278 (задача 4c1d1fa6): строка
+    // поиска физически вложена в контейнер холста, их правые края совпадают
+    // с левым краем редактора. Порядок объявления (F6) прежний — строка
+    // поиска раньше холста, поэтому равенство зазоров решает перпендикулярное
+    // перекрытие: холст перекрывает редактор по вертикали целиком.
+    const toolbar = makePanel('workspace.toolbar');
+    const search = makePanel('workspace.search');
+    const canvas = makePanel('workspace.canvas');
+    const editor = makePanel('workspace.editor');
+    setRect(toolbar.root, 0, 38, 1268, 46);
+    setRect(search.root, 0, 84, 928, 43);
+    setRect(canvas.root, 0, 84, 928, 650);
+    setRect(editor.root, 928, 84, 340, 650);
+    frameAt(editor);
+
+    assert.equal(runAction('panel.move.left'), true);
+    assert.equal(activePanel(), 'workspace.canvas', '← из редактора ведёт в плекс');
+    assert.equal(runAction('panel.move.up'), true);
+    assert.equal(activePanel(), 'workspace.toolbar', 'над холстом — переключатели');
+    assert.equal(runAction('panel.move.down'), true);
+    assert.equal(
+      activePanel(),
+      'workspace.search',
+      '↓ из переключателей — строка поиска: перекрытия равны, порядок объявления прежний',
+    );
+  });
 });
 
 describe('панельный уровень: клавиатурный контекст', () => {
