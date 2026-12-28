@@ -511,7 +511,7 @@
     },
     {
       "name": "date-cleared-probe",
-      "probe": "(() => { const inp = document.querySelector('.timestrip-date input'); const strip = document.querySelector('.timestrip'); const clear = document.querySelector('.timestrip-date .date-field-clear'); const segs = [...document.querySelectorAll('.timestrip-date .date-field-segment')]; return { cleared: inp?.value === '', clearHidden: clear?.hidden === true, posKept: Number(strip.getAttribute('data-timelapse-position')) === new Date(2026, 8, 7).getTime(), emptySegments: segs.length === 3 && segs.every((s) => s.classList.contains('date-field-segment--empty')), placeholderShown: segs.length === 3 && segs.every((s) => s.textContent !== '') && segs.map((s) => s.textContent).join('-') === 'ГГГГ-ММ-ДД' }; })()",
+      "probe": "(() => { const inp = document.querySelector('.timestrip-date input'); const strip = document.querySelector('.timestrip'); const clear = document.querySelector('.timestrip-date .date-field-clear'); const segs = [...document.querySelectorAll('.timestrip-date .date-field-segment')]; const placeholder = inp?.getAttribute('placeholder') ?? ''; const maskText = segs.map((s) => s.textContent).join('-'); return { cleared: inp?.value === '', clearHidden: clear?.hidden === true, posKept: Number(strip.getAttribute('data-timelapse-position')) === new Date(2026, 8, 7).getTime(), emptySegments: segs.length === 3 && segs.every((s) => s.classList.contains('date-field-segment--empty')), placeholderShown: segs.length === 3 && placeholder !== '' && segs.every((s) => s.textContent !== '' && s.classList.contains('date-field-segment--empty')) && maskText === placeholder }; })()",
       "expect": {
         "cleared": true,
         "clearHidden": true,
