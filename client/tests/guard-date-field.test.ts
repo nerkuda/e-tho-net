@@ -271,6 +271,15 @@ describe('guard: поле даты dateField — сегментная маска
     );
     assert.ok(
       dateFieldContractViolations(
+        cleanField.replace(
+          "DATE_FIELD_CLEAR_CLASS = 'date-field-clear'",
+          "DATE_FIELD_CLEAR_CLASS = 'date-field-clear-legacy'",
+        ),
+      ).some((m) => m.includes('константа крестика очистки')),
+      'подмена константы DATE_FIELD_CLEAR_CLASS (класс крестика очистки) обязана краснеть',
+    );
+    assert.ok(
+      dateFieldContractViolations(
         cleanField.replace('opts.revertOnEmpty === true', 'false'),
       ).some((m) => m.includes('revertOnEmpty')),
       'снятие возврата прежнего значения при ручной очистке (revertOnEmpty) обязано краснеть',
@@ -340,7 +349,7 @@ const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'CSS маски: прозрачный ввод, подсветка активного сегмента, слой без кликов', hash: '67a723d40efba82c' },
   { name: 'поле даты полосы держит минимальную ширину под полный формат', hash: '19d833adf7964f85' },
   { name: 'полоса времени использует dateField и управляет им через рукоятку', hash: '3099bb7634aff5b7' },
-  { name: 'правила краснеют на умышленных нарушениях', hash: '8d244391f231b9fe' },
+  { name: 'правила краснеют на умышленных нарушениях', hash: '2826d99aab2fd83c' },
 ];
 /* self-source-anchors:end */
 selfSourceAnchorSuite(
