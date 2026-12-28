@@ -42,7 +42,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it, mock as testMock } from 'node:test';
 
 import type { AnyRealtimeEvent, Link, ThoughtRef } from '@etn/shared';
 import { ShimElement } from './dom-shim.js';
@@ -349,6 +349,14 @@ function installEtn(initialRefs: ThoughtRef[]): EtnMock {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Прогон микрозадач и реальных macrotask'ов без `setTimeout`: нужен там, где
+ * `setTimeout` подменён `mock.timers` (`setImmediate` подмена не трогает).
+ */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 8; i += 1) await new Promise((resolve) => setImmediate(resolve));
 }
 
 async function flush(ms = 0): Promise<void> {
@@ -878,9 +886,11 @@ describe('вкладка «Мысли» редактора связи: realtime-
     );
 
     // Скрытие и показ вкладки: dirty (не снят ошибкой) даёт повторное чтение.
+    // Панель вкладки отсоединяется синхронно с переключением (в браузере это
+    // так и есть; шим не распространяет отсоединение на потомков — эмулируем).
     mods.editor.editorInternals.activateTab('metadata');
-    await flush();
     pane.isConnected = false;
+    await flush();
     mock.resolveError = null;
     pane.isConnected = true;
     mods.editor.editorInternals.activateTab('links');
@@ -931,35 +941,36 @@ describe('вкладка «Мысли» редактора связи: realtime-
   it('жёсткий срок волны 1000 мс: поток событий чаще 250 мс всё равно читает на ~1 с', async () => {
     const { mock, emit, root } = await openLinkEditor();
     const baseline = mock.resolveCalls;
-    const t0 = Date.now();
     setRef(mock, SOURCE, { title: 'Поток' });
-    let readAt = 0;
-    let lastEmitAt = -1;
-    while (Date.now() - t0 < 3200) {
-      if (mock.resolveCalls > baseline) {
-        readAt = Date.now();
-        break;
-      }
-      if (Date.now() - t0 < 2000) {
-        lastEmitAt = Date.now() - t0;
+    // Время волны — управляемое (`mock.timers`, как в entity-picker): интервал
+    // событий и жёсткий срок проверяются по виртуальным часам и не зависят от
+    // того, насколько цикл событий отстал под параллельной нагрузкой.
+    testMock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      emit('thought.updated', { id: SOURCE, changes: { title: 'Поток' }, version: 2 });
+      // События идут каждые 60 мс (< окна 250 мс): окно волны каждый раз
+      // продлевается, и закрыть волну может только жёсткий срок 1000 мс от
+      // первого события, а не конец потока.
+      for (let t = 60; t <= 960; t += 60) {
+        testMock.timers.tick(60);
         emit('thought.updated', { id: SOURCE, changes: { title: 'Поток' }, version: 2 });
       }
-      await sleep(60);
+      testMock.timers.tick(39);
+      assert.equal(mock.resolveCalls, baseline, 'чтение не раньше жёсткого срока (999 мс)');
+      testMock.timers.tick(1);
+      assert.ok(mock.resolveCalls > baseline, 'жёсткий срок 1000 мс закрыл волну');
+      await settle();
+      assert.equal(
+        cloudTitle(cloudOf(endpointBlocks(root)[0]!)),
+        'Поток',
+        'чтение потока применено',
+      );
+      const readAt = mock.resolveCalls;
+      testMock.timers.tick(400);
+      assert.equal(mock.resolveCalls, readAt, 'поток — одно чтение');
+    } finally {
+      testMock.timers.reset();
     }
-    assert.ok(readAt > 0, 'поток событий дольше 1 с всё же дал чтение');
-    const elapsed = readAt - t0;
-    assert.ok(elapsed >= 900, `чтение не раньше жёсткого срока (${elapsed} мс)`);
-    assert.ok(
-      elapsed <= 1600,
-      `чтение по жёсткому сроку 1000 мс, а не после конца потока (${elapsed} мс, последнее событие ${lastEmitAt} мс)`,
-    );
-    await waitFor(
-      () => cloudTitle(cloudOf(endpointBlocks(root)[0]!)) === 'Поток',
-      2000,
-      'чтение потока применено',
-    );
-    await sleep(400);
-    assert.equal(mock.resolveCalls - baseline, 1, 'поток — одно чтение');
   });
 
   it('скрытая вкладка не читает; показ перечитывает; onDispose снимает подписку и не даёт позднему ответу тронуть DOM', async () => {
@@ -973,8 +984,12 @@ describe('вкладка «Мысли» редактора связи: realtime-
     setRef(mock, SOURCE, { title: 'Скрыто в окне волны' });
     emit('thought.updated', { id: SOURCE, changes: { title: 'Скрыто в окне волны' }, version: 2 });
     mods.editor.editorInternals.activateTab('metadata');
-    await flush();
+    // Отсоединение панели — синхронно с переключением вкладки (браузерная
+    // правда; шим не распространяет его на потомков): иначе задержка цикла
+    // событий под нагрузкой успевала бы закрыть окно волны у «показанной»
+    // вкладки и дать лишнее чтение до `pane.isConnected = false`.
     pane.isConnected = false;
+    await flush();
     await sleep(400);
     assert.equal(mock.resolveCalls, waveBaseline, 'окно волны у скрытой вкладки не читает');
     assert.equal(cloudTitle(cloudOf(endpointBlocks(root)[0]!)), 'Источник', 'облачко не перерисовано');
@@ -992,8 +1007,8 @@ describe('вкладка «Мысли» редактора связи: realtime-
     // распространяет отсоединение на потомков — эмулируем браузерную правду.
     const cloud0 = cloudOf(endpointBlocks(root)[0]!)!;
     mods.editor.editorInternals.activateTab('metadata');
-    await flush();
     pane.isConnected = false;
+    await flush();
     const baseline = mock.resolveCalls;
 
     setRef(mock, SOURCE, { title: 'Скрытая правка' });
