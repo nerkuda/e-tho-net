@@ -48,18 +48,21 @@ export interface RecordingFormatCandidate {
 }
 
 /**
- * Порядок выбора формата записи (требование 65e4d452, ОВ9 / ADR экспорта):
- * сначала H.264 в MP4 (проба Electron 31.7.7 подтвердила поддержку), затем
- * MP4 без явного кодека, затем WebM (VP9 → VP8 → без кодека) как запасной
- * путь сборки без H.264.
+ * Порядок выбора формата записи (решение заказчика 28.12.2026, ошибка
+ * e6f58d8f, ревизия ADR 648922f3, ОВ9): сначала WebM (VP9 → VP8 → без
+ * кодека), затем MP4 (H.264: avc1.42E01E → avc1 → без кодека) как запасной
+ * путь сборки без WebM. Причина ревизии: MediaRecorder Chromium пишет MP4
+ * фрагментированным контейнером (moof/mdat, структурно валидный), который
+ * штатный плеер Windows «Фильмы и ТВ» не воспроизводит (0xC00D3644;
+ * заказчик подтвердил воспроизведение того же файла в VLC).
  */
 export const RECORDING_FORMAT_CANDIDATES: readonly RecordingFormatCandidate[] = [
-  { mimeType: 'video/mp4;codecs=avc1.42E01E', extension: 'mp4' },
-  { mimeType: 'video/mp4;codecs=avc1', extension: 'mp4' },
-  { mimeType: 'video/mp4', extension: 'mp4' },
   { mimeType: 'video/webm;codecs=vp9', extension: 'webm' },
   { mimeType: 'video/webm;codecs=vp8', extension: 'webm' },
   { mimeType: 'video/webm', extension: 'webm' },
+  { mimeType: 'video/mp4;codecs=avc1.42E01E', extension: 'mp4' },
+  { mimeType: 'video/mp4;codecs=avc1', extension: 'mp4' },
+  { mimeType: 'video/mp4', extension: 'mp4' },
 ];
 
 /**
