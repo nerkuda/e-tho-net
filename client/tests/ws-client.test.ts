@@ -57,6 +57,53 @@ async function until(cond: () => boolean, ms = 10_000): Promise<void> {
 }
 
 /**
+ * Управляемые таймеры для детерминированной проверки receive-idle watchdog:
+ * время клиента идёт только шагами `advance(ms)`, срабатывают лишь таймеры с
+ * наступившим сроком (в порядке срока). Сетевые кадры при этом реальные (`ws`
+ * на петлевом порту): тест сам задаёт, когда идёт время и когда приходит кадр,
+ * поэтому не соревнуется с циклом событий под полной прогонкой.
+ */
+function makeManualTimers(): {
+  now: () => number;
+  advance: (ms: number) => void;
+  setTimeoutFn: typeof setTimeout;
+  clearTimeoutFn: typeof clearTimeout;
+} {
+  let now = 0;
+  let nextId = 1;
+  const pending = new Map<number, { at: number; fn: () => void }>();
+  const setTimeoutFn = ((fn: () => void, ms?: number) => {
+    const id = nextId++;
+    pending.set(id, { at: now + Number(ms ?? 0), fn });
+    return id as unknown as NodeJS.Timeout;
+  }) as unknown as typeof setTimeout;
+  const clearTimeoutFn = ((handle: NodeJS.Timeout) => {
+    pending.delete(handle as unknown as number);
+  }) as unknown as typeof clearTimeout;
+  const advance = (ms: number): void => {
+    const target = now + ms;
+    for (;;) {
+      let dueId: number | null = null;
+      let dueAt = Number.POSITIVE_INFINITY;
+      for (const [id, timer] of pending) {
+        if (timer.at > target) continue;
+        if (timer.at < dueAt || (timer.at === dueAt && (dueId === null || id < dueId))) {
+          dueAt = timer.at;
+          dueId = id;
+        }
+      }
+      if (dueId === null) break;
+      const timer = pending.get(dueId)!;
+      pending.delete(dueId);
+      now = timer.at;
+      timer.fn();
+    }
+    now = target;
+  };
+  return { now: () => now, advance, setTimeoutFn, clearTimeoutFn };
+}
+
+/**
  * Waits for the NEXT `reconnecting` status carrying `detail`, driven by the
  * `status` EVENT rather than by polling (flake 292a365c). The state is
  * transient: a planned-restart reconnect is immediate, so `connected` follows
@@ -528,35 +575,59 @@ describe('RealtimeClient — receive-idle watchdog & forceReconnect (defect 7f4c
     const { server, url, close } = await startServer();
     teardowns.push(close);
     const db = makeFakeDb({});
-    // `random: () => 0` → zero jitter; запас idleTimeoutMs перекрывает редкие
-    // заминки цикла событий под полной прогонкой (кадр должен приходить чаще
-    // порога, а не «впритык»).
-    const client = makeClient(url, db, 'net1', { idleTimeoutMs: 1_500, random: () => 0 });
+    // Управляемые таймеры: время клиента идёт только шагами теста, поэтому
+    // проверка сброса watchdog детерминирована и не зависит от загрузки CPU.
+    // idleTimeoutMs снова мал (100 мс): за окно 6 кадров × 30 мс = 180 мс
+    // клиент проживает дольше порога, так что пропуск сброса хотя бы одним
+    // кадром взводит срабатывание watchdog и роняет тест.
+    const clock = makeManualTimers();
+    const client = makeClient(url, db, 'net1', {
+      idleTimeoutMs: 100,
+      random: () => 0,
+      now: clock.now,
+      setTimeoutFn: clock.setTimeoutFn,
+      clearTimeoutFn: clock.clearTimeoutFn,
+    });
+    const errors: Error[] = [];
+    client.onTyped('error', (e) => errors.push(e));
 
     const connections = trackSockets(server);
     const conn = nextConnection(server);
     client.connect();
     const ws = await conn;
     await until(() => client.getStatus() === 'connected');
+    await waitForResume(ws);
 
-    // Any frame resets the watchdog — the app-level ping is answered with pong.
-    let ticks = 0;
-    const iv = setInterval(() => {
-      ticks += 1;
-      if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'ping' }));
-    }, 30);
-    // Wait until enough frames have flowed, but bound the wait so a saturated
-    // event loop (full `node --test` run on a busy host) can still make
-    // progress: setInterval callbacks may lag, and a fixed `wait(250)` would
-    // mis-count as "frames didn't flow" even though liveness is fine. The
-    // watchdog assertion below is the real correctness check — it fires iff a
-    // gap between frames exceeded `idleTimeoutMs`.
-    await until(() => ticks >= 6);
-    clearInterval(iv);
-    assert.ok(ticks >= 6, `expected frames to flow, saw ${ticks}`);
-    assert.equal(connections.length, 1); // watchdog never fired
+    // Any frame resets the watchdog — the server-side app ping is answered with pong.
+    let pongs = 0;
+    for (let i = 0; i < 6; i += 1) {
+      clock.advance(30);
+      assert.equal(
+        errors.length,
+        0,
+        `watchdog сработал после ${i} кадров (сброс по кадру сломан): ` +
+          errors.map((e) => e.message).join('; '),
+      );
+      assert.equal(connections.length, 1);
+      ws.send(JSON.stringify({ type: 'ping' }));
+      pongs += 1;
+      await until(() => ws.messages.filter((m) => m.includes('"type":"pong"')).length >= pongs);
+    }
+    // Итог: 180 мс > 100 мс — watchdog не сработал, соединение одно.
+    assert.equal(errors.length, 0);
+    assert.equal(connections.length, 1);
 
-    // Silence resumes the countdown → the watchdog fires now.
+    // Silence resumes the countdown → the watchdog fires now: последний кадр
+    // пришёл на 180 мс, дедлайн — 180 + 100 = 280 мс.
+    clock.advance(100);
+    assert.ok(
+      errors.some((e) => e.message.includes('нет данных от сервера')),
+      `watchdog не сработал на тишине: ${errors.map((e) => e.message).join('; ') || 'ошибок нет'}`,
+    );
+    // Оборванный сокет проходит штатный close → переподключение через 500 мс
+    // (random() = 0); виртуальное время двигает тест.
+    await until(() => client.getStatus() === 'reconnecting');
+    clock.advance(500);
     await until(() => connections.length >= 2);
     client.disconnect();
   });
