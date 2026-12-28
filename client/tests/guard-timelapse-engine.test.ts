@@ -144,12 +144,15 @@
  *     фиксированные константы удалены) и `linkScreenWidthPx`
  *     (`LINK_WIDTH_CHECKS`: кап половиной меньшей высоты концов, пол 1 px,
  *     нечисловые/≤0 высоты отключают кап), проводка движка
- *     (`ENGINE_WIRING_CHECKS`: `fillMetricsFor` с кэшем на узле и общим
- *     `measureTextCache`, иконка левой зоны, строки из метрик,
- *     `updateHoverIcon`/`buildExportClouds`/`probe` на тех же метриках,
- *     `probe.links[]` с `widthPx`/`baseWidthPx`/`capPx`, `linkWidthPxAt`/
- *     `linkScreenWidthFor`, сброс кэшей в `refreshTheme`/`handleResize`/
- *     `clear`); `wrapTitleLines` из `drawCloudFill` ушёл.
+ *     (`ENGINE_WIRING_CHECKS`: `fillMetricsFor` с кэшем на узле (формула ключа
+ *     `title|round(w)|round(h)|weight|italic`) и общим `measureTextCache`
+ *     (формула ключа `fontSpec|text`), fallback-контекст замера, сброс
+ *     `fillKey/fill` в `applyNodeDetails`/`refreshTheme`, иконка левой зоны,
+ *     строки из метрик, `updateHoverIcon`/`buildExportClouds`/`probe` на тех же
+ *     метриках, `probe.links[]` с `widthPx`/`baseWidthPx`/`capPx`,
+ *     `linkWidthPxAt`/`linkScreenWidthFor`, сброс кэшей в
+ *     `refreshTheme`/`handleResize`/`clear`); `wrapTitleLines` из `drawCloudFill`
+ *     ушёл.
  *
  * **Самопроверка (стандарт f36a5207, раздел «Самопроверка сторожа»).** Логика
  * сторожа — извлечённые чистые функции (`moduleBoundaryViolations`,
@@ -579,7 +582,7 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'облачко: метрики наполнения из fillMetricsFor (волна 25)',
-    pattern: /function drawCloudFill\([\s\S]*?const metrics = fillMetricsFor\(node, w, h\);\s*const \{ fontPx, iconSize, iconCenterX, textLeft, lineHeight, lines \} = metrics;/,
+    pattern: /function drawCloudFill\([\s\S]*?const metrics = fillMetricsFor\(node, w, h, ctx\);\s*const \{ fontPx, iconSize, iconCenterX, textLeft, lineHeight, lines \} = metrics;/,
     reason:
       'наполнение детального облачка считается fillMetricsFor (кэш на узле, та же мера, что в layout.ts): зона иконки ¼, иконка 0.4h, кегль по влезанию; фиксированных кегля 12 и иконки 18 больше нет (волна 25, ошибка 56637a57)',
   },
@@ -1084,16 +1087,30 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'облачко: общий кэш замеров measureFillText (волна 25)',
     pattern:
-      /function measureFillText\([\s\S]*?measureTextCache\.get\(key\)[\s\S]*?const ctx = measureContext\(\) \?\? fallback \?\? null;[\s\S]*?measureTextCache\.set\(key, width\);/,
+      /export function measureFillText\([\s\S]*?const key = `\$\{fontSpec\}\|\$\{text\}`;[\s\S]*?const cached = measureTextCache\.get\(key\);[\s\S]*?const ctx = measureContext\(\) \?\? fallback \?\? null;[\s\S]*?measureTextCache\.set\(key, width\);/,
     reason:
-      'ширина текста наполнения кэшируется общим Map по ключу `fontSpec|text`: на зуме промежуточные кегли не перемеряются повторно (волна 25)',
+      'ширина текста наполнения кэшируется общим Map по формуле ключа `${fontSpec}|${text}` (шрифт + текст): на зуме промежуточные кегли не перемеряются повторно, при недоступном offscreen-канвасе меряет fallback (волна 25)',
   },
   {
     name: 'облачко: кэш метрик на узле fillMetricsFor (волна 25)',
     pattern:
-      /function fillMetricsFor\(node: TimelapseNode, w: number, h: number\): CloudFillMetrics \{[\s\S]*?if \(node\.textCache\.fillKey === key && node\.textCache\.fill !== null\) \{\s*return node\.textCache\.fill;[\s\S]*?node\.textCache\.fillKey = key;\s*node\.textCache\.fill = metrics;/,
+      /export function fillMetricsForNode\([\s\S]*?const weight = node\.bold \? '600' : '400';[\s\S]*?const italic = node\.italic \? 'italic ' : '';[\s\S]*?const key = `\$\{node\.title\}\|\$\{Math\.round\(w\)\}\|\$\{Math\.round\(h\)\}\|\$\{weight\}\|\$\{italic\}`;[\s\S]*?if \(node\.textCache\.fillKey === key && node\.textCache\.fill !== null\) \{\s*return node\.textCache\.fill;[\s\S]*?\(text, f\) =>\s*measureFillText\(text, `\$\{italic\}\$\{weight\} \$\{f\}px \$\{fontFamily\}`, measureTextCache, fallback\),[\s\S]*?node\.textCache\.fillKey = key;\s*node\.textCache\.fill = metrics;/,
     reason:
-      'на статичной камере и драге метрики наполнения берутся из кэша узла (fillKey — название + округлённые w/h + начертание) — ноль measureText на кадр; на зуме пересчитывается только дошедшее до отрисовки облачко (волна 25)',
+      'на статичной камере и драге метрики наполнения берутся из кэша узла (формула ключа fillKey — `название|round(w)|round(h)|weight|italic`, weight 600/400, italic `italic `) — ноль measureText на кадр; на зуме пересчитывается только дошедшее до отрисовки облачко (волна 25)',
+  },
+  {
+    name: 'облачко: fillMetricsFor пробрасывает fallback ctx (волна 25)',
+    pattern:
+      /function fillMetricsFor\(\s*node: TimelapseNode,\s*w: number,\s*h: number,\s*fallback\?: CanvasRenderingContext2D \| null,\s*\): CloudFillMetrics \{\s*return fillMetricsForNode\(node, w, h, tokens\.fontFamily, measureTextCache, fallback\);\s*\}/,
+    reason:
+      'fillMetricsFor передаёт контекст-запасной (ctx отрисовки / measurer экспорта) в fillMetricsForNode: при недоступном offscreen-канвасе меры не нулевые (волна 25, спека §2.2)',
+  },
+  {
+    name: 'облачко: applyNodeDetails сбрасывает кэш метрик наполнения (волна 25)',
+    pattern:
+      /function applyNodeDetails\(node: TimelapseNode, ref: ThoughtRef\): void \{\s*node\.title = ref\.title;\s*node\.iconAttachmentId = ref\.icon_attachment_id \?\? null;\s*(?:\/\/[^\n]*\n\s*)*node\.textCache\.fillKey = '';\s*node\.textCache\.fill = null;/,
+    reason:
+      'смена названия/начертания мысли в applyNodeDetails сбрасывает кэш метрик наполнения узла (fillKey/fill) — наполнение пересчитывается по новым деталям (волна 25)',
   },
   {
     name: 'облачко: мишень Ctrl-наведения по метрикам (волна 25)',
@@ -1105,7 +1122,7 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'облачко: экспорт — метрики fillMetricsFor (волна 25)',
     pattern:
-      /function buildExportClouds\(\)[\s\S]*?const metrics = fillMetricsFor\(node, w, h\);\s*const fontPx = metrics\.fontPx;\s*const lineHeight = metrics\.lineHeight;\s*const iconSize = metrics\.iconSize;\s*const iconX = metrics\.iconLeft;[\s\S]*?const textLeft = w \/ 2 \+ metrics\.textLeft;/,
+      /function buildExportClouds\(\)[\s\S]*?const metrics = fillMetricsFor\(node, w, h, measurer\);\s*const fontPx = metrics\.fontPx;\s*const lineHeight = metrics\.lineHeight;\s*const iconSize = metrics\.iconSize;\s*const iconX = metrics\.iconLeft;[\s\S]*?const textLeft = w \/ 2 \+ metrics\.textLeft;/,
     reason:
       'снимок облачков ролика использует те же метрики наполнения: иконка от левого края (iconLeft), текст от центра облачка (w/2 + textLeft), кегль/высота строки/позиция из fillMetricsFor (волна 25)',
   },
@@ -3106,15 +3123,26 @@ const LINK_WIDTH_MUTATIONS: ReadonlyArray<{ record: string; label: string; text:
 
 /** Фикстура проводки волны 25 в движке: метрики, кэши, кап, probe, экспорт, сбросы. */
 const WAVE25_GOOD_ENGINE = [
+  'function applyNodeDetails(node: TimelapseNode, ref: ThoughtRef): void {',
+  '  node.title = ref.title;',
+  '  node.iconAttachmentId = ref.icon_attachment_id ?? null;',
+  "  node.textCache.fillKey = '';",
+  '  node.textCache.fill = null;',
+  '}',
   'function drawCloudFill(ctx, node, w, h, fg) {',
-  '  const metrics = fillMetricsFor(node, w, h);',
+  '  const metrics = fillMetricsFor(node, w, h, ctx);',
   '  const { fontPx, iconSize, iconCenterX, textLeft, lineHeight, lines } = metrics;',
   '  drawNodeCloudIcon(ctx, node, iconCenterX, 0, iconSize, fg);',
   '  for (const line of lines) {',
   '    ctx.fillText(line, textLeft, 0);',
   '  }',
   '}',
-  'function measureFillText(text: string, fontSpec: string, fallback?: CanvasRenderingContext2D | null): number {',
+  'export function measureFillText(',
+  '  text: string,',
+  '  fontSpec: string,',
+  '  measureTextCache: Map<string, number>,',
+  '  fallback?: CanvasRenderingContext2D | null,',
+  '): number {',
   '  const key = `${fontSpec}|${text}`;',
   '  const cached = measureTextCache.get(key);',
   '  if (cached !== undefined) return cached;',
@@ -3124,15 +3152,44 @@ const WAVE25_GOOD_ENGINE = [
   '  measureTextCache.set(key, width);',
   '  return width;',
   '}',
-  'function fillMetricsFor(node: TimelapseNode, w: number, h: number): CloudFillMetrics {',
+  'export function fillMetricsForNode(',
+  '  node: {',
+  '    title: string;',
+  '    bold: boolean;',
+  '    italic: boolean;',
+  '    textCache: CloudFillTextCache;',
+  '  },',
+  '  w: number,',
+  '  h: number,',
+  '  fontFamily: string,',
+  '  measureTextCache: Map<string, number>,',
+  '  fallback?: CanvasRenderingContext2D | null,',
+  '): CloudFillMetrics {',
+  "  const weight = node.bold ? '600' : '400';",
+  "  const italic = node.italic ? 'italic ' : '';",
   '  const key = `${node.title}|${Math.round(w)}|${Math.round(h)}|${weight}|${italic}`;',
   '  if (node.textCache.fillKey === key && node.textCache.fill !== null) {',
   '    return node.textCache.fill;',
   '  }',
-  '  const metrics = cloudFillMetrics(w, h, node.title, (text, f) => measureFillText(text, fontSpec));',
+  '  const metrics = cloudFillMetrics(',
+  '    w,',
+  '    h,',
+  '    node.title,',
+  '    (text, f) =>',
+  '      measureFillText(text, `${italic}${weight} ${f}px ${fontFamily}`, measureTextCache, fallback),',
+  '    { bold: node.bold, italic: node.italic },',
+  '  );',
   '  node.textCache.fillKey = key;',
   '  node.textCache.fill = metrics;',
   '  return metrics;',
+  '}',
+  'function fillMetricsFor(',
+  '  node: TimelapseNode,',
+  '  w: number,',
+  '  h: number,',
+  '  fallback?: CanvasRenderingContext2D | null,',
+  '): CloudFillMetrics {',
+  '  return fillMetricsForNode(node, w, h, tokens.fontFamily, measureTextCache, fallback);',
   '}',
   'function updateHoverIcon(node: TimelapseNode, anchorWidth: number, anchorHeight: number): boolean {',
   '  const metrics = cloudFillMetrics(w, h);',
@@ -3142,7 +3199,7 @@ const WAVE25_GOOD_ENGINE = [
   '}',
   'function buildExportClouds() {',
   '  if (normal) {',
-  '    const metrics = fillMetricsFor(node, w, h);',
+  '    const metrics = fillMetricsFor(node, w, h, measurer);',
   '    const fontPx = metrics.fontPx;',
   '    const lineHeight = metrics.lineHeight;',
   '    const iconSize = metrics.iconSize;',
@@ -3253,7 +3310,7 @@ const WAVE25_ENGINE_MUTATIONS: ReadonlyArray<{ record: string; label: string; te
     record: 'облачко: метрики наполнения из fillMetricsFor (волна 25)',
     label: 'волна 25: движок — drawCloudFill без fillMetricsFor — красный',
     text: WAVE25_GOOD_ENGINE.replace(
-      '  const metrics = fillMetricsFor(node, w, h);\n  const { fontPx, iconSize, iconCenterX, textLeft, lineHeight, lines } = metrics;',
+      '  const metrics = fillMetricsFor(node, w, h, ctx);\n  const { fontPx, iconSize, iconCenterX, textLeft, lineHeight, lines } = metrics;',
       '  const metrics = cloudFillMetrics(w, h);\n  const { fontPx, iconSize, iconCenterX, textLeft, lineHeight, lines } = metrics;',
     ),
   },
@@ -3279,11 +3336,43 @@ const WAVE25_ENGINE_MUTATIONS: ReadonlyArray<{ record: string; label: string; te
     ),
   },
   {
+    record: 'облачко: общий кэш замеров measureFillText (волна 25)',
+    label: 'волна 25: движок — ключ measureFillText без fontSpec — красный',
+    text: WAVE25_GOOD_ENGINE.replace(
+      'const key = `${fontSpec}|${text}`;',
+      'const key = text;',
+    ),
+  },
+  {
     record: 'облачко: кэш метрик на узле fillMetricsFor (волна 25)',
     label: 'волна 25: движок — fillMetricsFor без кэша узла — красный',
     text: WAVE25_GOOD_ENGINE.replace(
       'if (node.textCache.fillKey === key && node.textCache.fill !== null) {',
       'if (false) {',
+    ),
+  },
+  {
+    record: 'облачко: кэш метрик на узле fillMetricsFor (волна 25)',
+    label: 'волна 25: движок — ключ fillKey без начертания — красный',
+    text: WAVE25_GOOD_ENGINE.replace(
+      'const key = `${node.title}|${Math.round(w)}|${Math.round(h)}|${weight}|${italic}`;',
+      'const key = `${node.title}|${Math.round(w)}|${Math.round(h)}`;',
+    ),
+  },
+  {
+    record: 'облачко: fillMetricsFor пробрасывает fallback ctx (волна 25)',
+    label: 'волна 25: движок — fillMetricsFor без fallback ctx — красный',
+    text: WAVE25_GOOD_ENGINE.replace(
+      '  return fillMetricsForNode(node, w, h, tokens.fontFamily, measureTextCache, fallback);',
+      '  return fillMetricsForNode(node, w, h, tokens.fontFamily, measureTextCache);',
+    ),
+  },
+  {
+    record: 'облачко: applyNodeDetails сбрасывает кэш метрик наполнения (волна 25)',
+    label: 'волна 25: движок — applyNodeDetails без сброса кэша наполнения — красный',
+    text: WAVE25_GOOD_ENGINE.replace(
+      "  node.iconAttachmentId = ref.icon_attachment_id ?? null;\n  node.textCache.fillKey = '';\n  node.textCache.fill = null;",
+      '  node.iconAttachmentId = ref.icon_attachment_id ?? null;',
     ),
   },
   {
@@ -5279,7 +5368,11 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'волна 25: движок — иконка вне левой зоны — красный',
   'волна 25: движок — строки не из метрик — красный',
   'волна 25: движок — measureFillText без общего кэша — красный',
+  'волна 25: движок — ключ measureFillText без fontSpec — красный',
   'волна 25: движок — fillMetricsFor без кэша узла — красный',
+  'волна 25: движок — ключ fillKey без начертания — красный',
+  'волна 25: движок — fillMetricsFor без fallback ctx — красный',
+  'волна 25: движок — applyNodeDetails без сброса кэша наполнения — красный',
   'волна 25: движок — updateHoverIcon по старым padLeft — красный',
   'волна 25: движок — экспорт без iconLeft — красный',
   'волна 25: движок — экспорт с фиксированной строкой — красный',
@@ -5730,7 +5823,7 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '07ea60aa19274a06';
+const SELF_SOURCE_SKELETON_HASH = '5b4789214562b828';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '7872fe5d501bf6c3' },

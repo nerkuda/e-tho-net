@@ -7,13 +7,11 @@ let hoverContextSeq = 0;
  * 44c469cc, fd469055, 851c65e6, 53d4c2d1, fc340a40, eaea1293, e66de4d9,
  * 09eba8ab, 7a6e7cdd, 11338ebf, 97be1611, b08948d0; ревизия 24.12.2026 по
  * повторной приёмке заказчика, ошибка 24bd993c — движок сменён с cosmos.gl на
- * force-graph, DOM-слой эллипсов отменён; ревизия 4, 24.12.2026 — кегль 12 и
- * иконка 18 внутри детального облачка — фиксированные экранные px (не
- * масштабируются зумом, текст переносится по ширине облачка); волна 25,
- * 28.12.2026 (ошибка 56637a57) — наполнение облачка пропорционально облачку
- * (зона иконки ¼ ширины, иконка 0.4 высоты, кегль 12…64 по влезанию полного
- * текста) и экранная толщина связи ограничена половиной высоты меньшего
- * облачка на концах; ревизия 5,
+ * force-graph, DOM-слой эллипсов отменён; волна 25, 28.12.2026 (ошибка
+ * 56637a57; ревизия 8 требования 7a6e7cdd, спека волны 25) — наполнение
+ * облачка пропорционально облачку (зона иконки ¼ ширины, иконка 0.4 высоты,
+ * кегль 12…64 по влезанию полного текста) и экранная толщина связи ограничена
+ * половиной высоты меньшего облачка на концах; ревизия 5,
  * 24.12.2026 — вес виден по размеру облачка (ширина и высота), драг — штатная
  * волновая симуляция d3-force без lerp-вмешательства (буст пружин связей
  * перетаскиваемой мысли ×2, заряд базовый, без d3ReheatSimulation); ревизия 7,
@@ -1183,6 +1181,95 @@ function themeSignature(): string {
   return `${s.uiTheme}|${s.theme}|${layerPart}|${canvasPart}`;
 }
 
+/** Предел общего кэша замеров наполнения облачков (волна 25). */
+const FILL_MEASURE_CACHE_MAX = 4096;
+
+/** Offscreen-контекст замеров текста наполнения облачков (волна 25). */
+let measureCtx: CanvasRenderingContext2D | null = null;
+
+function measureContext(): CanvasRenderingContext2D | null {
+  if (measureCtx === null) {
+    try {
+      measureCtx = document.createElement('canvas').getContext('2d');
+    } catch {
+      measureCtx = null;
+    }
+  }
+  return measureCtx;
+}
+
+/** Кэш метрик наполнения облачка на узле движка (волна 25). */
+export interface CloudFillTextCache {
+  fillKey: string;
+  fill: CloudFillMetrics | null;
+}
+
+/**
+ * Ширина текста для наполнения облачка с общим кэшем (волна 25): ключ
+ * `${fontSpec}|${text}`, мера — offscreen-контекст (`measureContext`), при
+ * его отсутствии — переданный `fallback` (контекст отрисовки/экспорта).
+ * При переполнении кэш очищается целиком.
+ */
+export function measureFillText(
+  text: string,
+  fontSpec: string,
+  measureTextCache: Map<string, number>,
+  fallback?: CanvasRenderingContext2D | null,
+): number {
+  const key = `${fontSpec}|${text}`;
+  const cached = measureTextCache.get(key);
+  if (cached !== undefined) return cached;
+  const ctx = measureContext() ?? fallback ?? null;
+  if (ctx === null) return 0;
+  ctx.save();
+  ctx.font = fontSpec;
+  const width = ctx.measureText(text).width;
+  ctx.restore();
+  if (measureTextCache.size >= FILL_MEASURE_CACHE_MAX) measureTextCache.clear();
+  measureTextCache.set(key, width);
+  return width;
+}
+
+/**
+ * Метрики наполнения облачка узла с кэшем на узле (волна 25): ключ
+ * `название|round(w)|round(h)|weight|italic` — на статичной камере и драге
+ * совпадает (ноль `measureText` на кадр), на зуме пересчитывается только
+ * для дошедших до отрисовки детальных облачков; промежуточные меры ложатся в
+ * общий `measureTextCache`. `fallback` — контекст отрисовки/экспорта на случай
+ * недоступного offscreen-канваса (`measureContext`).
+ */
+export function fillMetricsForNode(
+  node: {
+    title: string;
+    bold: boolean;
+    italic: boolean;
+    textCache: CloudFillTextCache;
+  },
+  w: number,
+  h: number,
+  fontFamily: string,
+  measureTextCache: Map<string, number>,
+  fallback?: CanvasRenderingContext2D | null,
+): CloudFillMetrics {
+  const weight = node.bold ? '600' : '400';
+  const italic = node.italic ? 'italic ' : '';
+  const key = `${node.title}|${Math.round(w)}|${Math.round(h)}|${weight}|${italic}`;
+  if (node.textCache.fillKey === key && node.textCache.fill !== null) {
+    return node.textCache.fill;
+  }
+  const metrics = cloudFillMetrics(
+    w,
+    h,
+    node.title,
+    (text, f) =>
+      measureFillText(text, `${italic}${weight} ${f}px ${fontFamily}`, measureTextCache, fallback),
+    { bold: node.bold, italic: node.italic },
+  );
+  node.textCache.fillKey = key;
+  node.textCache.fill = metrics;
+  return metrics;
+}
+
 /**
  * Создаёт адаптер движка таймлапса. Движок — force-graph (Canvas 2D): WebGL2
  * не требуется. Рантайм движка грузится динамически (см. `loadForceGraph`);
@@ -1358,7 +1445,6 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   let iconCatalog: IconCatalog | null = null;
   let iconCatalogLoading = false;
   let defaultIconSrc: string | null | undefined;
-  let measureCtx: CanvasRenderingContext2D | null = null;
   /**
    * Общий кэш `measureText` для наполнения облачков (волна 25): ключ —
    * `шрифт|текст`, значение — ширина, CSS px. Очищается при смене
@@ -1366,7 +1452,6 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
    * переполнении (`FILL_MEASURE_CACHE_MAX`) — целиком.
    */
   const measureTextCache = new Map<string, number>();
-  const FILL_MEASURE_CACHE_MAX = 4096;
 
   let openMs = 0;
   let firstFrameDone = false;
@@ -2046,7 +2131,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     fg: string,
     showIcon = true,
   ): void {
-    const metrics = fillMetricsFor(node, w, h);
+    const metrics = fillMetricsFor(node, w, h, ctx);
     const { fontPx, iconSize, iconCenterX, textLeft, lineHeight, lines } = metrics;
     if (showIcon) {
       drawNodeCloudIcon(ctx, node, iconCenterX, 0, iconSize, fg);
@@ -2065,7 +2150,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
       ctx.fillStyle = fg;
       ctx.fillText(line, textLeft, lineY);
       if (node.underline || node.strike) {
-        const lineWidthPx = measureFillText(line, fontSpec, ctx);
+        const lineWidthPx = measureFillText(line, fontSpec, measureTextCache, ctx);
         ctx.save();
         ctx.strokeStyle = fg;
         ctx.lineWidth = strokeWidth;
@@ -3355,65 +3440,18 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
 
   // --- Замеры и диагностика -------------------------------------------------
 
-  function measureContext(): CanvasRenderingContext2D | null {
-    if (measureCtx === null) {
-      try {
-        measureCtx = document.createElement('canvas').getContext('2d');
-      } catch {
-        measureCtx = null;
-      }
-    }
-    return measureCtx;
-  }
-
   /**
-   * Ширина текста для наполнения облачка с общим кэшем (волна 25): ключ
-   * `${fontSpec}|${text}`, мера — offscreen-контекст (`measureContext`), при
-   * его отсутствии — переданный `ctx`. При переполнении кэш очищается целиком.
+   * Метрики наполнения облачка узла (волна 25): делегирует `fillMetricsForNode`
+   * с шрифтом темы и общим кэшем замеров движка; `fallback` — контекст
+   * отрисовки/экспорта на случай недоступного offscreen-канваса.
    */
-  function measureFillText(
-    text: string,
-    fontSpec: string,
+  function fillMetricsFor(
+    node: TimelapseNode,
+    w: number,
+    h: number,
     fallback?: CanvasRenderingContext2D | null,
-  ): number {
-    const key = `${fontSpec}|${text}`;
-    const cached = measureTextCache.get(key);
-    if (cached !== undefined) return cached;
-    const ctx = measureContext() ?? fallback ?? null;
-    if (ctx === null) return 0;
-    ctx.save();
-    ctx.font = fontSpec;
-    const width = ctx.measureText(text).width;
-    ctx.restore();
-    if (measureTextCache.size >= FILL_MEASURE_CACHE_MAX) measureTextCache.clear();
-    measureTextCache.set(key, width);
-    return width;
-  }
-
-  /**
-   * Метрики наполнения облачка узла с кэшем на узле (волна 25): ключ
-   * `название|round(w)|round(h)|начертание` — на статичной камере и драге
-   * совпадает (ноль `measureText` на кадр), на зуме пересчитывается только
-   * для дошедших до отрисовки детальных облачков; промежуточные меры
-   * ложатся в общий `measureTextCache`.
-   */
-  function fillMetricsFor(node: TimelapseNode, w: number, h: number): CloudFillMetrics {
-    const weight = node.bold ? '600' : '400';
-    const italic = node.italic ? 'italic ' : '';
-    const key = `${node.title}|${Math.round(w)}|${Math.round(h)}|${weight}|${italic}`;
-    if (node.textCache.fillKey === key && node.textCache.fill !== null) {
-      return node.textCache.fill;
-    }
-    const metrics = cloudFillMetrics(
-      w,
-      h,
-      node.title,
-      (text, f) => measureFillText(text, `${italic}${weight} ${f}px ${tokens.fontFamily}`),
-      { bold: node.bold, italic: node.italic },
-    );
-    node.textCache.fillKey = key;
-    node.textCache.fill = metrics;
-    return metrics;
+  ): CloudFillMetrics {
+    return fillMetricsForNode(node, w, h, tokens.fontFamily, measureTextCache, fallback);
   }
 
   /** Облачка для композитора ролика: геометрия/цвета/иконка/имя (задача de752e56). */
@@ -3507,7 +3545,7 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
         // Волна 25: наполнение облачка ролика — те же метрики, что на холсте
         // (`fillMetricsFor`: зона иконки ¼, кегль по влезанию 12..64, паддинги
         // пропорциональны высоте, строки — перенос из метрик).
-        const metrics = fillMetricsFor(node, w, h);
+        const metrics = fillMetricsFor(node, w, h, measurer);
         const fontPx = metrics.fontPx;
         const lineHeight = metrics.lineHeight;
         const iconSize = metrics.iconSize;
