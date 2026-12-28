@@ -1147,6 +1147,21 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
       assert.deepEqual(filterHandleProblems([{ ...GOOD_HANDLE, text: GOOD_HANDLE_TEXT }]), []),
   },
   {
+    name: 'состав реестра: FILTER_HANDLES — рукоятка таймлапса в списке (волна 23)',
+    run: () =>
+      assert.deepEqual(
+        FILTER_HANDLES.filter((handle) => handle.view === 'timelapse'),
+        [
+          {
+            file: 'screens/timelapse/timelapse.ts',
+            view: 'timelapse',
+            frame: 'filterFrame',
+            panelId: 'screen.timelapse.filters',
+          },
+        ],
+      ),
+  },
+  {
     name: 'declarationProblems: firstFocusable панели не совпал — красный',
     run: () =>
       assert.deepEqual(
@@ -1243,6 +1258,14 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
       assert.deepEqual(
         screenPartProblems([{ ...GOOD_PART_HIDDEN, text: GOOD_PART_HIDDEN_TEXT }]),
         [],
+      ),
+  },
+  {
+    name: 'состав реестра: SCREEN_PARTS — три панели таймлапса (волна 23)',
+    run: () =>
+      assert.deepEqual(
+        SCREEN_PARTS.map((part) => part.id),
+        ['screen.timelapse.toolbar', 'screen.timelapse.diary', 'screen.timelapse.timeline'],
       ),
   },
   {
@@ -1355,6 +1378,7 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'filterHandleProblems: чужой panelId рукоятки — красный',
   'filterHandleProblems: рукоятка не снимается — красный',
   'filterHandleProblems: согласованная рукоятка — чисто',
+  'состав реестра: FILTER_HANDLES — рукоятка таймлапса в списке (волна 23)',
   'declarationProblems: firstFocusable панели не совпал — красный',
   'declarationProblems: firstFocusable совпал — чисто',
   'screenPartProblems: пустая линия SCREEN_PARTS — красный',
@@ -1365,6 +1389,7 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'screenPartProblems: панель части не снимается — красный',
   'screenPartProblems: согласованная панель части — чисто',
   'screenPartProblems: панель части со скрытостью — чисто',
+  'состав реестра: SCREEN_PARTS — три панели таймлапса (волна 23)',
   'focusStopProblems: файл не найден — красный',
   'focusStopProblems: нет tabIndex=0 — красный',
   'focusStopProblems: рукоятка не отдаёт root — красный',
@@ -1485,7 +1510,7 @@ describe('guard-screen-panels: центральные области экран�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '4c5f208fb0cd041b';
+const SELF_SOURCE_SKELETON_HASH = '69979af6e4ba2c35';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и таблица самопроверки не пусты', hash: 'ed4a241c1e477f20' },
   { name: 'каждый экран объявляет свою панель с подписью и снимает её в teardown', hash: '632a75b816c39ed8' },

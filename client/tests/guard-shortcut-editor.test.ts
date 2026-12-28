@@ -31,6 +31,9 @@
  *    Детектор проверяется таблицей фикстур с базовой линией
  *    `CHORDLESS_ROW_CASE_LINE`: снятая фикстура и фикстура вне линии — красный;
  *    в таблице есть red-фикстура и чистая.
+ * 8. Группа «Таймлапс» (`timelapse-commands`, волна 23, ошибка 909ebbf3)
+ *    объявлена в `EDITOR_GROUP_DEFS` с девятью командами поверхности и тогглами
+ *    вида в порядке показа: снятие группы или команды из неё — красный.
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  * Якорь самопроверки: `SELF_SOURCE_ANCHORS` + `selfSourceAnchorsViolations` держат
@@ -432,6 +435,27 @@ describe('сторож: редактор сочетаний — представ
     assert.ok(app.includes("id: 'app.shortcutEditor'"), 'действие app.shortcutEditor объявлено');
     assert.ok(app.includes('openShortcutEditor()'), 'пункт/сочетание вызывает публичный вход');
   });
+
+  it('группа «Таймлапс» объявлена с девятью командами поверхности вида (волна 23)', () => {
+    const group = EDITOR_GROUP_DEFS.find((def) => def.id === 'timelapse-commands');
+    assert.ok(group !== undefined, 'группа timelapse-commands объявлена в таблице групп');
+    assert.equal(group.titleKey, 'shortcutEditor.group.timelapse', 'название группы — ключ словаря');
+    assert.deepEqual(
+      [...group.actions],
+      [
+        'timelapse.play',
+        'timelapse.jumpStart',
+        'timelapse.jumpEnd',
+        'timelapse.recordToggle',
+        'timelapse.screenshot',
+        'timelapse.settings',
+        'timelapse.fitNetwork',
+        'timelapse.toggleHideInactive',
+        'timelapse.toggleShowDiary',
+      ],
+      'группа «Таймлапс» — девять команд поверхности вида (волна 23, ошибка 909ebbf3)',
+    );
+  });
 });
 
 /* self-source-anchors:start */
@@ -445,7 +469,7 @@ describe('сторож: редактор сочетаний — представ
  * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = '60cd09aa293a4a5a';
+const SELF_SOURCE_SKELETON_HASH = 'ae78390392a01668';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'состав строк — id записей реестра, все резолвятся', hash: '90970811c7d9ccbd' },
@@ -458,6 +482,7 @@ const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'второго диалога настройки сочетаний нет', hash: 'f55032cc3b5e45ff' },
   { name: 'временный capture-слушатель — один и только в диалоге записи', hash: 'acda814ed21f6eaf' },
   { name: 'временного хука window.__openShortcutEditor нет', hash: 'fa933b3457a655c1' },
+  { name: 'группа «Таймлапс» объявлена с девятью командами поверхности вида (волна 23)', hash: '559a85aa583c9d3e' },
   { name: 'якорь самопроверки: тексты it не сокращены (прямой)', hash: '20a7fb8741d0850c' },
   { name: 'якорь самопроверки: тексты it не сокращены (взаимный)', hash: '9af619796dab2b86' },
 ];
