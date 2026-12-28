@@ -218,10 +218,25 @@ async function waitFor(predicate: () => boolean, timeoutMs = 10_000): Promise<bo
 
 /** Дождаться, пока третье соединение действительно взяло блокировку записи. */
 async function waitLocked(holder: LockHolder): Promise<void> {
-  assert.ok(
-    await waitFor(() => Atomics.load(holder.flags, 0) === 1),
-    'держатель обязан взять блокировку записи',
-  );
+  // Диагностическая граница ожидания — большой запас на загруженной машине:
+  // старт потока-держателя под параллельной нагрузкой не должен краснить тест.
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    if (Atomics.load(holder.flags, 0) === 1) return;
+    // Ранний выход держателя — ошибка старта (например, не поднялся нативный
+    // биндинг): сообщаем её причину, а не ждём бесполезно тайм-аут.
+    const exit = await Promise.race([
+      holder.exited.then((result) => result),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 25)),
+    ]);
+    if (exit !== null) {
+      assert.fail(
+        `держатель блокировки завершился до взятия блокировки (код ${exit.code}): ` +
+          `${exit.error?.message ?? 'без ошибки'}`,
+      );
+    }
+  }
+  assert.fail('держатель обязан взять блокировку записи за 30 с');
 }
 
 /** Снять блокировку досрочно и дождаться выхода потока-держателя. */
@@ -229,6 +244,49 @@ async function releaseLock(holder: LockHolder): Promise<void> {
   Atomics.store(holder.flags, 1, 1);
   Atomics.notify(holder.flags, 1);
   await holder.exited;
+}
+
+/**
+ * Синхронно снять блокировку держателя из главного потока и дождаться его
+ * выхода (ROLLBACK): состояние 2 выставляет сам поток-держатель после отката.
+ */
+function releaseLockSync(holder: LockHolder): void {
+  Atomics.store(holder.flags, 1, 1);
+  Atomics.notify(holder.flags, 1);
+  while (Atomics.load(holder.flags, 0) !== 2) {
+    if (Atomics.wait(holder.flags, 0, 1, 10_000) === 'timed-out') {
+      if (Atomics.load(holder.flags, 0) !== 2) {
+        throw new Error('держатель не отпустил блокировку записи за 10 с');
+      }
+    }
+  }
+}
+
+/**
+ * Отпустить держателя на ПЕРВОЙ неудачной попытке записи, не завязываясь на
+ * фиксированный `holdMs`. Каждая попытка `runWriteCore` идёт через
+ * `ndb.transaction`; перехватываем `SQLITE_BUSY*` при откате транзакции,
+ * синхронно снимаем чужую блокировку (ROLLBACK держателя) и пробрасываем
+ * ошибку — повтор (`WRITE_BUSY_RETRY_PAUSE_MS`) уходит уже без блокировки.
+ *
+ * Так тест проверяет именно повтор записи: под нагрузкой не бывает «блокировка
+ * снята раньше первой попытки» (ложный зелёный/красный из-за гонки с `holdMs`).
+ */
+function releaseLockOnFirstBusy(ndb: NetworkDb, holder: LockHolder): void {
+  const original = ndb.transaction.bind(ndb);
+  let released = false;
+  ndb.transaction = <T>(fn: () => T): T => {
+    try {
+      return original(fn);
+    } catch (err) {
+      const code = (err as { code?: unknown }).code;
+      if (!released && typeof code === 'string' && code.startsWith('SQLITE_BUSY')) {
+        released = true;
+        releaseLockSync(holder);
+      }
+      throw err;
+    }
+  };
 }
 
 /** Синхронная пауза главного потока: таймеры здесь не сработают — поток занят. */
@@ -263,9 +321,10 @@ describe(
     it('главный поток: кратковременная блокировка — попытка повторяется, INTERNAL не появляется', async () => {
       const fx = spyFx(ndb);
       let attempts = 0;
-      const holder = holdWriteLock(ndb.dbPath, 200);
+      const holder = holdWriteLock(ndb.dbPath, 30_000);
       try {
         await waitLocked(holder);
+        releaseLockOnFirstBusy(ndb, holder);
         const created = runWrite(ndb, fx, () => {
           attempts += 1;
           // Чтение ДО записи снимает снимок WAL: попытка записи под чужим
@@ -427,9 +486,15 @@ describe(
               settled = true;
             },
           );
-          // Дольше одной неудачной попытки: без повтора задача уже отклонилась
-          // бы `database is locked`, но бюджет повторов ещё не исчерпан.
-          await new Promise((resolve) => setTimeout(resolve, 120));
+          // Окно наблюдения обязано уместиться в бюджет повторов (7 пауз по
+          // 40 мс = 280 мс): под нагрузкой таймер может опоздать, и длинное
+          // ожидание съело бы бюджет до снятия блокировки. 60 мс — заведомо
+          // дольше первой неудачной попытки, но с запасом до исчерпания.
+          assert.ok(
+            await waitFor(() => pool.stats().busyWorkers >= 1, 10_000),
+            'задача ушла воркеру',
+          );
+          await new Promise((resolve) => setTimeout(resolve, 60));
           assert.equal(settled, false, 'под блокировкой задача повторяет, а не падает сразу');
 
           Atomics.store(holder.flags, 1, 1);
@@ -454,14 +519,16 @@ describe(
       try {
         await pool.run(batchTask(context, ['warmup-2']));
         // Главный поток захватывает блокировку записи в СВОЕЙ транзакции и
-        // держит её 200 мс: тёплый воркер пула обязан упереться в неё и
+        // держит её 120 мс: тёплый воркер пула обязан упереться в неё и
         // повторить, иначе задача отклонилась бы `database is locked`.
+        // Держим меньше бюджета повторов воркера (7 пауз по 40 мс = 280 мс),
+        // чтобы даже задержка синхронной паузы под нагрузкой не исчерпала его.
         const raceTitles = titles('busy-race', BATCH);
         const workerRun = pool.run(batchTask(context, raceTitles));
         const mainThought = runWrite(ndb, spyFx(ndb), () => {
           ndb.prepare('SELECT COUNT(*) AS n FROM thoughts').get();
           const thought = createThought(ndb, { title: 'busy-race-main' }, ACTOR);
-          sleepSync(200);
+          sleepSync(120);
           return { result: thought };
         });
         const outcome = (await workerRun) as { result: { thought_count: number } };
@@ -518,9 +585,14 @@ describe(
               observed = error;
             },
           );
-          // Дольше одной неудачной попытки: без исправления батч уже отдал бы
-          // `affected: 0` и INTERNAL по каждому id, не дойдя до повтора.
-          await new Promise((resolve) => setTimeout(resolve, 120));
+          // Окно наблюдения — с запасом до бюджета повторов (7×40 = 280 мс):
+          // под нагрузкой таймер может опоздать, а длинное ожидание съело бы
+          // бюджет до снятия блокировки.
+          assert.ok(
+            await waitFor(() => pool.stats().busyWorkers >= 1, 10_000),
+            'задача батча ушла воркеру',
+          );
+          await new Promise((resolve) => setTimeout(resolve, 60));
           assert.equal(
             settled,
             false,
@@ -574,7 +646,12 @@ describe(
               observed = error;
             },
           );
-          await new Promise((resolve) => setTimeout(resolve, 120));
+          // Окно наблюдения — с запасом до бюджета повторов (см. тест выше).
+          assert.ok(
+            await waitFor(() => pool.stats().busyWorkers >= 1, 10_000),
+            'задача батча ушла воркеру',
+          );
+          await new Promise((resolve) => setTimeout(resolve, 60));
           assert.equal(
             settled,
             false,
@@ -656,9 +733,10 @@ describe(
       const busyTimeout = busyTimeoutMs(ndb);
       ndb.pragma('busy_timeout = 0');
       try {
-        const holder = holdWriteLock(ndb.dbPath, 200);
+        const holder = holdWriteLock(ndb.dbPath, 30_000);
         try {
           await waitLocked(holder);
+          releaseLockOnFirstBusy(ndb, holder);
           const constructionsBefore = attachmentFileCopierConstructions();
           const outcome = composeThoughtCopyOutcome(ndb, payload);
           assert.equal(outcome.result.created_thoughts.length, 1, 'мысль скопирована один раз');
@@ -692,9 +770,10 @@ describe(
       // отдаёт SQLITE_BUSY, и без повтора sync-путь упал бы с первой попытки.
       ndb.pragma('busy_timeout = 0');
       try {
-        const holder = holdWriteLock(ndb.dbPath, 200);
+        const holder = holdWriteLock(ndb.dbPath, 30_000);
         try {
           await waitLocked(holder);
+          releaseLockOnFirstBusy(ndb, holder);
           const input: McpThoughtWriteParams = {
             network_id: ndb.networkId,
             thoughts: [{ ref: 's0', thought: { title: 'busy-sync' } }],
@@ -721,9 +800,10 @@ describe(
       // отдаёт SQLITE_BUSY, и без повтора sync-путь упал бы с первой попытки.
       ndb.pragma('busy_timeout = 0');
       try {
-        const holder = holdWriteLock(ndb.dbPath, 200);
+        const holder = holdWriteLock(ndb.dbPath, 30_000);
         try {
           await waitLocked(holder);
+          releaseLockOnFirstBusy(ndb, holder);
           // `poolable: false` — синхронное `sync:`-замыкание `runThoughtCreate`
           // (heavy-write.ts): REST `POST /thoughts` на непереводимой задаче идёт
           // тем же кодом, что воркер. Повтор при SQLITE_BUSY обязан довести
@@ -757,9 +837,10 @@ describe(
       const busyTimeout = busyTimeoutMs(ndb);
       ndb.pragma('busy_timeout = 0');
       try {
-        const holder = holdWriteLock(ndb.dbPath, 200);
+        const holder = holdWriteLock(ndb.dbPath, 30_000);
         try {
           await waitLocked(holder);
+          releaseLockOnFirstBusy(ndb, holder);
           // `poolable: false` — синхронное `sync:`-замыкание `runThoughtsBatch`:
           // без обёртки повтора `SQLITE_BUSY` не прерывает батч, а молча
           // деградирует в INTERNAL по каждому id (ошибка 9e7bab27) — тест это
@@ -838,9 +919,10 @@ describe(
       const busyTimeout = busyTimeoutMs(ndb);
       ndb.pragma('busy_timeout = 0');
       try {
-        const holder = holdWriteLock(ndb.dbPath, 200);
+        const holder = holdWriteLock(ndb.dbPath, 30_000);
         try {
           await waitLocked(holder);
+          releaseLockOnFirstBusy(ndb, holder);
           let attempts = 0;
           const created = runWrite(ndb, fx, () => {
             attempts += 1;
@@ -888,9 +970,10 @@ describe(
     it('изменяющий запрос под кратковременной блокировкой завершается успехом, а не INTERNAL', async () => {
       const ctx = await buildRestContext();
       try {
-        const holder = holdWriteLock(ctx.ndb.dbPath, 200);
+        const holder = holdWriteLock(ctx.ndb.dbPath, 30_000);
         try {
           await waitLocked(holder);
+          releaseLockOnFirstBusy(ctx.ndb, holder);
           // `focus` читает мысль ДО записи отметки просмотра: в WAL попытка
           // записи отдаёт SQLITE_BUSY сразу, и без повтора маршрут ответил бы
           // 500 INTERNAL (граница REST делает INTERNAL из сырой ошибки).
