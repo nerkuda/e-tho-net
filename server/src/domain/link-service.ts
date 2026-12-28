@@ -33,9 +33,11 @@ import {
 
 import {
   activeEditDate,
+  assertMetadataDatesOrder,
   creationHistoryMoment,
   editHistoryMoment,
   resolveEditDate,
+  resolveMetadataDates,
   withEditDate,
 } from './history-date.js';
 
@@ -568,6 +570,10 @@ export function updateLink(
   actorUserId: string,
   deletedAttachments?: DeletedAttachmentSnapshot[],
 ): Link {
+  // Ручные даты метаданных (волна 24б, ошибка a1b2ea26, требование 233d7c63):
+  // формат и запрет будущего проверяются сразу, порядок — в транзакции по
+  // текущей/новой дате создания.
+  const metadataDates = resolveMetadataDates(changes);
   const write = (): Link => ndb.transaction(() => {
     enforceLinkLock(ndb, id, actorUserId, [
       ...(changes.source_id === undefined ? [] : [changes.source_id]),
@@ -596,6 +602,7 @@ export function updateLink(
         current: current.version,
       });
     }
+    assertMetadataDatesOrder(metadataDates, current.created_at);
 
     // Endpoint change (inversion): both ids must arrive together and both
     // thoughts must exist; a self-loop is rejected exactly as on create.
@@ -773,18 +780,44 @@ export function updateLink(
 
     const nowMs = Date.now();
     const now = new Date(nowMs).toISOString();
-    const hist = editHistoryMoment(ndb, current.created_at, { nowMs, now });
-    if (visualChanged && activeEditDate(ndb) !== undefined) contentChanged = true;
-    if (contentChanged) {
-      sets.push('content_changed_at = ?');
-      args.push(hist.now);
+    const hist = editHistoryMoment(ndb, metadataDates.createdAt ?? current.created_at, { nowMs, now });
+    if (metadataDates.createdAt !== undefined) {
+      // Ручная «Дата создания» → created_at/created_at_ms (волна 24б).
+      sets.push('created_at = ?', 'created_at_ms = ?');
+      args.push(metadataDates.createdAt, Date.parse(metadataDates.createdAt));
     }
-    if (actualityChanged) {
+    if (visualChanged && activeEditDate(ndb) !== undefined) contentChanged = true;
+    if (metadataDates.updatedAt !== undefined) {
+      // Ручная «Дата изменения» связи перекрывает edit_date: дата истории
+      // фактичности — выбранному значению; content_changed_at следует за ней,
+      // только если содержимое реально изменилось этим же PATCH.
       sets.push('actuality_changed_at = ?');
-      args.push(hist.now);
+      args.push(metadataDates.updatedAt);
+      if (contentChanged) {
+        sets.push('content_changed_at = ?');
+        args.push(metadataDates.updatedAt);
+      }
+    } else {
+      if (contentChanged) {
+        sets.push('content_changed_at = ?');
+        args.push(hist.now);
+      }
+      if (actualityChanged) {
+        sets.push('actuality_changed_at = ?');
+        args.push(hist.now);
+      }
     }
     sets.push('version = ?', 'updated_at = ?', 'updated_by = ?', 'updated_at_ms = ?');
-    args.push(current.version + 1, now, actorUserId, nowMs);
+    if (metadataDates.updatedAt !== undefined) {
+      args.push(
+        current.version + 1,
+        metadataDates.updatedAt,
+        actorUserId,
+        Date.parse(metadataDates.updatedAt),
+      );
+    } else {
+      args.push(current.version + 1, now, actorUserId, nowMs);
+    }
     // S4 (13-layers.md §5.1): first edit in a working layer materialises a
     // shadow copy; the UPDATE targets the connection's layer row only. A live
     // duplicate triple in the layer makes the shadow insert impossible — a clear
@@ -864,7 +897,14 @@ function repointLinkInLayer(
   const markedChanged = changes.marked_for_deletion !== undefined;
   const nowMs = Date.now();
   const now = new Date(nowMs).toISOString();
-  const hist = editHistoryMoment(ndb, current.created_at, { nowMs, now });
+  const metadataDates = resolveMetadataDates(changes);
+  const hist = editHistoryMoment(ndb, metadataDates.createdAt ?? current.created_at, { nowMs, now });
+  // Ручные даты метаданных (волна 24б) переносятся на новую строку связи.
+  const createdAt = metadataDates.createdAt ?? hist.now;
+  const createdAtMs = metadataDates.createdAt !== undefined ? Date.parse(metadataDates.createdAt) : hist.nowMs;
+  const updatedAt = metadataDates.updatedAt ?? now;
+  const updatedAtMs = metadataDates.updatedAt !== undefined ? Date.parse(metadataDates.updatedAt) : nowMs;
+  const historyAt = metadataDates.updatedAt ?? hist.now;
   const newId = randomUUID();
   ndb
     .prepare(
@@ -889,14 +929,14 @@ function repointLinkInLayer(
       marked ? 1 : 0,
       markedChanged ? (marked ? now : null) : current.marked_for_deletion_at,
       markedChanged ? (marked ? actorUserId : null) : current.marked_for_deletion_by,
-      hist.now,
-      now,
+      createdAt,
+      updatedAt,
       actorUserId,
       actorUserId,
-      hist.nowMs,
-      nowMs,
-      hist.now,
-      hist.now,
+      createdAtMs,
+      updatedAtMs,
+      historyAt,
+      historyAt,
     );
   // Dependants move with the knowledge, not with the dead identity: the same
   // rows (ids/`comment_id` preserved) change only their `owner_id`. Ancestor

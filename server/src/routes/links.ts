@@ -42,7 +42,7 @@ import {
   listLinksByThought,
   updateLink,
 } from '../domain/link-service.js';
-import { resolveEditDate } from '../domain/history-date.js';
+import { resolveEditDate, resolveMetadataDate } from '../domain/history-date.js';
 import { linkUpdatedData } from '../realtime/updated-event.js';
 import { deletedAttachmentActivityEntries } from '../domain/write-wrapper.js';
 import type { DeletedAttachmentSnapshot } from '../domain/owner-cleanup.js';
@@ -93,6 +93,12 @@ export function createLinksRoutes(deps: RouteDeps): FastifyPluginAsync {
           changes.marked_for_deletion = input.marked_for_deletion as boolean;
         const editDate = resolveEditDate(input.edit_date);
         if (editDate !== undefined) changes.edit_date = editDate;
+        // Ручные даты метаданных связи (волна 24б, ошибка a1b2ea26): формат и
+        // запрет будущего — здесь; порядок дат — в домене.
+        const createdAt = resolveMetadataDate(input.created_at, 'created_at');
+        if (createdAt !== undefined) changes.created_at = createdAt;
+        const updatedAt = resolveMetadataDate(input.updated_at, 'updated_at');
+        if (updatedAt !== undefined) changes.updated_at = updatedAt;
         const ndb = openRouteNetworkDb(deps, req, networkId, app.appLogger);
         const deletedAttachments: DeletedAttachmentSnapshot[] = [];
         const link = runWrite(ndb, restWriteFx(deps, req, networkId), () => {
