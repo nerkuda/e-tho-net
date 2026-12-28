@@ -127,21 +127,33 @@ describe('drawCloudIcon (иконка детального облачка, З.5)
     );
   });
 
-  it('иконка на двух зумах — один экранный кегль 18 px (размер из cloudFillMetrics)', () => {
+  it('иконка пропорциональна высоте облачка (0.4h) и растёт с зумом — кегль 18→35 px (волна 25)', () => {
     const fonts: string[] = [];
     const calls = { text: [] as string[], drawn: [] as DrawCall[], fonts };
     const ctx = fakeCtx(calls);
     const zoom2 = cloudFillMetrics(112, 44);
     const zoom4 = cloudFillMetrics(224, 88);
-    assert.equal(zoom2.iconSize, zoom4.iconSize);
-    assert.equal(zoom2.iconSize, 18);
-    assert.equal(zoom2.fontPx, zoom4.fontPx);
-    assert.equal(zoom2.fontPx, 12);
+    assert.ok(Math.abs(zoom2.iconSize - 17.6) < 1e-9);
+    assert.ok(Math.abs(zoom4.iconSize - 35.2) < 1e-9);
+    assert.ok(Math.abs(zoom2.iconSize - 0.4 * 44) < 1e-9, 'иконка = 0.4 высоты облачка');
+    assert.ok(Math.abs(zoom4.iconSize - 0.4 * 88) < 1e-9, 'иконка = 0.4 высоты облачка');
+    assert.ok(zoom4.iconSize > zoom2.iconSize, 'иконка растёт вместе с облачком');
     drawCloudIcon(ctx, { kind: 'emoji', text: '💡' }, 0, 0, zoom2.iconSize, '#111', () => null);
     drawCloudIcon(ctx, { kind: 'emoji', text: '💡' }, 0, 0, zoom4.iconSize, '#111', () => null);
     assert.equal(fonts.length, 2);
-    assert.equal(fonts[0], fonts[1], 'кегль иконки одинаков на двух зумах');
-    assert.ok(fonts[0]?.startsWith('18px '), 'эмодзи-иконка 18 экранных px');
+    assert.ok(fonts[0]?.startsWith('18px '), 'эмодзи-иконка 18 px на 112×44');
+    assert.ok(fonts[1]?.startsWith('35px '), 'эмодзи-иконка 35 px на 224×88');
+  });
+
+  it('кегль надписи подбирается по мере и растёт с облачком (не фиксирован 12, волна 25)', () => {
+    const measure = (text: string, fontPx: number): number => text.length * 0.6 * fontPx;
+    const small = cloudFillMetrics(112, 44, 'Москва', measure);
+    const big = cloudFillMetrics(224, 88, 'Москва', measure);
+    assert.ok(small.fontPx > 12, 'на 112×44 кегль вырос с 12');
+    assert.ok(big.fontPx > small.fontPx, 'на 224×88 кегль больше');
+    assert.equal(small.fontPx % 2, 0);
+    assert.equal(big.fontPx % 2, 0);
+    assert.ok(small.fontPx <= 64 && big.fontPx <= 64);
   });
 });
 
