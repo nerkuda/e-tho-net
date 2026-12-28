@@ -2923,6 +2923,107 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
         1,
       ),
   },
+  {
+    name: 'волна 23: перечень проверок команд вида не снят',
+    run: () =>
+      assert.deepEqual(
+        SCREEN_WIRING_CHECKS.map((check) => check.name).filter((name) =>
+          name.startsWith('волна 23:'),
+        ),
+        [
+          'волна 23: тоггл «Скрывать неактуальные» — инверсия путём applySettings',
+          'волна 23: тоггл «Показывать дневниковые записи» — инверсия путём applySettings',
+          'волна 23: перемотка к границе — рукоятка полосы jumpToEdge',
+        ],
+      ),
+  },
+  {
+    name: 'волна 23: тоггл «Скрывать неактуальные» — проверка краснеет без инверсии hideInactive',
+    run: () =>
+      assert.equal(
+        requirementCheckViolations(
+          'function toggleHideInactive(): boolean {\n  saved.hideInactive = !saved.hideInactive;\n  persistState();\n  return true;\n}',
+          SCREEN_WIRING_CHECKS.filter(
+            (check) =>
+              check.name ===
+              'волна 23: тоггл «Скрывать неактуальные» — инверсия путём applySettings',
+          ),
+          'SCREEN_WIRING_CHECKS',
+        ).length,
+        1,
+      ),
+  },
+  {
+    name: 'волна 23: тоггл «Показывать дневниковые записи» — проверка краснеет без инверсии showDiary',
+    run: () =>
+      assert.equal(
+        requirementCheckViolations(
+          'function toggleShowDiary(): boolean {\n  saved.showDiary = !saved.showDiary;\n  persistState();\n  return true;\n}',
+          SCREEN_WIRING_CHECKS.filter(
+            (check) =>
+              check.name ===
+              'волна 23: тоггл «Показывать дневниковые записи» — инверсия путём applySettings',
+          ),
+          'SCREEN_WIRING_CHECKS',
+        ).length,
+        1,
+      ),
+  },
+  {
+    name: 'волна 23: перемотка к границе — проверка краснеет без jumpToEdge',
+    run: () =>
+      assert.equal(
+        requirementCheckViolations(
+          "function jumpEdge(edge: 'start' | 'end'): boolean {\n  strip.setPosition(edge);\n  return true;\n}",
+          SCREEN_WIRING_CHECKS.filter(
+            (check) => check.name === 'волна 23: перемотка к границе — рукоятка полосы jumpToEdge',
+          ),
+          'SCREEN_WIRING_CHECKS',
+        ).length,
+        1,
+      ),
+  },
+  {
+    name: 'волна 23: перечень проверок панели отбора не снят',
+    run: () =>
+      assert.deepEqual(
+        FILTER_PANEL_CHECKS.map((check) => check.name).filter((name) =>
+          name.startsWith('волна 23:'),
+        ),
+        [
+          'волна 23: команды панели отбора — набор «timelapse»',
+          'волна 23: набор команд снимается при destroy панели',
+        ],
+      ),
+  },
+  {
+    name: 'волна 23: команды панели отбора — проверка краснеет без набора «timelapse»',
+    run: () =>
+      assert.equal(
+        requirementCheckViolations(
+          "registerFilterPanelCommands('timelapse', { apply: () => applyCurrent() });",
+          FILTER_PANEL_CHECKS.filter(
+            (check) => check.name === 'волна 23: команды панели отбора — набор «timelapse»',
+          ),
+          'FILTER_PANEL_CHECKS',
+        ).length,
+        1,
+      ),
+  },
+  {
+    name: 'волна 23: снятие набора команд — проверка краснеет без unregisterFilterPanelCommands',
+    run: () =>
+      assert.equal(
+        requirementCheckViolations(
+          'destroy: () => {\n  teardown();\n},',
+          FILTER_PANEL_CHECKS.filter(
+            (check) => check.name === 'волна 23: набор команд снимается при destroy панели',
+          ),
+          'FILTER_PANEL_CHECKS',
+        ).length,
+        1,
+      ),
+  },
 ];
 
 /**
@@ -3014,6 +3115,13 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'волна 22: Esc — проверка краснеет без снятия фокуса',
   'волна 22: сохранение — проверка краснеет без записи searchQuery',
   'волна 22: восстановление — проверка краснеет без searchQuery из состояния',
+  'волна 23: перечень проверок команд вида не снят',
+  'волна 23: тоггл «Скрывать неактуальные» — проверка краснеет без инверсии hideInactive',
+  'волна 23: тоггл «Показывать дневниковые записи» — проверка краснеет без инверсии showDiary',
+  'волна 23: перемотка к границе — проверка краснеет без jumpToEdge',
+  'волна 23: перечень проверок панели отбора не снят',
+  'волна 23: команды панели отбора — проверка краснеет без набора «timelapse»',
+  'волна 23: снятие набора команд — проверка краснеет без unregisterFilterPanelCommands',
 ];
 
 /**
@@ -3475,7 +3583,7 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'ed987100a6e2031e';
+const SELF_SOURCE_SKELETON_HASH = '8ffd8761ed2e48f6';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: '6337efa6f0ff1076' },
