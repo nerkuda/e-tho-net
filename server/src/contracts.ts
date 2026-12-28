@@ -4132,6 +4132,9 @@ export const RestLinkPatch = defineContract(
     link_id: z.string().min(1),
     expected_version: z.number().int().min(1).optional(),
     edit_date: z.string().optional(),
+    // Ручные даты метаданных связи (волна 24б, a1b2ea26).
+    created_at: z.string().optional(),
+    updated_at: z.string().optional(),
   }),
   {
     network_id: { from: { kind: 'param', name: 'networkId' } },
@@ -4161,6 +4164,8 @@ export const RestLinkPatch = defineContract(
     active: { from: { kind: 'body' }, t: z.boolean().optional() },
     marked_for_deletion: { from: { kind: 'body' }, t: z.boolean().optional() },
     edit_date: { from: { kind: 'body' }, t: z.string().optional() },
+    created_at: { from: { kind: 'body' }, t: z.string().optional() },
+    updated_at: { from: { kind: 'body' }, t: z.string().optional() },
   },
 );
 
@@ -4757,6 +4762,10 @@ export const RestThoughtUpdateBody = defineContract(
       parent_id: z.string().min(1).optional(),
       // Дата правки истории из таймлапса (ADR 5f1e4ad0).
       edit_date: z.string().optional(),
+      // Ручные даты метаданных (волна 24б, a1b2ea26): переопределяют
+      // created_at/updated_at (формат и не-будущее — в домене).
+      created_at: z.string().optional(),
+      updated_at: z.string().optional(),
     })
     // Вид иконки `icon`: имя обязано быть в каталоге Lucide (задача 610a440e).
     .refine(libraryIconValid, { message: LIBRARY_ICON_MESSAGE, path: ['icon'] })
@@ -4779,6 +4788,8 @@ export const RestThoughtUpdateBody = defineContract(
     font_strike: { from: { kind: 'body' } },
     parent_id: { from: { kind: 'body' } },
     edit_date: { from: { kind: 'body' } },
+    created_at: { from: { kind: 'body' } },
+    updated_at: { from: { kind: 'body' } },
   },
 );
 

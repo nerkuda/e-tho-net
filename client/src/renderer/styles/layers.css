@@ -248,6 +248,20 @@
   word-break: break-word;
 }
 
+/* Редактируемая дата метаданных (волна 24б, ошибка a1b2ea26): двойной клик
+   открывает поле с календарём внутри ячейки. */
+.metadata-field-value--editable {
+  cursor: text;
+  border-bottom: 1px dashed var(--border);
+  align-self: flex-start;
+}
+
+.metadata-date-input {
+  font-size: 13px;
+  padding: 2px 4px;
+  max-width: 100%;
+}
+
 .metadata-id-row {
   display: flex;
   align-items: center;

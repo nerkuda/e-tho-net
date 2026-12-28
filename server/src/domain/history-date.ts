@@ -62,6 +62,75 @@ export function resolveEditDate(raw: unknown): string | undefined {
   return iso;
 }
 
+/** Ручные даты метаданных из входа правки мысли/связи (волна 24б, a1b2ea26). */
+export interface MetadataDates {
+  /** Явная дата создания (ISO UTC), если задана. */
+  createdAt?: string;
+  /** Явная дата изменения (ISO UTC), если задана. */
+  updatedAt?: string;
+}
+
+/**
+ * Нормализовать и проверить необязательную ручную дату метаданных
+ * (`created_at` / `updated_at`, волна 24б, ошибка a1b2ea26, требование
+ * 233d7c63): полный ISO-8601-инстанс с явным поясом или голая дата
+ * `YYYY-MM-DD` (начало суток UTC); будущее — `VALIDATION_ERROR`; пусто —
+ * `undefined` (поле не переопределяется).
+ */
+export function resolveMetadataDate(
+  raw: unknown,
+  field: 'created_at' | 'updated_at',
+): string | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'string') {
+    throw new EtnError(
+      'VALIDATION_ERROR',
+      `${field} must be a full ISO-8601 instant with an explicit offset or a bare YYYY-MM-DD date`,
+      { field },
+    );
+  }
+  const iso = normaliseInstant(raw, field, 'start');
+  if (iso === null) return undefined;
+  if (Date.parse(iso) > Date.now()) {
+    throw new EtnError('VALIDATION_ERROR', `${field} must not be in the future`, {
+      field,
+      value: raw,
+    });
+  }
+  return iso;
+}
+
+/** Нормализовать обе ручные даты метаданных из входа правки. */
+export function resolveMetadataDates(changes: {
+  created_at?: unknown;
+  updated_at?: unknown;
+}): MetadataDates {
+  const createdAt = resolveMetadataDate(changes.created_at, 'created_at');
+  const updatedAt = resolveMetadataDate(changes.updated_at, 'updated_at');
+  return {
+    ...(createdAt === undefined ? {} : { createdAt }),
+    ...(updatedAt === undefined ? {} : { updatedAt }),
+  };
+}
+
+/**
+ * Порядок ручных дат метаданных: дата изменения не раньше даты создания.
+ * Если явная дата создания не задана, сверяется с текущей `created_at` записи
+ * (без ручной даты изменения порядок обеспечен моментом сервера: новая
+ * `updated_at = now` не раньше не-будущей `created_at`).
+ */
+export function assertMetadataDatesOrder(dates: MetadataDates, currentCreatedAt: string): void {
+  if (dates.updatedAt === undefined) return;
+  const createdAt = dates.createdAt ?? currentCreatedAt;
+  if (Date.parse(dates.updatedAt) < Date.parse(createdAt)) {
+    throw new EtnError('VALIDATION_ERROR', 'updated_at must not be earlier than created_at', {
+      field: 'updated_at',
+      value: dates.updatedAt,
+      created_at: createdAt,
+    });
+  }
+}
+
 /** Выполнить запись под контекстом `edit_date` (восстановить прежний контекст). */
 export function withEditDate<T>(
   ndb: NetworkDb,

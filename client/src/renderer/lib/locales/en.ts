@@ -279,6 +279,7 @@ export const en = {
   'action.scope.attachment-picker': 'Attachment picker',
   'action.scope.attachments': 'Attachments panel',
   'action.scope.chrono-title': 'Chronicle record title',
+  'action.scope.metadata-date': 'Metadata date',
   'action.scope.comment-search': 'Comment search',
   'action.scope.entity-chip': 'Entity chip',
   'action.scope.filter-form': 'Filter field',
@@ -334,6 +335,8 @@ export const en = {
   'action.attachment.rename.cancel': 'Cancel',
   'action.chronoTitle.enter': 'Confirm',
   'action.chronoTitle.cancel': 'Cancel',
+  'action.metadata.date.save': 'Save date',
+  'action.metadata.date.cancel': 'Cancel date edit',
   'action.comment.searchNext': 'Next match',
   'action.comment.searchPrevious': 'Previous match',
   'action.comment.searchClose': 'Close search',
@@ -4320,6 +4323,9 @@ export const en = {
   'metadata.copyIdBuferObmena': 'Copy ID to clipboard',
   'metadata.idSkopirovan': 'ID copied.',
   'metadata.edit': '(edited: %1)',
+  'metadata.dateEditHint': 'Double-click to edit the date',
+  'metadata.dateNotFuture': 'The date cannot be in the future.',
+  'metadata.dateEarlierThanCreated': 'The modification date cannot be earlier than the creation date.',
 
   // -- calendar ----------------------------------------------------------
   'calendar.pn': 'Mon',

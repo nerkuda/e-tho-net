@@ -105,7 +105,7 @@ import {
   updateThought,
 } from '../domain/thought-service.js';
 import { BULK_THOUGHT_OPS } from '../domain/thought-bulk-service.js';
-import { resolveEditDate } from '../domain/history-date.js';
+import { resolveEditDate, resolveMetadataDate } from '../domain/history-date.js';
 import { thoughtUpdatedData } from '../realtime/updated-event.js';
 
 /** Route params for `:networkId`. */
@@ -258,6 +258,13 @@ function parseThoughtUpdateBody(
   if (out.font_strike !== undefined) changes.font_strike = out.font_strike as boolean | null;
   const editDate = resolveEditDate(out.edit_date);
   if (editDate !== undefined) changes.edit_date = editDate;
+  // Ручные даты метаданных (волна 24б, ошибка a1b2ea26): формат и запрет
+  // будущего — сразу здесь (422 до открытия БД); порядок дат — в домене по
+  // текущей created_at.
+  const createdAt = resolveMetadataDate(out.created_at, 'created_at');
+  if (createdAt !== undefined) changes.created_at = createdAt;
+  const updatedAt = resolveMetadataDate(out.updated_at, 'updated_at');
+  if (updatedAt !== undefined) changes.updated_at = updatedAt;
   return changes;
 }
 

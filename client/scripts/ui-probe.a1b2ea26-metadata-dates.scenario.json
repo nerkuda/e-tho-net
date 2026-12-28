@@ -1,0 +1,464 @@
+{
+  "name": "a1b2ea26-metadata-dates",
+  "description": "Волна 24б (ошибка a1b2ea26, пункт 7, требование 233d7c63): вкладка «Метаданные» редактора мысли и связи — редактируемые «Дата создания»/«Дата изменения». Двойной клик по дате открывает fieldInput datetime-local (шаг 1с) в той же ячейке; Enter и blur сохраняют, Escape отменяет без записи; «изменение раньше создания» и дата в будущем отклоняются до сервера (уведомление, поле остаётся открытым, DTO не меняется); сохранённая дата доходит до DTO мысли/связи и снимка таймлапса (GET /timelapse-history); внешний PATCH обновляет открытую вкладку live; редактор связи проходит тот же путь. Проверка API-эффекта — шаги api (GET DTO, timelapse-history). Без скриншотов. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.a1b2ea26-metadata-dates.scenario.json --out .tmp/a1b2ea26/metadata-dates-out.",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "seed-link-hit",
+      "probe": "(async () => { const nid='{{networkId}}'; const target=await window.etn.thoughts.create(nid,{title:'Metadata Link Target 24b', create_link:{direction:'parent', target_thought_id:'{{thoughtId}}'}}); const grouped=await window.etn.links.listByThought(nid,'{{thoughtId}}',false); const items=[...(grouped.by_type ?? []).flatMap((g)=>g.items ?? []), ...(grouped.untyped_parents ?? []), ...(grouped.untyped_children ?? [])]; const hit=items.find((it)=>it.link && it.target_thought && it.target_thought.id===target.id); if(!hit) return 'no-link'; await window.etn.comments.create(nid,'link',hit.link.id,{kind:'permanent',body_md:'Marker24b link comment.'}); window.__m24b={ linkId: hit.link.id, targetId: target.id, notices: 0 }; return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "thought-cloud-visible",
+      "timeout": 30000,
+      "waitFor": "(() => { const el=document.querySelector('[data-id=\"{{thoughtId}}\"].cloud'); return el !== null && el.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "open-thought",
+      "click": "[data-id=\"{{thoughtId}}\"].cloud"
+    },
+    {
+      "name": "thought-editor-loaded",
+      "timeout": 30000,
+      "waitFor": "(async () => { const t=await window.etn.thoughts.get('{{networkId}}','{{thoughtId}}'); const i=document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input'); return i !== null && i.value === t.title; })()"
+    },
+    {
+      "name": "focus-thought-title",
+      "click": "[data-panel-id=\"workspace.editor\"] .editor-title-input"
+    },
+    {
+      "name": "open-metadata-tab",
+      "key": "7",
+      "modifiers": [
+        "alt"
+      ]
+    },
+    {
+      "name": "thought-metadata-visible",
+      "timeout": 15000,
+      "waitFor": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); if(!p) return false; const tabs=[...p.querySelectorAll('.editor-tab')]; return tabs.findIndex((tab)=>tab.classList.contains('active'))===6 && p.querySelector('.metadata-tab .metadata-block') !== null && p.querySelectorAll('.metadata-tab .metadata-field-value').length===4; })()"
+    },
+    {
+      "name": "thought-initial-cells",
+      "probe": "(() => { const block=document.querySelector('.metadata-tab .metadata-block'); const values=[...block.querySelectorAll('.metadata-field-value')]; const shape=/^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$/; return { editable: values.map((v)=>v.classList.contains('metadata-field-value--editable')), createdShape: shape.test(values[1].textContent), updatedShape: shape.test(values[3].textContent), dateInputCount: document.querySelectorAll('.metadata-tab input[type=datetime-local]').length }; })()",
+      "expect": {
+        "editable": [
+          false,
+          true,
+          false,
+          true
+        ],
+        "createdShape": true,
+        "updatedShape": true,
+        "dateInputCount": 0
+      }
+    },
+    {
+      "name": "dblclick-created",
+      "click": {
+        "selector": ".metadata-tab .metadata-grid > .metadata-field:nth-child(2) .metadata-field-value",
+        "count": 2
+      }
+    },
+    {
+      "name": "created-input-visible",
+      "timeout": 10000,
+      "waitFor": "(() => { const i=document.querySelector('.metadata-tab .metadata-date-input'); return i !== null && i.tagName==='INPUT' && i.type==='datetime-local' && i.step==='1'; })()"
+    },
+    {
+      "name": "created-input-attrs",
+      "probe": "(() => { const i=document.querySelector('.metadata-tab .metadata-date-input'); return { type: i?.type ?? null, step: i?.step ?? null, hasValue: (i?.value ?? '').length>0, focused: document.activeElement===i, inCell: i?.parentElement?.classList.contains('metadata-field-value') ?? false, uiInput: i?.classList.contains('ui-input') ?? false }; })()",
+      "expect": {
+        "type": "datetime-local",
+        "step": "1",
+        "hasValue": true,
+        "focused": true,
+        "inCell": true,
+        "uiInput": true
+      }
+    },
+    {
+      "name": "set-created-value",
+      "eval": "(() => { const i=document.querySelector('.metadata-tab .metadata-date-input'); if(!i) throw new Error('no-input'); i.value='2024-01-02T03:04:05'; i.dispatchEvent(new Event('input',{bubbles:true})); i.focus(); return i.value; })()"
+    },
+    {
+      "name": "press-enter-created",
+      "key": "Enter"
+    },
+    {
+      "name": "created-saved-server",
+      "timeout": 15000,
+      "waitFor": "(async () => { const t=await window.etn.thoughts.get('{{networkId}}','{{thoughtId}}'); const want=new Date(2024,0,2,3,4,5).toISOString(); return t.created_at===want && t.created_at_ms===Date.parse(want); })()"
+    },
+    {
+      "name": "created-ui-after",
+      "timeout": 10000,
+      "waitFor": "(() => { const block=document.querySelector('.metadata-tab .metadata-block'); const values=[...block.querySelectorAll('.metadata-field-value')]; return values[1].textContent==='2024-01-02 03:04:05' && document.querySelector('.metadata-date-input')===null; })()"
+    },
+    {
+      "name": "created-dto",
+      "api": {
+        "name": "created-dto",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/thoughts/{{thoughtId}}",
+        "expression": "data.created_at"
+      }
+    },
+    {
+      "name": "dblclick-updated",
+      "click": {
+        "selector": ".metadata-tab .metadata-grid > .metadata-field:nth-child(4) .metadata-field-value",
+        "count": 2
+      }
+    },
+    {
+      "name": "updated-input-visible",
+      "timeout": 10000,
+      "waitFor": "(() => { const i=document.querySelector('.metadata-tab .metadata-date-input'); return i !== null && i.type==='datetime-local' && i.step==='1'; })()"
+    },
+    {
+      "name": "set-updated-value-blur",
+      "eval": "(() => { const i=document.querySelector('.metadata-tab .metadata-date-input'); if(!i) throw new Error('no-input'); i.value='2024-05-06T07:08:09'; i.dispatchEvent(new Event('input',{bubbles:true})); i.blur(); return 'blurred'; })()"
+    },
+    {
+      "name": "updated-saved-server",
+      "timeout": 15000,
+      "waitFor": "(async () => { const t=await window.etn.thoughts.get('{{networkId}}','{{thoughtId}}'); const want=new Date(2024,4,6,7,8,9).toISOString(); return t.updated_at===want && t.updated_at_ms===Date.parse(want); })()"
+    },
+    {
+      "name": "updated-ui-after",
+      "timeout": 10000,
+      "waitFor": "(() => { const values=[...document.querySelector('.metadata-tab .metadata-block').querySelectorAll('.metadata-field-value')]; return values[3].textContent==='2024-05-06 07:08:09'; })()"
+    },
+    {
+      "name": "updated-dto",
+      "api": {
+        "name": "updated-dto",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/thoughts/{{thoughtId}}",
+        "expression": "data.updated_at"
+      }
+    },
+    {
+      "name": "hist-created",
+      "api": {
+        "name": "hist-created",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/timelapse-history",
+        "expression": "new Date(data.thoughts.find((r)=>r[0]==='{{thoughtId}}')[1]).toISOString()"
+      },
+      "expectFrom": "created-dto"
+    },
+    {
+      "name": "hist-content",
+      "api": {
+        "name": "hist-content",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/timelapse-history",
+        "expression": "new Date(data.thoughts.find((r)=>r[0]==='{{thoughtId}}')[2]).toISOString()"
+      },
+      "expectFrom": "updated-dto"
+    },
+    {
+      "name": "hist-actuality",
+      "api": {
+        "name": "hist-actuality",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/timelapse-history",
+        "expression": "new Date(data.thoughts.find((r)=>r[0]==='{{thoughtId}}')[3]).toISOString()"
+      },
+      "expectFrom": "updated-dto"
+    },
+    {
+      "name": "capture-notices",
+      "eval": "(() => { window.__m24b.notices=document.querySelectorAll('.notice-stack .notice').length; return window.__m24b.notices; })()"
+    },
+    {
+      "name": "dblclick-updated-again",
+      "click": {
+        "selector": ".metadata-tab .metadata-grid > .metadata-field:nth-child(4) .metadata-field-value",
+        "count": 2
+      }
+    },
+    {
+      "name": "updated-input-visible-2",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.metadata-tab .metadata-date-input') !== null"
+    },
+    {
+      "name": "set-earlier-value",
+      "eval": "(() => { const i=document.querySelector('.metadata-tab .metadata-date-input'); if(!i) throw new Error('no-input'); i.value='2024-01-01T00:00:00'; i.dispatchEvent(new Event('input',{bubbles:true})); i.focus(); return i.value; })()"
+    },
+    {
+      "name": "press-enter-earlier",
+      "key": "Enter"
+    },
+    {
+      "name": "earlier-rejected",
+      "timeout": 10000,
+      "waitFor": "(() => { const i=document.querySelector('.metadata-tab .metadata-date-input'); const n=document.querySelectorAll('.notice-stack .notice').length; return i !== null && n > window.__m24b.notices; })()"
+    },
+    {
+      "name": "earlier-ui-state",
+      "probe": "(() => { const i=document.querySelector('.metadata-tab .metadata-date-input'); const notices=[...document.querySelectorAll('.notice-stack .notice')]; const last=notices[notices.length-1]; return { inputOpen: i !== null, inputValue: i?.value ?? null, hasNoticeText: (last?.textContent ?? '').trim().length > 0 }; })()",
+      "expect": {
+        "inputOpen": true,
+        "inputValue": "2024-01-01T00:00",
+        "hasNoticeText": true
+      }
+    },
+    {
+      "name": "earlier-server-unchanged",
+      "probe": "(async () => { const t=await window.etn.thoughts.get('{{networkId}}','{{thoughtId}}'); return t.updated_at; })()",
+      "expectFrom": "updated-dto"
+    },
+    {
+      "name": "cancel-earlier",
+      "key": "Escape"
+    },
+    {
+      "name": "earlier-input-closed",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.metadata-tab .metadata-date-input') === null"
+    },
+    {
+      "name": "capture-notices-2",
+      "eval": "(() => { window.__m24b.notices=document.querySelectorAll('.notice-stack .notice').length; return window.__m24b.notices; })()"
+    },
+    {
+      "name": "dblclick-created-again",
+      "click": {
+        "selector": ".metadata-tab .metadata-grid > .metadata-field:nth-child(2) .metadata-field-value",
+        "count": 2
+      }
+    },
+    {
+      "name": "created-input-visible-2",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.metadata-tab .metadata-date-input') !== null"
+    },
+    {
+      "name": "set-future-value",
+      "eval": "(() => { const i=document.querySelector('.metadata-tab .metadata-date-input'); if(!i) throw new Error('no-input'); i.value='2999-01-01T00:00:00'; i.dispatchEvent(new Event('input',{bubbles:true})); i.focus(); return i.value; })()"
+    },
+    {
+      "name": "press-enter-future",
+      "key": "Enter"
+    },
+    {
+      "name": "future-rejected",
+      "timeout": 10000,
+      "waitFor": "(() => { const i=document.querySelector('.metadata-tab .metadata-date-input'); const n=document.querySelectorAll('.notice-stack .notice').length; return i !== null && n > window.__m24b.notices; })()"
+    },
+    {
+      "name": "future-ui-state",
+      "probe": "(() => { const i=document.querySelector('.metadata-tab .metadata-date-input'); const notices=[...document.querySelectorAll('.notice-stack .notice')]; const last=notices[notices.length-1]; return { inputOpen: i !== null, hasNoticeText: (last?.textContent ?? '').trim().length > 0 }; })()",
+      "expect": {
+        "inputOpen": true,
+        "hasNoticeText": true
+      }
+    },
+    {
+      "name": "future-server-unchanged",
+      "probe": "(async () => { const t=await window.etn.thoughts.get('{{networkId}}','{{thoughtId}}'); return t.created_at; })()",
+      "expectFrom": "created-dto"
+    },
+    {
+      "name": "cancel-future",
+      "key": "Escape"
+    },
+    {
+      "name": "future-input-closed",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.metadata-tab .metadata-date-input') === null"
+    },
+    {
+      "name": "external-created-patch",
+      "api": {
+        "name": "external-created-patch",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/thoughts/{{thoughtId}}",
+        "body": {
+          "created_at": "2025-03-04T05:06:07.000Z"
+        },
+        "expression": "data.created_at"
+      },
+      "expect": "2025-03-04T05:06:07.000Z"
+    },
+    {
+      "name": "live-created-ui",
+      "timeout": 15000,
+      "waitFor": "(() => { const values=[...document.querySelector('.metadata-tab .metadata-block').querySelectorAll('.metadata-field-value')]; const d=new Date('2025-03-04T05:06:07.000Z'); const p=(n)=>n<10?'0'+n:String(n); const want=`${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; return values[1].textContent===want; })()"
+    },
+    {
+      "name": "external-updated-patch",
+      "api": {
+        "name": "external-updated-patch",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/thoughts/{{thoughtId}}",
+        "body": {
+          "updated_at": "2025-04-05T06:07:08.000Z"
+        },
+        "expression": "data.updated_at"
+      },
+      "expect": "2025-04-05T06:07:08.000Z"
+    },
+    {
+      "name": "live-updated-ui",
+      "timeout": 15000,
+      "waitFor": "(() => { const values=[...document.querySelector('.metadata-tab .metadata-block').querySelectorAll('.metadata-field-value')]; const d=new Date('2025-04-05T06:07:08.000Z'); const p=(n)=>n<10?'0'+n:String(n); const want=`${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; return values[3].textContent===want; })()"
+    },
+    {
+      "name": "open-search",
+      "probe": "(() => { const i=document.querySelector('.search-input'); if(!i) return 'no-input'; i.focus(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "search-panel-open",
+      "timeout": 15000,
+      "waitFor": "(() => { const p=document.querySelector('.search-panel'); return p !== null && !p.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "search-query",
+      "probe": "(() => { const i=document.querySelector('.search-input'); if(!i) return 'no-input'; i.value='Marker24b'; i.dispatchEvent(new Event('input',{bubbles:true})); return i.value; })()",
+      "expect": "Marker24b"
+    },
+    {
+      "name": "search-link-hit-visible",
+      "timeout": 25000,
+      "waitFor": "document.querySelector('.search-results .search-hit[data-key^=\"link:\"]') !== null"
+    },
+    {
+      "name": "click-link-hit",
+      "probe": "(() => { const r=document.querySelector('.search-results .search-hit[data-key^=\"link:\"]'); if(!r) return 'no-row'; window.__linkId = r.dataset.key.replace(/^link:/,''); r.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "link-editor-visible",
+      "timeout": 25000,
+      "waitFor": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); return p !== null && p.querySelector('.editor-header-row') !== null && p.querySelector('.editor-title-input') === null; })()"
+    },
+    {
+      "name": "open-metadata-tab-link",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const tabs=[...p.querySelectorAll('.editor-tab')]; if(tabs.length!==3) return 'tabs:'+tabs.length; const t=tabs[2]; if(!t) return 'no-tab'; t.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "link-metadata-visible",
+      "timeout": 15000,
+      "waitFor": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const tabs=[...p.querySelectorAll('.editor-tab')]; return tabs.findIndex((tab)=>tab.classList.contains('active'))===2 && p.querySelector('.metadata-tab .metadata-block') !== null && p.querySelectorAll('.metadata-tab .metadata-field-value').length===4; })()"
+    },
+    {
+      "name": "link-initial-cells",
+      "probe": "(() => { const values=[...document.querySelector('.metadata-tab .metadata-block').querySelectorAll('.metadata-field-value')]; const shape=/^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$/; return { editable: values.map((v)=>v.classList.contains('metadata-field-value--editable')), createdShape: shape.test(values[1].textContent), updatedShape: shape.test(values[3].textContent) }; })()",
+      "expect": {
+        "editable": [
+          false,
+          true,
+          false,
+          true
+        ],
+        "createdShape": true,
+        "updatedShape": true
+      }
+    },
+    {
+      "name": "dblclick-link-created",
+      "click": {
+        "selector": ".metadata-tab .metadata-grid > .metadata-field:nth-child(2) .metadata-field-value",
+        "count": 2
+      }
+    },
+    {
+      "name": "link-created-input-visible",
+      "timeout": 10000,
+      "waitFor": "(() => { const i=document.querySelector('.metadata-tab .metadata-date-input'); return i !== null && i.type==='datetime-local' && i.step==='1'; })()"
+    },
+    {
+      "name": "set-link-created-value",
+      "eval": "(() => { const i=document.querySelector('.metadata-tab .metadata-date-input'); if(!i) throw new Error('no-input'); i.value='2025-01-02T03:04:05'; i.dispatchEvent(new Event('input',{bubbles:true})); i.focus(); return i.value; })()"
+    },
+    {
+      "name": "press-enter-link-created",
+      "key": "Enter"
+    },
+    {
+      "name": "link-created-saved-server",
+      "timeout": 15000,
+      "waitFor": "(async () => { const l=await window.etn.links.get('{{networkId}}', window.__linkId); const want=new Date(2025,0,2,3,4,5).toISOString(); return l.created_at===want && l.created_at_ms===Date.parse(want); })()"
+    },
+    {
+      "name": "link-created-ui-after",
+      "timeout": 10000,
+      "waitFor": "(() => { const values=[...document.querySelector('.metadata-tab .metadata-block').querySelectorAll('.metadata-field-value')]; return values[1].textContent==='2025-01-02 03:04:05' && document.querySelector('.metadata-date-input')===null; })()"
+    },
+    {
+      "name": "dblclick-link-updated",
+      "click": {
+        "selector": ".metadata-tab .metadata-grid > .metadata-field:nth-child(4) .metadata-field-value",
+        "count": 2
+      }
+    },
+    {
+      "name": "link-updated-input-visible",
+      "timeout": 10000,
+      "waitFor": "(() => { const i=document.querySelector('.metadata-tab .metadata-date-input'); return i !== null && i.type==='datetime-local' && i.step==='1'; })()"
+    },
+    {
+      "name": "set-link-updated-value",
+      "eval": "(() => { const i=document.querySelector('.metadata-tab .metadata-date-input'); if(!i) throw new Error('no-input'); i.value='2025-06-07T08:09:10'; i.dispatchEvent(new Event('input',{bubbles:true})); i.focus(); return i.value; })()"
+    },
+    {
+      "name": "press-enter-link-updated",
+      "key": "Enter"
+    },
+    {
+      "name": "link-updated-saved-server",
+      "timeout": 15000,
+      "waitFor": "(async () => { const l=await window.etn.links.get('{{networkId}}', window.__linkId); const want=new Date(2025,5,7,8,9,10).toISOString(); return l.updated_at===want && l.updated_at_ms===Date.parse(want); })()"
+    },
+    {
+      "name": "link-updated-ui-after",
+      "timeout": 10000,
+      "waitFor": "(() => { const values=[...document.querySelector('.metadata-tab .metadata-block').querySelectorAll('.metadata-field-value')]; return values[3].textContent==='2025-06-07 08:09:10' && document.querySelector('.metadata-date-input')===null; })()"
+    }
+  ]
+}

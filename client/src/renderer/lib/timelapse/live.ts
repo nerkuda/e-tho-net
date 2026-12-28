@@ -245,12 +245,34 @@ export function applyTimelapseLiveEvent(
         changes.title !== undefined ||
         changes.type_id !== undefined ||
         changes.synonyms !== undefined;
-      const resync = changes.parent_id !== undefined;
+      // Ручная правка дат (волна 24б, ошибка a1b2ea26): ISO-дата в `changes`
+      // перекрывает обычные правила — `created_at` двигает рождение мысли,
+      // `updated_at` ставит обе даты истории выбранному значению (сервер
+      // пишет их в тех же полях). Состав истории зависит от дат → ресинк.
+      const manualCreated = changes.created_at !== undefined;
+      const manualUpdated = changes.updated_at !== undefined;
+      const manualUpdatedMs =
+        manualUpdated && typeof changes.updated_at === 'string'
+          ? isoMs(changes.updated_at, atMs)
+          : atMs;
+      const resync = changes.parent_id !== undefined || manualCreated || manualUpdated;
+      const nextCreated = manualCreated
+        ? isoMs(typeof changes.created_at === 'string' ? changes.created_at : null, old[1])
+        : old[1];
       const nextActive = changes.active ?? old[4];
       const nextMarked = changes.marked_for_deletion ?? old[5];
-      const nextContent = contentChanged ? atMs : old[2];
-      const nextActuality = activeChanged || trashChanged ? atMs : old[3];
+      const nextContent = manualUpdated
+        ? manualUpdatedMs
+        : contentChanged
+          ? atMs
+          : old[2];
+      const nextActuality = manualUpdated
+        ? manualUpdatedMs
+        : activeChanged || trashChanged
+          ? atMs
+          : old[3];
       const rowChanged =
+        nextCreated !== old[1] ||
         nextContent !== old[2] ||
         nextActuality !== old[3] ||
         nextActive !== old[4] ||
@@ -267,7 +289,7 @@ export function applyTimelapseLiveEvent(
       if (rowChanged) {
         const row: TimelapseThoughtRow = [
           old[0],
-          old[1],
+          nextCreated,
           nextContent,
           nextActuality,
           nextActive,
@@ -330,12 +352,27 @@ export function applyTimelapseLiveEvent(
       const trashChanged =
         changes.marked_for_deletion !== undefined &&
         changes.marked_for_deletion !== old[6];
+      // Ручная правка дат связи (волна 24б, ошибка a1b2ea26): `created_at`
+      // двигает рождение связи, `updated_at` ставит `actuality_changed_at`
+      // выбранному значению — состав истории зависит от дат → ресинк.
+      const manualCreated = changes.created_at !== undefined;
+      const manualUpdated = changes.updated_at !== undefined;
+      const manualUpdatedMs =
+        manualUpdated && typeof changes.updated_at === 'string'
+          ? isoMs(changes.updated_at, atMs)
+          : atMs;
       const row: TimelapseLinkRow = [
         old[0],
         old[1],
         old[2],
-        old[3],
-        activeChanged || trashChanged ? atMs : old[4],
+        manualCreated
+          ? isoMs(typeof changes.created_at === 'string' ? changes.created_at : null, old[3])
+          : old[3],
+        manualUpdated
+          ? manualUpdatedMs
+          : activeChanged || trashChanged
+            ? atMs
+            : old[4],
         changes.active ?? old[5],
         changes.marked_for_deletion ?? old[6],
         changes.type_id !== undefined ? changes.type_id : old[7],
@@ -348,7 +385,11 @@ export function applyTimelapseLiveEvent(
       return {
         history: { ...history, links },
         changed: true,
-        resync: changes.source_id !== undefined || changes.target_id !== undefined,
+        resync:
+          changes.source_id !== undefined ||
+          changes.target_id !== undefined ||
+          manualCreated ||
+          manualUpdated,
         rangeAffected: false,
       };
     }

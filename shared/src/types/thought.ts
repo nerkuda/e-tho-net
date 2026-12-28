@@ -177,6 +177,20 @@ export interface ThoughtUpdateInput {
    * дата сервера.
    */
   edit_date?: string;
+  /**
+   * Ручная дата создания (волна 24б, ошибка a1b2ea26, требование 233d7c63):
+   * переопределяет `created_at`/`created_at_ms`; формат — полный ISO-инстанс
+   * с явным поясом или голая дата `YYYY-MM-DD`; не в будущем. Явная ручная
+   * дата перекрывает автоподстановку `edit_date`.
+   */
+  created_at?: string;
+  /**
+   * Ручная дата изменения (волна 24б, ошибка a1b2ea26, требование 233d7c63):
+   * `updated_at`/`updated_at_ms` и даты истории (`content_changed_at`,
+   * `actuality_changed_at`) = выбранному значению; не в будущем и не раньше
+   * даты создания. Следующая обычная правка снова ставит `updated_at = now`.
+   */
+  updated_at?: string;
 }
 
 /** Operators accepted by `POST /thoughts/batch` (03-server-api.md §6.6). */

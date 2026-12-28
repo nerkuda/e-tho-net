@@ -1622,6 +1622,10 @@ const UI_KEYMAP_ACTIONS: ReadonlyArray<readonly [string, string, readonly string
     ['attachment.rename.cancel', 'attachments', ['Escape']],
     ['chronoTitle.enter', 'chrono-title', modifierChordVariants('Enter')],
     ['chronoTitle.cancel', 'chrono-title', ['Escape']],
+    // Правка даты метаданных (волна 24б, ошибка a1b2ea26): поле
+    // `datetime-local` в блоке «Метаданные» — Enter сохраняет, Escape отменяет.
+    ['metadata.date.save', 'metadata-date', modifierChordVariants('Enter')],
+    ['metadata.date.cancel', 'metadata-date', ['Escape']],
     ['comment.searchNext', 'comment-search', ['Enter']],
     ['comment.searchPrevious', 'comment-search', ['Shift+Enter']],
     ['comment.searchClose', 'comment-search', ['Escape']],

@@ -20,7 +20,12 @@
  * подписан, поэтому поведение UI не меняется.
  */
 
-import type { AnyRealtimeEvent, RealtimeEvent, RealtimeEventType } from '@etn/shared';
+import {
+  dateChangeStamps,
+  type AnyRealtimeEvent,
+  type RealtimeEvent,
+  type RealtimeEventType,
+} from '@etn/shared';
 
 import { getEntity, patchEntity, putEntity, removeEntity, type EntityKind } from './entities.js';
 import { queryKeys } from './query-keys.js';
@@ -105,8 +110,14 @@ function patch(
   extra?: Record<string, unknown>,
 ): string[] {
   const base = asPatch(changes);
+  // Ручная правка дат (волна 24б, ошибка a1b2ea26): событие несёт ISO
+  // `created_at`/`updated_at` — достраиваем миллисекундные штампы до мержа,
+  // чтобы кэш и снимок открытого редактора не держали старые `*_ms`.
+  const stamps = dateChangeStamps(base);
   const merged =
-    extra === undefined || Object.keys(extra).length === 0 ? base : { ...base, ...extra };
+    extra === undefined || Object.keys(extra).length === 0
+      ? { ...stamps, ...base }
+      : { ...stamps, ...base, ...extra };
   const record = patchEntity(kind, id, merged, { seq: evt.seq, version });
   syncProjection(kind, id, record?.entity);
   return [`${kind}:${id}`];
@@ -307,11 +318,15 @@ export function thoughtUpdateKeys(id: string, changes: Record<string, unknown>):
   ];
   // Состав активного отбора холста (блокер G3): смена типа/актуальности/
   // пометки на удаление может ВВЕСТИ мысль в отбор — холст переисполняет
-  // `views.run` независимо от видимости старого результата.
+  // `views.run` независимо от видимости старого результата. Ручная правка
+  // дат (волна 24б, ошибка a1b2ea26) меняет `created_at`/`updated_at` —
+  // отбор по датам переисполняется так же.
   if (
     changes['type_id'] !== undefined ||
     changes['active'] !== undefined ||
-    changes['marked_for_deletion'] !== undefined
+    changes['marked_for_deletion'] !== undefined ||
+    changes['created_at'] !== undefined ||
+    changes['updated_at'] !== undefined
   ) {
     keys.push(queryKeys.viewComposition());
   }

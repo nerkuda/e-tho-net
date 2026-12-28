@@ -42,10 +42,12 @@ import {
 
 import {
   activeEditDate,
+  assertMetadataDatesOrder,
   creationHistoryMoment,
   editHistoryMoment,
   ownerHistoryMoment,
   resolveEditDate,
+  resolveMetadataDates,
   withEditDate,
 } from './history-date.js';
 
@@ -1166,6 +1168,10 @@ export function updateThought(
     deletedAttachments?: DeletedAttachmentSnapshot[];
   },
 ): Thought {
+  // Ручные даты метаданных (волна 24б, ошибка a1b2ea26, требование 233d7c63):
+  // формат и запрет будущего проверяются сразу, порядок — по текущей/новой
+  // дате создания внутри транзакции.
+  const metadataDates = resolveMetadataDates(changes);
   const write = (): Thought => ndb.transaction(() => {
     // Object-lock enforcement (task 2031df5e, requirement f8d55c19): чужой
     // захват мысли запрещает её изменение — 409 LOCKED. Чтение не блокируется,
@@ -1187,6 +1193,8 @@ export function updateThought(
         id,
       });
     }
+    assertMetadataDatesOrder(metadataDates, current.created_at);
+    const effectiveCreatedAt = metadataDates.createdAt ?? current.created_at;
 
     const sets: string[] = [];
     const args: unknown[] = [];
@@ -1333,18 +1341,40 @@ export function updateThought(
 
     const nowMs = Date.now();
     const now = new Date(nowMs).toISOString();
-    const hist = editHistoryMoment(ndb, current.created_at, { nowMs, now });
-    if (visualChanged && activeEditDate(ndb) !== undefined) contentChanged = true;
-    if (contentChanged) {
-      sets.push('content_changed_at = ?');
-      args.push(hist.now);
+    const hist = editHistoryMoment(ndb, effectiveCreatedAt, { nowMs, now });
+    if (metadataDates.createdAt !== undefined) {
+      // Ручная «Дата создания» → created_at/created_at_ms (волна 24б).
+      sets.push('created_at = ?', 'created_at_ms = ?');
+      args.push(metadataDates.createdAt, Date.parse(metadataDates.createdAt));
     }
-    if (actualityChanged) {
-      sets.push('actuality_changed_at = ?');
-      args.push(hist.now);
+    if (visualChanged && activeEditDate(ndb) !== undefined) contentChanged = true;
+    if (metadataDates.updatedAt !== undefined) {
+      // Ручная «Дата изменения» перекрывает автоподстановку edit_date и
+      // объявляет «содержимое и актуальность изменились тогда» — таймлапс
+      // переезжает (ревизия 27.12.2026 ADR b1a6fe13).
+      sets.push('content_changed_at = ?', 'actuality_changed_at = ?');
+      args.push(metadataDates.updatedAt, metadataDates.updatedAt);
+    } else {
+      if (contentChanged) {
+        sets.push('content_changed_at = ?');
+        args.push(hist.now);
+      }
+      if (actualityChanged) {
+        sets.push('actuality_changed_at = ?');
+        args.push(hist.now);
+      }
     }
     sets.push('version = ?', 'updated_at = ?', 'updated_by = ?', 'updated_at_ms = ?');
-    args.push(current.version + 1, now, actorUserId, nowMs);
+    if (metadataDates.updatedAt !== undefined) {
+      args.push(
+        current.version + 1,
+        metadataDates.updatedAt,
+        actorUserId,
+        Date.parse(metadataDates.updatedAt),
+      );
+    } else {
+      args.push(current.version + 1, now, actorUserId, nowMs);
+    }
 
     // S4 (13-layers.md §5.1): the first edit in a working layer materialises a
     // shadow copy of the resolved row; the UPDATE then targets the row of the
