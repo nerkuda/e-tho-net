@@ -42,8 +42,11 @@ function wait(ms: number): Promise<void> {
 /**
  * Resolves once `cond()` turns true, polling every 15 ms (deadline `ms`).
  * Used instead of fixed sleeps where a watchdog/reconnect races with asserts.
+ * The deadline only turns a hung client into a readable failure; it is NOT a
+ * timing budget (under full-suite CPU load a reconnect attempt can lag well
+ * past a second, so the ceiling is generous like `waitForReconnectDetail`).
  */
-async function until(cond: () => boolean, ms = 1_500): Promise<void> {
+async function until(cond: () => boolean, ms = 10_000): Promise<void> {
   const deadline = Date.now() + ms;
   while (!cond()) {
     if (Date.now() > deadline) {
@@ -314,7 +317,7 @@ describe('RealtimeClient — events & last_seq', () => {
       data: { thought: { id: 't1' } },
     };
     ws.send(JSON.stringify(evt));
-    await wait(30);
+    await until(() => events.length >= 1);
 
     assert.equal(events.length, 1);
     assert.deepEqual(events[0], evt);
@@ -339,11 +342,11 @@ describe('RealtimeClient — events & last_seq', () => {
     client.connect();
     const ws = await conn;
     // Let the client send its resume first so the only remaining frame is the pong.
-    await wait(20);
+    await waitForResume(ws);
     ws.messages.length = 0;
 
     ws.send(JSON.stringify({ type: 'ping' }));
-    await wait(30);
+    await until(() => ws.messages.some((m) => m.includes('"type":"pong"')));
 
     const replies = ws.messages.map((m) => JSON.parse(m) as { type: string });
     assert.ok(
@@ -367,7 +370,7 @@ describe('RealtimeClient — events & last_seq', () => {
     const ws = await conn;
 
     ws.send(JSON.stringify({ type: 'resume.stale', last_seq: 9001 }));
-    await wait(30);
+    await until(() => staleSeq === 9001);
 
     assert.equal(staleSeq, 9001);
     assert.equal(client.getLastSeq('net1'), 9001);
@@ -390,9 +393,10 @@ describe('RealtimeClient — close codes & reconnect', () => {
     const conn = nextConnection(server);
     client.connect();
     await conn;
+    await until(() => client.getStatus() === 'connected');
 
     sockets[0]!.close(4401, 'nope');
-    await wait(50);
+    await until(() => client.getStatus() === 'offline' && events.includes('unauthorized'));
 
     assert.ok(events.includes('unauthorized'));
     assert.ok(events.includes('status:offline'));
@@ -413,9 +417,10 @@ describe('RealtimeClient — close codes & reconnect', () => {
     const conn = nextConnection(server);
     client.connect();
     await conn;
+    await until(() => client.getStatus() === 'connected');
 
     sockets[0]!.close(4404, 'gone');
-    await wait(50);
+    await until(() => notFound && client.getStatus() === 'offline');
 
     assert.equal(notFound, true);
     assert.equal(sockets.length, 1);
@@ -446,7 +451,9 @@ describe('RealtimeClient — close codes & reconnect', () => {
 
     // Force a non-terminal close. Client must reconnect and resend resume(33).
     connections[0]!.close(1001, 'server restart');
-    await until(() => connections.length >= 2);
+    // Ждём не только факт второго соединения, но и кадр `resume` на нём:
+    // между accept и приходом первого кадра под нагрузкой есть зазор.
+    await until(() => connections.length >= 2 && resumes.includes(33));
 
     assert.ok(resumes.includes(33), `expected resume with last_seq=33, got ${resumes.join(',')}`);
     assert.ok(
@@ -462,7 +469,10 @@ describe('RealtimeClient — receive-idle watchdog & forceReconnect (defect 7f4c
     const { server, url, close } = await startServer();
     teardowns.push(close);
     const db = makeFakeDb({ last_seq: JSON.stringify({ net1: 12 }) });
-    const client = makeClient(url, db, 'net1', { idleTimeoutMs: 120 });
+    // Запас idleTimeoutMs нужен не самой проверке (watchdog обязан сработать на
+    // тишину), а окну наблюдения после connect: статус connected и «соединение
+    // ещё одно» нельзя проверять гонкой с таймером watchdog под нагрузкой.
+    const client = makeClient(url, db, 'net1', { idleTimeoutMs: 1_000 });
 
     const statuses: string[] = [];
     client.onTyped('status', (s) => statuses.push(s));
@@ -491,7 +501,7 @@ describe('RealtimeClient — receive-idle watchdog & forceReconnect (defect 7f4c
     });
     client.connect();
     await conn1;
-    await wait(20);
+    await until(() => client.getStatus() === 'connected');
     assert.equal(connections.length, 1);
     assert.equal(client.getStatus(), 'connected');
 
@@ -508,7 +518,7 @@ describe('RealtimeClient — receive-idle watchdog & forceReconnect (defect 7f4c
     // A fresh resume with the persisted last_seq was sent on the new socket,
     // and the replayed event went through: emitted and last_seq advanced.
     const ws2 = await conn2;
-    await until(() => ws2.messages.some((m) => m.includes('"resume"')));
+    await waitForResume(ws2);
     await until(() => events.length >= 1);
     assert.equal(client.getLastSeq('net1'), 13);
     client.disconnect();
@@ -518,16 +528,16 @@ describe('RealtimeClient — receive-idle watchdog & forceReconnect (defect 7f4c
     const { server, url, close } = await startServer();
     teardowns.push(close);
     const db = makeFakeDb({});
-    // `random: () => 0` → zero backoff so the reconnect after the silent phase
-    // is instant; deterministic timing prevents this assertion from racing with
-    // the event-loop under full-suite load.
-    const client = makeClient(url, db, 'net1', { idleTimeoutMs: 100, random: () => 0 });
+    // `random: () => 0` → zero jitter; запас idleTimeoutMs перекрывает редкие
+    // заминки цикла событий под полной прогонкой (кадр должен приходить чаще
+    // порога, а не «впритык»).
+    const client = makeClient(url, db, 'net1', { idleTimeoutMs: 1_500, random: () => 0 });
 
     const connections = trackSockets(server);
     const conn = nextConnection(server);
     client.connect();
     const ws = await conn;
-    await wait(15);
+    await until(() => client.getStatus() === 'connected');
 
     // Any frame resets the watchdog — the app-level ping is answered with pong.
     let ticks = 0;
@@ -541,7 +551,7 @@ describe('RealtimeClient — receive-idle watchdog & forceReconnect (defect 7f4c
     // mis-count as "frames didn't flow" even though liveness is fine. The
     // watchdog assertion below is the real correctness check — it fires iff a
     // gap between frames exceeded `idleTimeoutMs`.
-    await until(() => ticks >= 6, 1_000);
+    await until(() => ticks >= 6);
     clearInterval(iv);
     assert.ok(ticks >= 6, `expected frames to flow, saw ${ticks}`);
     assert.equal(connections.length, 1); // watchdog never fired
@@ -562,12 +572,15 @@ describe('RealtimeClient — receive-idle watchdog & forceReconnect (defect 7f4c
     const conn2 = nextConnection(server);
     client.connect();
     await conn1;
-    await wait(15);
+    await until(() => client.getStatus() === 'connected');
     assert.equal(connections.length, 1);
 
     client.forceReconnect(); // e.g. powerMonitor 'resume'
     const ws2 = await conn2;
-    await wait(20);
+    // Ждём и кадр `resume` (он уходит после `open`), и статус connected:
+    // фикс. пауза после accept под нагрузкой видела ещё `reconnecting`.
+    await waitForResume(ws2);
+    await until(() => client.getStatus() === 'connected');
 
     assert.equal(connections.length, 2);
     assert.equal(client.getStatus(), 'connected');
@@ -589,7 +602,7 @@ describe('RealtimeClient — receive-idle watchdog & forceReconnect (defect 7f4c
     const conn1 = nextConnection(server);
     client.connect();
     await conn1;
-    await wait(10);
+    await until(() => client.getStatus() === 'connected');
     client.disconnect(); // e.g. the last tab of the network closed
     await wait(50);
 
@@ -610,9 +623,11 @@ describe('RealtimeClient — receive-idle watchdog & forceReconnect (defect 7f4c
     const conn1 = nextConnection(server);
     client.connect();
     const ws1 = await conn1;
-    await wait(10);
+    await until(() => client.getStatus() === 'connected');
     ws1.close(4401, 'membership lost');
-    await wait(50);
+    // Дожидаемся терминального offline до forceReconnect: иначе под нагрузкой
+    // close-кадр ещё в пути и forceReconnect успевает законно переподключиться.
+    await until(() => client.getStatus() === 'offline');
 
     client.forceReconnect();
     await wait(80);
@@ -638,8 +653,12 @@ describe('RealtimeClient — liveness probe & suspect (defect de34b35b)', () => 
     teardowns.push(close);
     const db = makeFakeDb({});
     const client = makeClient(url, db, 'net1', {
-      silenceThresholdMs: 60,
-      probeDeadlineMs: 400,
+      // Порог тишины и дедлайн пробы — с запасом на заминки цикла событий под
+      // полной прогонкой: между подключением и проверкой «пинга ещё нет», а
+      // также между первым пингом и проверкой «он ровно один» не должно быть
+      // гонки с таймерами клиента.
+      silenceThresholdMs: 1_000,
+      probeDeadlineMs: 3_000,
       idleTimeoutMs: 5_000,
       random: () => 0,
     });
@@ -655,7 +674,7 @@ describe('RealtimeClient — liveness probe & suspect (defect de34b35b)', () => 
     // No ping before the threshold.
     assert.equal(ws.messages.filter((m) => m.includes('"type":"ping"')).length, 0);
 
-    await until(() => ws.messages.some((m) => m.includes('"type":"ping"')), 2_000);
+    await until(() => ws.messages.some((m) => m.includes('"type":"ping"')));
     assert.equal(client.getStatus(), 'suspect');
     assert.ok(statuses.includes('suspect'), statuses.join(','));
 
@@ -690,9 +709,9 @@ describe('RealtimeClient — liveness probe & suspect (defect de34b35b)', () => 
     client.connect();
     await conn1;
 
-    await until(() => connections.length >= 2, 3_000);
+    await until(() => connections.length >= 2);
     const ws2 = await conn2;
-    await until(() => ws2.messages.some((m) => m.includes('"resume"')), 2_000);
+    await waitForResume(ws2);
     const resumes = ws2.messages.map((m) => JSON.parse(m) as { type: string; last_seq?: number });
     assert.ok(resumes.some((m) => m.type === 'resume' && m.last_seq === 77));
     assert.ok(statuses.includes('suspect'), statuses.join(','));
@@ -726,7 +745,7 @@ describe('RealtimeClient — liveness probe & suspect (defect de34b35b)', () => 
     client.onTyped('error', (e) => errors.push(e));
 
     client.connect();
-    await until(() => errors.length > 0, 3_000);
+    await until(() => errors.length > 0);
     assert.match(errors[0]!.message, /handshake|timeout|closed/i);
     client.disconnect();
   });
@@ -783,7 +802,9 @@ describe('RealtimeClient — liveness probe & suspect (defect de34b35b)', () => 
     await waitForResume(ws);
 
     ws.close(1001, 'pong timeout');
-    await until(() => client.getStatus() === 'reconnecting', 2_000);
+    // Переход `reconnecting` транзитный (сразу за ним идёт реконнект): ждём
+    // запись в журнале переходов, а не текущее состояние опросом.
+    await until(() => transitions.some(([s]) => s === 'reconnecting'));
     assert.equal(client.getStatusDetail(), null);
     assert.ok(transitions.every(([, d]) => d !== 'server-restart'));
     client.disconnect();
@@ -814,7 +835,7 @@ describe('RealtimeClient — liveness probe & suspect (defect de34b35b)', () => 
     client.connect();
     const ws = await conn;
     await waitForResume(ws);
-    await until(() => scheduled.length > 0, 2_000); // silence + idle watchdog
+    await until(() => scheduled.length > 0); // silence + idle watchdog
 
     client.disconnect();
     assert.equal(client.getStatus(), 'idle');
@@ -833,8 +854,9 @@ describe('RealtimeClient — liveness probe & suspect (defect de34b35b)', () => 
     client.connect();
     const ws = await conn;
     await waitForResume(ws);
+    await until(() => client.getStatus() === 'connected');
     ws.close(4401, 'membership lost');
-    await until(() => client.getStatus() === 'offline', 2_000);
+    await until(() => client.getStatus() === 'offline');
 
     client.probeLiveness('action');
     assert.equal(client.getStatus(), 'offline');
@@ -864,7 +886,7 @@ describe('RealtimeClient — liveness probe & suspect (defect de34b35b)', () => 
     });
 
     client.connect();
-    await until(() => pending.length > 0, 3_000);
+    await until(() => pending.length > 0);
     const first = pending.shift()!;
     assert.ok(first.ms >= 500 && first.ms <= 1_000, `fast delay ${first.ms}`);
 
@@ -872,29 +894,29 @@ describe('RealtimeClient — liveness probe & suspect (defect de34b35b)', () => 
     // random()=0) and doubles up to 15 s.
     clock = 10_000;
     first.fn();
-    await until(() => pending.length > 0, 3_000);
+    await until(() => pending.length > 0);
     const second = pending.shift()!;
     assert.equal(second.ms, 1_000, `ladder step 1: ${second.ms}`);
 
     second.fn();
-    await until(() => pending.length > 0, 3_000);
+    await until(() => pending.length > 0);
     const third = pending.shift()!;
     assert.equal(third.ms, 2_000, `ladder step 2: ${third.ms}`);
 
     third.fn();
-    await until(() => pending.length > 0, 3_000);
+    await until(() => pending.length > 0);
     const fourth = pending.shift()!;
     assert.equal(fourth.ms, 4_000, `ladder step 3: ${fourth.ms}`);
 
     fourth.fn();
-    await until(() => pending.length > 0, 3_000);
+    await until(() => pending.length > 0);
     const fifth = pending.shift()!;
     assert.equal(fifth.ms, 7_500, `ladder step 4: ${fifth.ms}`);
 
     // Past 60 s the status turns red, but attempts keep going (no cap).
     clock = 61_000;
     fifth.fn();
-    await until(() => pending.length > 0, 3_000);
+    await until(() => pending.length > 0);
     assert.equal(client.getStatus(), 'offline');
     assert.equal(pending.length, 1, 'попытки продолжаются после offline');
     client.disconnect();
