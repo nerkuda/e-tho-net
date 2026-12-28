@@ -69,8 +69,17 @@ function dateFieldContractViolations(sourceText: string): string[] {
   if (!/DATE_FIELD_SEGMENT_NAMES\s*=\s*\['year',\s*'month',\s*'day'\]\s*as const/.test(code)) {
     violations.push('порядок сегментов маски обязан быть year → month → day (yyyy-MM-dd)');
   }
-  if (!code.includes('date-field-segment--active')) {
-    violations.push('активный сегмент маски обязан иметь класс date-field-segment--active');
+  if (!/DATE_FIELD_SEGMENT_ACTIVE_CLASS\s*=\s*'date-field-segment--active'/.test(code)) {
+    violations.push('константа активного сегмента обязана быть date-field-segment--active');
+  }
+  if (
+    !/segment\.classList\.toggle\(\s*DATE_FIELD_SEGMENT_EMPTY_CLASS\s*,\s*digits\s*===\s*''\s*\);\s*segment\.classList\.toggle\(\s*DATE_FIELD_SEGMENT_ACTIVE_CLASS\s*,\s*index\s*===\s*active\s*\)/.test(
+      code,
+    )
+  ) {
+    violations.push(
+      'активный сегмент маски обязан переключаться в render(): segment.classList.toggle(DATE_FIELD_SEGMENT_ACTIVE_CLASS, index === active)',
+    );
   }
   if ((code.match(/span\('-', DATE_FIELD_SEPARATOR_CLASS\)/g)?.length ?? 0) < 2) {
     violations.push('разделитель «-» между сегментами маски пропал');
@@ -121,17 +130,24 @@ function dateFieldCssViolations(cssText: string): string[] {
 function stripDateWidthViolations(cssText: string): string[] {
   const code = stripCssComments(cssText);
   const violations: string[] = [];
-  if (!/\.timestrip-date\s*\{[^}]*min-width\s*:\s*176px/.test(code)) {
-    violations.push('поле даты полосы обязано держать min-width 176px под полный формат yyyy-MM-dd');
+  const compactMarker = /@container\s+timelapse-strip\s*\(max-width:\s*560px\)/.exec(code);
+  const baseCode = compactMarker === null ? code : code.slice(0, compactMarker.index);
+  const compactCode = compactMarker === null ? '' : code.slice(compactMarker.index);
+  const minWidthOf = (part: string): string | null => {
+    const rule = /\.timestrip-date\s*\{([^}]*)\}/.exec(part);
+    if (rule === null) return null;
+    const value = /min-width\s*:\s*([^;}]+)/.exec(rule[1] ?? '')?.[1];
+    return value === undefined ? null : value.trim();
+  };
+  if (minWidthOf(baseCode) !== '176px') {
+    violations.push(
+      'базовый блок .timestrip-date вне @container обязан держать min-width 176px под полный формат yyyy-MM-dd',
+    );
   }
   if (/\.timestrip-date\s*\{[^}]*min-width\s*:\s*0\b/.test(code)) {
     violations.push('min-width: 0 у поля даты полосы обрезает формат «2026-1»');
   }
-  if (
-    !/@container timelapse-strip \(max-width:\s*560px\)[\s\S]*?\.timestrip-date\s*\{[^}]*min-width\s*:\s*176px/.test(
-      code,
-    )
-  ) {
+  if (minWidthOf(compactCode) !== '176px') {
     violations.push('компактный режим полосы обязан сохранять min-width 176px поля даты');
   }
   return violations;
@@ -211,6 +227,12 @@ describe('guard: поле даты dateField — сегментная маска
         .some((m) => m.includes('aria-hidden')),
       'снятие aria-hidden с визуального слоя обязано краснеть',
     );
+    assert.ok(
+      dateFieldContractViolations(
+        cleanField.replace('segment.classList.toggle(DATE_FIELD_SEGMENT_ACTIVE_CLASS, index === active);', ''),
+      ).some((m) => m.includes('активный сегмент')),
+      'снятие toggle активного сегмента в render() обязано краснеть',
+    );
     const cleanCss = readRenderer('styles/condition-combo.css');
     assert.ok(dateFieldCssViolations(cleanCss).length === 0, 'CSS чист');
     assert.ok(
@@ -238,6 +260,11 @@ describe('guard: поле даты dateField — сегментная маска
         .some((m) => m.includes('min-width: 0')),
       'снятие минимальной ширины поля даты обязано краснеть',
     );
+    assert.ok(
+      stripDateWidthViolations(cleanStripCss.replace('min-width: 176px;', 'min-width: 100px;'))
+        .some((m) => m.includes('min-width 176px')),
+      'занижение базовой минимальной ширины поля даты (176→100) обязано краснеть',
+    );
     const cleanStrip = readRenderer('lib/timelapse/time-strip.ts');
     assert.ok(timeStripIntegrationViolations(cleanStrip).length === 0, 'интеграция чиста');
     assert.ok(
@@ -255,13 +282,13 @@ describe('guard: поле даты dateField — сегментная маска
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '3cdf9e6c8b1f5b81';
+const SELF_SOURCE_SKELETON_HASH = '86d46cbe9a0f0627';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'dateField собирает сегментную маску yyyy-MM-dd через фасад fieldInput', hash: 'e47efbbf0f9600f6' },
   { name: 'CSS маски: прозрачный ввод, подсветка активного сегмента, слой без кликов', hash: '67a723d40efba82c' },
   { name: 'поле даты полосы держит минимальную ширину под полный формат', hash: '19d833adf7964f85' },
   { name: 'полоса времени использует dateField и управляет им через рукоятку', hash: '3099bb7634aff5b7' },
-  { name: 'правила краснеют на умышленных нарушениях', hash: '996d4168071c26cc' },
+  { name: 'правила краснеют на умышленных нарушениях', hash: '1b5f605d5232b546' },
 ];
 /* self-source-anchors:end */
 selfSourceAnchorSuite(

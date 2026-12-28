@@ -1087,9 +1087,13 @@ const SINGLE_ROW_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'волна 27: поле даты — минимальная ширина под полный формат',
-    pattern: /\.timestrip-date\s*\{[^}]*min-width:\s*176px/,
+    // Базовый блок вне @container: display/align-items отличают его от
+    // компактного, поэтому занижение базовой min-width не засчитается по
+    // компактному блоку (замечание верификатора волны 27).
+    pattern:
+      /\.timestrip-date\s*\{[^}]*display:\s*flex[^}]*align-items:\s*center[^}]*min-width:\s*176px\s*;/,
     reason:
-      'поле даты полосы держит минимальную ширину под полный формат yyyy-MM-dd — не обрезается «2026-1» (волна 27, ошибка 4341a02a, замечание заказчика 28.12.2026)',
+      'базовый блок .timestrip-date вне @container держит точную минимальную ширину 176px под полный формат yyyy-MM-dd — не обрезается «2026-1» (волна 27, ошибка 4341a02a, замечание заказчика 28.12.2026)',
   },
   {
     name: 'раскладка полосы: компактный режим',
@@ -1099,9 +1103,10 @@ const SINGLE_ROW_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'волна 27: компактный режим не сжимает поле даты ниже формата',
-    pattern: /@container timelapse-strip \(max-width:\s*560px\)[\s\S]*?\.timestrip-date\s*\{[^}]*min-width:\s*176px/,
+    pattern:
+      /@container timelapse-strip \(max-width:\s*560px\)[\s\S]*?\.timestrip-date\s*\{[^}]*min-width:\s*176px\s*;/,
     reason:
-      'в компактном режиме поле даты сохраняет минимум под полный формат yyyy-MM-dd (волна 27, ошибка 4341a02a)',
+      'в компактном режиме поле даты сохраняет точный минимум 176px под полный формат yyyy-MM-dd (волна 27, ошибка 4341a02a)',
   },
 ];
 
@@ -3835,7 +3840,7 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'a502d7cbe7d5866b';
+const SELF_SOURCE_SKELETON_HASH = 'c93101228ffb1a40';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: '6337efa6f0ff1076' },
