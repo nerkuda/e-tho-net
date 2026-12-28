@@ -393,16 +393,39 @@ function forwardEdgeGap(current: NavBox, item: NavBox, dx: -1 | 0 | 1, dy: -1 | 
 }
 
 /**
- * Выбор цели для ПАНЕЛЬНОГО уровня (требование `53f3b026`, правка 2026-11-28).
- * Отличается от {@link pickSpatialTarget} метрикой: продвижение — зазор КРАЁВ,
- * а не проекция центров. Порядок правил:
+ * Смещение центров по перпендикулярной оси (abs, px). Продолжение боковой
+ * метрики: когда оба кандидата имеют нулевой боковой зазор (перекрываются по
+ * перпендикулярной оси), «на одной линии» ближе тот, чей центр по этой оси
+ * ближе к центру текущей панели. Так из редактора ← выбирает холст, а не узкую
+ * строку поиска внутри него (ошибка 326617e8, регресс 53f3b026 после переноса
+ * строки поиска в контейнер холста), а ↓ из переключателей — строку поиска над
+ * холстом.
+ */
+function perpendicularCenterOffset(
+  current: NavBox,
+  item: NavBox,
+  dx: -1 | 0 | 1,
+  dy: -1 | 0 | 1,
+): number {
+  const currentCenter = dy !== 0 ? current.x + current.w / 2 : current.y + current.h / 2;
+  const itemCenter = dy !== 0 ? item.x + item.w / 2 : item.y + item.h / 2;
+  return Math.abs(currentCenter - itemCenter);
+}
+
+/**
+ * Выбор цели для ПАНЕЛЬНОГО уровня (требование `53f3b026`, правка 2026-11-28;
+ * уточнение 2026-12-28 — ошибка 326617e8). Отличается от
+ * {@link pickSpatialTarget} метрикой: продвижение — зазор КРАЁВ, а не проекция
+ * центров. Порядок правил:
  *  1. кандидат обязан лежать в полуплоскости шага (см. `inDirectionHalfPlane`);
  *  2. минимум краевого зазора; кандидаты в пределах
  *     {@link SPATIAL_EDGE_TOLERANCE_PX} считаются равноудалёнными;
  *  3. среди равноудалённых решает боковое смещение — зазор по перпендикулярной
  *     оси (0 при перекрытии/касании), то есть панель «вплотную по курсу и на
  *     одной линии»;
- *  4. при полном равенстве — порядок объявления (первый в массиве).
+ *  4. при равном боковом зазоре — ближе центры по перпендикулярной оси (панель
+ *     на одной линии с текущей, а не узкая полоса у её края);
+ *  5. при полном равенстве — порядок объявления (первый в массиве).
  * Общая метрика карты и «Полок» ({@link pickSpatialTarget}) не меняется.
  */
 export function pickSpatialTargetByEdges<T extends NavBox>(
@@ -413,22 +436,33 @@ export function pickSpatialTargetByEdges<T extends NavBox>(
   keyOf: (item: T) => string,
   currentKey: string,
 ): T | null {
-  const ahead: Array<{ item: T; forward: number; lateral: number }> = [];
+  const ahead: Array<{ item: T; forward: number; lateral: number; centerOffset: number }> = [];
   let bestForward = Number.POSITIVE_INFINITY;
   for (const item of items) {
     if (keyOf(item) === currentKey) continue;
     if (!inDirectionHalfPlane(current, item, dx, dy)) continue;
     const forward = forwardEdgeGap(current, item, dx, dy);
-    ahead.push({ item, forward, lateral: perpendicularGap(current, item, dx, dy) });
+    ahead.push({
+      item,
+      forward,
+      lateral: perpendicularGap(current, item, dx, dy),
+      centerOffset: perpendicularCenterOffset(current, item, dx, dy),
+    });
     if (forward < bestForward) bestForward = forward;
   }
   let best: T | null = null;
   let bestLateral = Number.POSITIVE_INFINITY;
+  let bestCenterOffset = Number.POSITIVE_INFINITY;
   for (const entry of ahead) {
     if (entry.forward > bestForward + SPATIAL_EDGE_TOLERANCE_PX) continue;
-    if (entry.lateral < bestLateral) {
-      bestLateral = entry.lateral;
+    const better =
+      best === null ||
+      entry.lateral < bestLateral ||
+      (entry.lateral === bestLateral && entry.centerOffset < bestCenterOffset);
+    if (better) {
       best = entry.item;
+      bestLateral = entry.lateral;
+      bestCenterOffset = entry.centerOffset;
     }
   }
   return best;
