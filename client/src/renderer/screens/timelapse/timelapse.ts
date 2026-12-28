@@ -89,7 +89,7 @@ import {
 } from '../../lib/suggest-dropdown.js';
 import { mountFilterPanelFrame, type FilterPanelFrameHandle } from '../../lib/filter-panel-frame.js';
 import { splitterElement } from '../../lib/ui/splitter.js';
-import { iconButton, uiButton } from '../../lib/ui/button.js';
+import { iconButton } from '../../lib/ui/button.js';
 import { emptyState, errorState, loadingState } from '../../lib/ui/empty-state.js';
 import { fieldInput } from '../../lib/ui/field.js';
 import { svgIcon } from '../../lib/ui/icon.js';
@@ -473,8 +473,11 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     role: 'ghost',
     onClick: () => openSettings(),
   });
-  const screenshotBtn = uiButton({
-    label: t('timelapse.action.screenshot'),
+  // Волна 24 (требование 44ab45ce): кнопка «Скриншот» — иконочная (камера),
+  // без текста; подпись — только во всплывающей подсказке/aria-label.
+  const screenshotBtn = iconButton({
+    icon: svgIcon('camera'),
+    title: t('timelapse.action.screenshot'),
     role: 'secondary',
     disabled: true,
     onClick: () => {
@@ -532,7 +535,14 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       if (!destroyed) syncAttrs();
     },
   });
-  view.append(toolbar, canvasArea, diaryStrip.root, stripHost);
+  // Волна 24 (требования b7227b2b, 7bc5c36d): единый `fp-host` — обёртка
+  // `stage` — охватывает холст, ленту дневниковых записей и хост полосы
+  // времени; панель отбора лежит overlay-слоем поверх всех трёх до нижнего
+  // края вида, поэтому ряд полосы не сжимается, а клики под панелью не
+  // проходят (каркас `mountFilterPanelFrame` вешается на `stage`).
+  const stage = div('timelapse-stage');
+  stage.append(canvasArea, diaryStrip.root, stripHost);
+  view.append(toolbar, stage);
   hostEl.append(view);
 
   // --- Состояние экрана ----------------------------------------------------
@@ -749,18 +759,19 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
   };
   searchInput.addEventListener('input', onSearchInput);
 
-  // Панель условий отбора (волна 7): тот же каркас и классы, что у «Структур
-  // мыслей» (`st-filter` + `fp-panel`/`fp-splitter`, слева, ширина 300 px и
-  // перетаскивание 230–420). Холст движка лежит абсолютом на всю область и
-  // остаётся под панелью — открытая панель не сужает холст (решение 17 ТП).
+  // Панель условий отбора (волна 7; волна 24 — overlay-режим): тот же каркас и
+  // классы, что у «Структур мыслей» (`st-filter` + `fp-panel`/`fp-splitter`,
+  // слева, ширина 300 px и перетаскивание 230–420). Каркас вешается на `stage`
+  // (единый `fp-host`): панель overlay до нижнего края вида поверх холста, ленты
+  // и хоста полосы времени; содержимое под ней не сжимается, клики не проходят.
   filterPanel = buildTimelapseFilterPanel({
     onDraftChange: handleFilterDraftChange,
     onApply: handleFilterApply,
   });
   const filterSplitter = splitterElement('timelapse-filter-splitter');
-  canvasArea.append(filterPanel.root, filterSplitter);
+  stage.append(filterPanel.root, filterSplitter);
   filterFrame = mountFilterPanelFrame({
-    container: canvasArea,
+    container: stage,
     panel: filterPanel.root,
     splitter: filterSplitter,
     stateKey: UI_STATE_KEY.TIMELAPSE_FILTER_PANEL,
@@ -769,6 +780,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     initialHidden: true,
     persistHidden: false,
     fixedPlacement: 'side',
+    overlay: true,
     onHiddenChange: (hidden) => {
       filterPanelVisible = !hidden;
       syncFilterToggle();
@@ -803,7 +815,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
     labelKey: 'panel.filters',
     root: filterPanel.root,
     caretContainerId: null,
-    isHidden: () => canvasArea.classList.contains('fp-hidden'),
+    isHidden: () => stage.classList.contains('fp-hidden'),
   });
   // Лента дневниковых записей: корень — корень ленты, скрытая (опция
   // выключена, нет записей или история не готова) выпадает из обхода; вход —
@@ -1443,6 +1455,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       minNameWidthPx: saved.minNameWidthPx,
       maxNameWidthPx: saved.maxNameWidthPx,
       selectionActive: appliedFilter !== null,
+      previewNew: saved.previewNew,
     });
     // Полоса дневниковых записей (волна 19): индекс/отбор/кадр изменились.
     syncDiary();
@@ -1888,6 +1901,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       period: saved.period,
       hideInactive: saved.hideInactive,
       showDiary: saved.showDiary,
+      previewNew: saved.previewNew,
       minNameWidthPx: saved.minNameWidthPx,
       maxNameWidthPx: saved.maxNameWidthPx,
     };
@@ -1970,6 +1984,7 @@ export function mountTimelapse(hostEl: HTMLElement): () => void {
       period: next.period,
       hideInactive: next.hideInactive,
       showDiary: next.showDiary,
+      previewNew: next.previewNew !== false,
       minNameWidthPx: next.minNameWidthPx,
       maxNameWidthPx: next.maxNameWidthPx,
     };

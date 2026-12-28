@@ -35,6 +35,7 @@ import {
   type FilterPanelPlacement,
   type FilterPanelState,
   clampFilterPanelSize,
+  clampOverlayPanelWidth,
   filterPanelPlacement,
   filterPanelTopLimit,
   filterPanelWidthLimit,
@@ -95,6 +96,13 @@ export interface FilterPanelFrameOptions {
   externalToggle?: boolean;
   /** Жёсткое положение панели вместо порога ширины полотна. */
   fixedPlacement?: FilterPanelPlacement;
+  /**
+   * Overlay-режим (волна 24, требование b7227b2b): панель лежит поверх
+   * содержимого контейнера слева до нижнего края вида и не сжимает его;
+   * размер задаёт CSS-переменная `--fp-panel-size` на контейнере. Контейнер
+   * при этом остаётся единым `fp-host` (холст + лента + хост полосы таймлапса).
+   */
+  overlay?: boolean;
   /** Экран узнаёт о смене скрытости — в том числе после асинхронной загрузки. */
   onHiddenChange?: (hidden: boolean) => void;
 }
@@ -160,6 +168,8 @@ export function mountFilterPanelFrame(opts: FilterPanelFrameOptions): FilterPane
   container.classList.add(HOST_CLASS);
   panel.classList.add(PANEL_CLASS);
   splitter.classList.add(SPLITTER_CLASS);
+  const overlay = opts.overlay === true;
+  if (overlay) container.classList.add('fp-overlay');
 
   // Плавающая кнопка «скрыть/показать» — левый верхний угол полотна. Экран
   // с собственной кнопкой (externalToggle) её не получает.
@@ -226,6 +236,26 @@ export function mountFilterPanelFrame(opts: FilterPanelFrameOptions): FilterPane
     toggle.dataset['placement'] = placement;
   };
 
+  /** Размер панели: обычный flex-basis или CSS-переменная overlay-контейнера. */
+  const applyPanelSize = (size: number | null): void => {
+    if (overlay) {
+      panel.style.removeProperty('flex-basis');
+      // Волна 24 (замечание 2 приёмки a1b2ea26): в overlay-режиме панель не
+      // шире полотна вида — в узком окне 300px-панель выходила за правый край,
+      // а её шов оказывался под соседней панелью редактора. Ширина зажимается
+      // на каждом apply() (ResizeObserver ловит ресайз), сохранённый размер
+      // state не меняется — на широком полотне вернётся своё значение.
+      const width = clampOverlayPanelWidth(size, container.clientWidth);
+      container.style.setProperty('--fp-panel-size', `${width}px`);
+      return;
+    }
+    if (size === null) {
+      panel.style.removeProperty('flex-basis');
+    } else {
+      panel.style.flexBasis = `${size}px`;
+    }
+  };
+
   const apply = (): void => {
     const placement = currentPlacement();
     // Тот же резерв, что у границ перетаскивания, — в CSS: до первого драга
@@ -252,10 +282,10 @@ export function mountFilterPanelFrame(opts: FilterPanelFrameOptions): FilterPane
 
     const size = sizeFor(placement);
     if (size === null) {
-      panel.style.removeProperty('flex-basis');
+      applyPanelSize(null);
     } else {
       const { min, max } = limitsOf(placement);
-      panel.style.flexBasis = `${clampFilterPanelSize(size, min, max)}px`;
+      applyPanelSize(clampFilterPanelSize(size, min, max));
     }
     renderToggle(placement);
     if (lastNotifiedHidden !== state.hidden) {
@@ -297,7 +327,7 @@ export function mountFilterPanelFrame(opts: FilterPanelFrameOptions): FilterPane
       };
     },
     apply: (value) => {
-      panel.style.flexBasis = `${value}px`;
+      applyPanelSize(value);
     },
     commit: () => {
       const measured =

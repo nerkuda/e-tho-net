@@ -102,6 +102,7 @@ import {
   resetFilterState,
   setFilterServerIssues,
   setFilterState,
+  treeHasConditions,
   unmountFilterPanel,
   type FilterState,
 } from './filter-panel.js';
@@ -184,6 +185,19 @@ let inflightQuery: AbortController | null = null;
 let appliedQuery: {
   filter: StructureFilter;
 } | null = null;
+/**
+ * Применённый запрос несёт непустые критерии (волна 24, требование 7bc5c36d,
+ * единая кнопка панели отборов): индикатор на скрытой панели зажигается только
+ * по критериям, не по сортировке и не по дефолту видимости.
+ */
+let appliedHasCriteria = false;
+
+/** Индикатор кнопки панели отборов: критерии применены, а панель скрыта. */
+function syncStructuresFilterIndicator(): void {
+  const frame = structuresFrame;
+  if (frame === null) return;
+  frame.setIndicator(appliedHasCriteria && frame.isHidden());
+}
 
 // ---------------------------------------------------------------------------
 // Привязка снимка «Структур» к слою данных (G2 тех.проекта 269016e2)
@@ -276,6 +290,8 @@ export async function ensureStructuresInitialised(): Promise<void> {
   edgesSignature = '';
   expansion = new Map();
   appliedQuery = null;
+  appliedHasCriteria = false;
+  syncStructuresFilterIndicator();
   resultPager.reset();
   resetStructuresCursor();
   // Снимок прежней сети/вкладки отбора больше не касается: ожидание переразбора
@@ -473,6 +489,8 @@ async function applyQuery(reset: boolean, keepScroll = false): Promise<void> {
   const filter = buildFilter();
   if (reset) {
     appliedQuery = { filter };
+    appliedHasCriteria = treeHasConditions(getFilterState().tree ?? null);
+    syncStructuresFilterIndicator();
     resultPager.reset();
   }
   const page = resultPager.address(reset);
@@ -868,7 +886,11 @@ export function mountStructures(hostEl: HTMLElement): () => void {
     minSize: FILTER_W_MIN,
     maxSize: FILTER_W_MAX,
     legacySize: () => getFilterState().panelWidth,
+    onHiddenChange: () => {
+      syncStructuresFilterIndicator();
+    },
   });
+  syncStructuresFilterIndicator();
   // Ctrl+Shift+O — прыжок в панель отборов (требование 0c1e12f6, задача
   // b2238b7c): каркас показывает скрытую панель, вход исполняет `jumpToPanel`.
   const releaseFiltersControl = registerFilterPanelsControl({

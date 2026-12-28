@@ -99,6 +99,11 @@ const RUNTIME_TOKENS = new Set([
   // подставляет фактический резерв колонки (панель добавления, минимум панели
   // задач, швы, минимум ленты), остальные экраны — фолбэк 160px.
   '--fp-results-min',
+  // lib/filter-panel-frame.ts — ширина overlay-панели отбора (волна 24,
+  // требование b7227b2b): каркас пишет `--fp-panel-size` на контейнер при
+  // показе/перетаскивании шва, CSS `.fp-host.fp-overlay` читает её для ширины
+  // панели и позиции шва.
+  '--fp-panel-size',
   // screens/publications/workspace.ts
   '--pub-doc-width',
   // canvas/wallpaper.ts — подложка холста карты (0.16.1, задача 80324150):
@@ -224,7 +229,7 @@ describe('guard: ссылки на CSS-токены рендерера', () => {
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '0f6a8dcade2c55d9';
+const SELF_SOURCE_SKELETON_HASH = '7dafa55a5db0a62e';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'каждый var(--token) объявлен в CSS или выставляется из JS', hash: 'd0e68084340f88ce' },
   { name: 'нет ссылок на var(--muted)/var(--text-muted) (регресс d0bc4c1c)', hash: '7c26fa3d582a2eb1' },

@@ -50,10 +50,11 @@ import {
   weekStartOffset,
   type FirstDayOfWeekSource,
 } from '../dates.js';
+import { openDatePeriodDialog } from '../date-period-dialog.js';
+import { dateField } from '../date-field.js';
 import { div } from '../dom.js';
 import { t, type MessageKey } from '../i18n.js';
 import { iconButton } from '../ui/button.js';
-import { fieldInput } from '../ui/field.js';
 import { svgIcon } from '../ui/icon.js';
 import { uiSlider } from '../ui/slider.js';
 import { toggleButton } from '../ui/toggle.js';
@@ -197,6 +198,14 @@ export interface TimelapseSettings {
    * дневниковых записей выбранного периода; по умолчанию выключен.
    */
   showDiary: boolean;
+  /**
+   * Предварительный показ новых мыслей (волна 24, требование d32c34cd):
+   * включён — добавляемые на воспроизведении мысли предварительно
+   * показываются и плавно перемещаются в места вставки; выключен — сразу
+   * помещаются в места вставки без предпоказа (подсветка новой мысли
+   * сохраняется в обоих режимах). По умолчанию включён.
+   */
+  previewNew: boolean;
 }
 
 /**
@@ -228,6 +237,11 @@ export interface TimelapseSavedState {
   maxNameWidthPx: number;
   /** Показывать дневниковые записи (волна 19, задача bf964f1d); по умолчанию `false`. */
   showDiary: boolean;
+  /**
+   * Предварительный показ новых мыслей (волна 24, требование d32c34cd);
+   * по умолчанию `true`, старые записи без поля читаются как включённый.
+   */
+  previewNew: boolean;
   /**
    * Текст строки поиска экрана (волна 22, ошибка 9270fbc6): переживает
    * перезапуск и смену сети; старые записи без поля читаются как пустая строка.
@@ -873,6 +887,7 @@ export function defaultTimelapseSavedState(): TimelapseSavedState {
     minNameWidthPx: TIMELAPSE_MIN_NAME_WIDTH_DEFAULT,
     maxNameWidthPx: TIMELAPSE_MAX_NAME_WIDTH_DEFAULT,
     showDiary: false,
+    previewNew: true,
     searchQuery: '',
   };
 }
@@ -928,6 +943,9 @@ export function parseTimelapseSavedState(raw: unknown): TimelapseSavedState {
     maxNameWidthPx: clampMaxNameWidthPx(record.maxNameWidthPx),
     // Волна 19: старые сохранения без поля читаются как «выключено».
     showDiary: record.showDiary === true,
+    // Волна 24: старые сохранения без поля читаются как «включено»; только
+    // явное false выключает предварительный показ новых мыслей.
+    previewNew: record.previewNew !== false,
     // Волна 22: старые сохранения без поля читаются как пустая строка.
     searchQuery: typeof record.searchQuery === 'string' ? record.searchQuery : '',
   };
@@ -949,6 +967,7 @@ export function serializeTimelapseSavedState(state: TimelapseSavedState): string
     minNameWidthPx: clampMinNameWidthPx(state.minNameWidthPx),
     maxNameWidthPx: clampMaxNameWidthPx(state.maxNameWidthPx),
     showDiary: state.showDiary === true,
+    previewNew: state.previewNew !== false,
     searchQuery: state.searchQuery,
   });
 }
@@ -989,7 +1008,7 @@ export interface TimeStripHandle {
   axis: HTMLElement;
   /** Ползунок на оси (нативный range фасада `lib/ui/slider`). */
   slider: HTMLInputElement;
-  /** Поле точной даты (`fieldInput({ type: 'date' })` фасада `lib/ui/field`). */
+  /** Поле точной даты (`dateField` — yyyy-MM-dd, календарь и очистка; волна 24). */
   dateRoot: HTMLElement;
   /** Обновить состояние полосы (диапазон, масштаб, позиция). */
   setState(state: TimeStripViewState): void;
@@ -1010,9 +1029,10 @@ export interface TimeStripHandle {
  * Строит полосу времени таймлапса одним рядом: слева от шкалы — кнопка
  * «в начало», ось с тиками, подсветкой периода, ползунком на ней (фасад
  * `uiSlider`) и плашкой «Перемотка…»; справа — «в конец», иконочная кнопка
- * «Старт»/«Стоп», поле точной даты (`fieldInput({ type: 'date' })` — штатный
- * компонент даты свойств мысли) и тумблер записи ролика с иконкой видеокамеры
- * (ревизия 6, ревизия 24.12.2026). Дублирующего ряда с ползунком нет.
+ * поле точной даты (`dateField` — текст yyyy-MM-dd с валидацией, кнопка
+ * календаря с диалогом, очистка; волна 24, S4) и тумблер записи ролика с
+ * иконкой видеокамеры (ревизия 6, ревизия 24.12.2026, волна 24 — порядок
+ * «в конец → дата → Старт/Стоп → запись»). Дублирующего ряда с ползунком нет.
  *
  * Зум оси — Ctrl+колесо над осью (2c7b1209); якорь — доля под курсором.
  * Ползунок идёт по периодам видимого отрезка, шаг — 1 период масштаба
@@ -1046,18 +1066,20 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
   skipPlate.textContent = t('timelapse.strip.skipping');
   skipPlate.hidden = true;
 
-  // Поле точной даты — штатный компонент свойства-даты (`fieldInput` с
-  // `type="date"`, нативный календарь Chromium), как в редакторе свойств мысли.
-  const dateInput = fieldInput({
-    type: 'date',
-    extraClass: 'timestrip-date',
+  // Поле точной даты — компонент `dateField` (волна 24, S4): текст
+  // yyyy-MM-dd с валидацией (ошибка ввода — откат к текущему), кнопка
+  // календаря с диалогом и очистка. Нативное `type="date"` в полосе снято;
+  // диалог настроек и редактор не затрагиваются.
+  const dateControl = dateField({
     ariaLabel: t('timelapse.strip.date'),
     disabled: true,
+    onPick: () => pickDateFromDialog(),
     onChange: (value) => {
       onDateTyped(value);
     },
   });
-  const dateRoot = dateInput;
+  dateControl.root.classList.add('timestrip-date');
+  const dateRoot = dateControl.root;
   const slider = uiSlider({
     min: 0,
     max: 0,
@@ -1122,9 +1144,9 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
     },
   });
   const controls = div('timestrip-controls');
-  // Ревизия 9 (волна 9, ошибка 24bd993c): «в конец» → «Старт/Стоп» → камера
-  // записи → поле даты.
-  controls.append(jumpEndBtn, playBtn, recordToggle.root, dateRoot);
+  // Волна 24 (требование 44ab45ce): «в конец» → поле даты → «Старт/Стоп» →
+  // переключатель записи ролика.
+  controls.append(jumpEndBtn, dateRoot, playBtn, recordToggle.root);
   root.append(jumpStartBtn, axis, controls);
 
   /** Позиция из пользовательского ввода: прижать к диапазону и запомнить. */
@@ -1142,12 +1164,25 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
     commitPosition(edge === 'start' ? range.startMs : range.endMs);
   }
 
-  /** Ввод даты в поле точной даты (2c7b1209). */
+  /** Ввод даты в поле точной даты (2c7b1209): пусто — позиция не меняется. */
   function onDateTyped(value: string): void {
     if (range === null) return;
     const ms = msOfLocalDay(value);
     if (ms === null) return;
     commitPosition(ms);
+  }
+
+  /** Кнопка календаря поля даты: диалог выбора одной даты (волна 24, S4). */
+  function pickDateFromDialog(): Promise<string | null> {
+    const current = positionMs === null ? '' : localDayOfMs(positionMs);
+    const initial = isValidLocalDay(current) ? current : localDayOfMs(Date.now());
+    return openDatePeriodDialog({
+      allowPeriod: false,
+      allowTime: false,
+      initial: { from: initial, to: initial },
+      firstDayOfWeek: fdw(),
+      title: t('timelapse.strip.date'),
+    }).then((picked) => (picked === null ? null : picked.from));
   }
 
   /** Пересчитать видимые периоды по текущему окну. */
@@ -1219,7 +1254,7 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
     }
     recordToggle.setPressed(viewRecordPressed);
     recordToggle.root.disabled = unavailable || viewRecordDisabled;
-    dateInput.disabled = unavailable;
+    dateControl.setDisabled(unavailable);
   }
 
   /** Синхронизировать ползунок, поле даты, подсветку и data-атрибуты. */
@@ -1229,7 +1264,7 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
       sliderEl.min = '0';
       sliderEl.max = '0';
       slider.setValue(0);
-      dateInput.value = '';
+      dateControl.setValue('');
       syncControls();
       syncHighlight();
       syncAttributes();
@@ -1241,7 +1276,7 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
     sliderEl.min = '0';
     sliderEl.max = String(maxIndex);
     slider.setValue(index < 0 ? 0 : index);
-    dateInput.value = positionMs === null ? '' : localDayOfMs(positionMs);
+    dateControl.setValue(positionMs === null ? '' : localDayOfMs(positionMs));
     syncControls();
     syncHighlight();
     syncAttributes();

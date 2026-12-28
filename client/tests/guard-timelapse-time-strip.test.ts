@@ -7,11 +7,12 @@
  * напрямую):
  *  1. Полоса времени — отдельный модуль `lib/timelapse/time-strip.ts`,
  *     который собирает контролы фасадами `lib/ui`: ползунок — `uiSlider`,
- *     поле точной даты — штатное поле даты свойств мысли
- *     `fieldInput({ type: 'date' })` (ревизия 6, B3); собственный
- *     `<input type="range">` / `createElement('input')` в модуле запрещён
- *     (стандарт a2488f05). Модуль знает о фасадах слайдера и поля (импорт), а
- *     не только упоминает их в комментариях: детектор смотрит вызовы с `(`.
+ *     поле точной даты — компонент `dateField` (yyyy-MM-dd, календарь,
+ *     очистка; волна 24, S4; нативное `type="date"` в полосе снято);
+ *     собственный `<input type="range">` / `createElement('input')` в модуле
+ *     запрещён (стандарт a2488f05). Модуль знает о фасадах слайдера и поля
+ *     (импорт), а не только упоминает их в комментариях: детектор смотрит
+ *     вызовы с `(`.
  *  2. Классы `.timestrip*` из разметки модуля и правила CSS
  *     `styles/screens/timelapse.css` совпадают с линией
  *     `EXPECTED_STRIP_CLASSES`: ни использованный класс без правила, ни
@@ -67,8 +68,9 @@
  *     у ползунка на оси вид захвата (`cursor: grab`), при перетаскивании —
  *     `cursor: grabbing` и подсветка бегунка, при наведении — подсветка
  *     бегунка. Ревизия 6 (B1/B2): слева от оси кнопка «в начало», справа —
- *     «в конец», Старт/Стоп, штатное поле даты и переключатель записи с
- *     иконкой видеокамеры; разметка оси — динамические подписи (годы →
+ *     «в конец», поле даты (`dateField`), Старт/Стоп и переключатель записи с
+ *     иконкой видеокамеры (порядок волны 24, требование 44ab45ce); разметка
+ *     оси — динамические подписи (годы →
  *     короткие месяцы → даты `DD.MM`). Шаблоны сверяются по склейке
  *     `time-strip.ts` + `timelapse.css`.
  *  9. Полоса дневниковых записей (волна 19, задача bf964f1d, требование
@@ -246,6 +248,7 @@ const EXPECTED_SETTINGS_CLASSES: readonly string[] = [
   'timelapse-settings-period-group',
   'timelapse-settings-period-mode',
   'timelapse-settings-period-to',
+  'timelapse-settings-preview-new',
   'timelapse-settings-px-input',
   'timelapse-settings-px-unit',
   'timelapse-settings-quality',
@@ -387,6 +390,7 @@ const TIMELAPSE_REQUIRED_LOCALE_KEYS: readonly string[] = [
   'timelapse.settings.px',
   'timelapse.settings.hideInactive',
   'timelapse.settings.showDiary',
+  'timelapse.settings.previewNew',
   'diary.emptyTitle',
   'plurals.timelapseLinkFilterCount',
   'timelapse.filterPanel.toggle',
@@ -528,6 +532,30 @@ const SCREEN_WIRING_CHECKS: readonly RequirementCheck[] = [
       'панель отбора таймлапса — на общем каркасе «Структур»: слева, по умолчанию скрыта, с плавающей кнопкой каркаса в левом углу (волна 9, ошибка 24bd993c)',
   },
   {
+    name: 'волна 24: каркас панели отбора — overlay на stage',
+    pattern:
+      /mountFilterPanelFrame\(\{[\s\S]*?container: stage,[\s\S]*?fixedPlacement: 'side',[\s\S]*?overlay: true,/,
+    reason:
+      'панель отбора overlay поверх холста, ленты дневниковых записей и хоста полосы до нижнего края вида; единый fp-host — stage (требования b7227b2b, 7bc5c36d)',
+  },
+  {
+    name: 'волна 24: единый fp-host оборачивает холст, ленту и хост полосы',
+    pattern:
+      /const stage = div\('timelapse-stage'\);\s*stage\.append\(canvasArea, diaryStrip\.root, stripHost\);\s*view\.append\(toolbar, stage\);/,
+    reason:
+      'единый fp-host (stage) охватывает область холста, ленту дневниковых записей и хост полосы времени (требование b7227b2b)',
+  },
+  {
+    name: 'волна 24: панель отбора — дочерний узел stage',
+    pattern: /stage\.append\(filterPanel\.root, filterSplitter\);/,
+    reason: 'панель и её шов монтируются в stage — тот же fp-host (требование b7227b2b)',
+  },
+  {
+    name: 'волна 24: скрытость панели отбора — по fp-hidden у stage',
+    pattern: /isHidden: \(\) => stage\.classList\.contains\('fp-hidden'\)/,
+    reason: 'панель отбора скрывается классом fp-hidden единого fp-host stage (требование b7227b2b)',
+  },
+  {
     name: 'кнопка панели отбора — плавающая каркаса в левом углу',
     pattern: /filterFrame\?\.setIndicator\(isFilterIndicatorActive\(\)\)/,
     reason:
@@ -610,6 +638,18 @@ const SCREEN_WIRING_CHECKS: readonly RequirementCheck[] = [
     pattern: /searchInput\.value = saved\.searchQuery;/,
     reason:
       'при загрузке/смене сети текст строки поиска восстанавливается из сохранённого состояния (волна 22)',
+  },
+  {
+    name: 'волна 24: previewNew входит в setData движка',
+    pattern: /selectionActive: appliedFilter !== null,\s*previewNew: saved\.previewNew,/,
+    reason:
+      'настройка «Предварительный показ новых мыслей» передаётся движку в setData без перезагрузки данных (волна 24, требование d32c34cd)',
+  },
+  {
+    name: 'волна 24: previewNew применяется и сохраняется экраном',
+    pattern: /showDiary: next\.showDiary,\s*previewNew: next\.previewNew !== false,/,
+    reason:
+      '«Применить» копирует previewNew в состояние экрана и ui_state; явное false выключает предпоказ (волна 24, требование d32c34cd)',
   },
   // Волна 23 (ошибка 909ebbf3, требование a78dabe1): клавиатурные команды
   // вида — тогглы настроек инвертируют настройку путём диалога настроек,
@@ -784,13 +824,26 @@ const SETTINGS_FACADE_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'волна 19: «Применить» передаёт showDiary',
-    pattern: /maxNameWidthPx: clampMaxNameWidthPx\(maxNameWidth\),\s*showDiary,\s*\}\);/,
+    pattern: /maxNameWidthPx: clampMaxNameWidthPx\(maxNameWidth\),\s*showDiary,\s*previewNew,\s*\}\);/,
     reason: '«Применить» передаёт настройку «Показывать дневниковые записи» в экран (волна 19)',
   },
   {
+    name: 'волна 24: опция «Предварительный показ новых мыслей» — штатный checkboxRow',
+    pattern:
+      /checkboxRow\(\{[\s\S]*?label: t\('timelapse\.settings\.previewNew'\)[\s\S]*?checked: previewNew[\s\S]*?extraClass: 'timelapse-settings-preview-new'[\s\S]*?previewNew = checked/,
+    reason:
+      'флажок «Предварительный показ новых мыслей» — штатный checkboxRow в группе «Параметры воспроизведения» (волна 24, требование d32c34cd)',
+  },
+  {
+    name: 'волна 24: «Применить» передаёт previewNew',
+    pattern: /showDiary,\s*previewNew,\s*\}\);/,
+    reason: '«Применить» передаёт настройку «Предварительный показ новых мыслей» в экран (волна 24, требование d32c34cd)',
+  },
+  {
     name: 'волна 15: состав и порядок группы «Параметры воспроизведения»',
-    pattern: /groupPlaybackBody\.append\(speedRow, qualityRow\);/,
-    reason: 'порядок полей группы: скорость, качество ролика (волна 15)',
+    pattern: /groupPlaybackBody\.append\(speedRow, qualityRow, previewNewRow\);/,
+    reason:
+      'порядок полей группы: скорость, качество ролика, предварительный показ новых мыслей (волна 15; волна 24, требование d32c34cd)',
   },
   {
     name: 'волна 15: порядок групп в диалоге',
@@ -1001,9 +1054,9 @@ const SINGLE_ROW_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'порядок контролов справа от оси',
-    pattern: /controls\.append\(jumpEndBtn, playBtn, recordToggle\.root, dateRoot\)/,
+    pattern: /controls\.append\(jumpEndBtn, dateRoot, playBtn, recordToggle\.root\)/,
     reason:
-      'справа от шкалы: «в конец» → «Старт/Стоп» → камера записи → поле даты (ревизия 9, ошибка 24bd993c)',
+      'справа от шкалы: «в конец» → поле даты → «Старт/Стоп» → камера записи (волна 24, требование 44ab45ce)',
   },
   {
     name: 'кнопки полосы — иконки фасада',
@@ -1016,9 +1069,16 @@ const SINGLE_ROW_CHECKS: readonly RequirementCheck[] = [
     reason: 'переключатель записи — иконка видеокамеры (нажатое состояние aria-pressed, ревизия 6, B2)',
   },
   {
-    name: 'штатное поле даты — fieldInput type=date',
-    pattern: /fieldInput\(\{[\s\S]*?type: 'date'/,
-    reason: 'поле точной даты — штатное поле даты свойств мысли с календарём (ревизия 6, B3)',
+    name: 'поле даты — dateField (yyyy-MM-dd, календарь, очистка)',
+    pattern:
+      /dateField\(\{[\s\S]*?onPick: \(\) => pickDateFromDialog\(\)[\s\S]*?onChange: \(value\) => \{[\s\S]*?onDateTyped\(value\)/,
+    reason:
+      'поле точной даты — компонент dateField: ввод yyyy-MM-dd, календарь и очистка (волна 24, S4)',
+  },
+  {
+    name: 'нативного type=date в полосе нет',
+    pattern: /^(?![\s\S]*type\s*:\s*['"]date['"])/,
+    reason: 'нативное поле type="date" в полосе снято — поле даты собирает dateField (волна 24, S4)',
   },
   {
     name: 'динамическая разметка оси: крупнейшие периоды',
@@ -1055,9 +1115,10 @@ const DIARY_SCREEN_CHECKS: readonly RequirementCheck[] = [
   },
   {
     name: 'волна 19: компоновка A — ряд между холстом и полосой времени',
-    pattern: /view\.append\(toolbar, canvasArea, diaryStrip\.root, stripHost\);/,
+    pattern:
+      /const stage = div\('timelapse-stage'\);\s*stage\.append\(canvasArea, diaryStrip\.root, stripHost\);\s*view\.append\(toolbar, stage\);/,
     reason:
-      'ряд полосы дневниковых записей стоит в общем потоке .timelapse-view между областью холста и хостом полосы времени (вариант A, волна 19)',
+      'ряд полосы дневниковых записей стоит в общем потоке .timelapse-view между областью холста и хостом полосы времени (вариант A, волна 19; с волны 24 — внутри единого fp-host stage)',
   },
   {
     name: 'волна 19: подписи записей — отдельный запрос ETag-кэша',
@@ -1436,9 +1497,24 @@ const DIARY_STATE_CHECKS: readonly RequirementCheck[] = [
       'HOME всегда проходит отбор: filterTimelapseHistory сохраняет дневниковые строки HOME, не добавляя мысль и связи HOME в кадр (подсветка облачков HOME не меняется) (волна 19)',
   },
   {
+    name: 'волна 24: previewNew по умолчанию включён',
+    pattern: /showDiary: false,\s*previewNew: true,/,
+    reason: 'по умолчанию «Предварительный показ новых мыслей» включён (волна 24, требование d32c34cd)',
+  },
+  {
+    name: 'волна 24: старые записи без previewNew читаются как включённый показ',
+    pattern: /previewNew: record\.previewNew !== false,/,
+    reason: 'сохранения без поля previewNew читаются как «включено»; только явное false выключает предпоказ (волна 24, требование d32c34cd)',
+  },
+  {
+    name: 'волна 24: сериализация previewNew — boolean',
+    pattern: /previewNew: state\.previewNew !== false,/,
+    reason: 'previewNew сохраняется в ui_state булевым значением (волна 24, требование d32c34cd)',
+  },
+  {
     name: 'волна 22: searchQuery по умолчанию — пустая строка',
     pattern:
-      /maxNameWidthPx: TIMELAPSE_MAX_NAME_WIDTH_DEFAULT,\s*showDiary: false,\s*searchQuery: '',/,
+      /maxNameWidthPx: TIMELAPSE_MAX_NAME_WIDTH_DEFAULT,\s*showDiary: false,\s*previewNew: true,\s*searchQuery: '',/,
     reason: 'по умолчанию строка поиска таймлапса пустая (волна 22)',
   },
   {
@@ -1462,17 +1538,20 @@ function stripCodeComments(text: string): string {
   return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 }
 
-/** Нарушения фасадов полосы: ползунок — `uiSlider`, поле даты — `fieldInput`. */
+/** Нарушения фасадов полосы: ползунок — `uiSlider`, поле даты — `dateField`. */
 function facadeViolations(sourceText: string): string[] {
   const code = stripCodeComments(sourceText);
   const violations: string[] = [];
   if (!code.includes('uiSlider(')) {
     violations.push('нет uiSlider — ползунок собирается только фасадом lib/ui/slider');
   }
-  if (!code.includes('fieldInput(')) {
-    violations.push('нет fieldInput — поле точной даты собирается фасадом lib/ui/field');
-  } else if (!/type\s*:\s*['"]date['"]/.test(code)) {
-    violations.push('поле точной даты должно быть type=date — штатный календарь фасада lib/ui/field');
+  if (!code.includes('dateField(')) {
+    violations.push('нет dateField — поле точной даты собирается компонентом lib/date-field');
+  }
+  if (/type\s*:\s*['"]date['"]/.test(code) || /type\s*=\s*['"]date['"]/.test(code)) {
+    violations.push(
+      'нативное поле type=date в полосе запрещено — поле даты собирается dateField (волна 24, S4)',
+    );
   }
   if (
     /type\s*=\s*['"]range['"]/.test(code) ||
@@ -1920,7 +1999,7 @@ function assertNonEmptyLines(): void {
 
 /** Чистые фикстуры для кейсов детекторов. */
 const FIXTURE_TS_CLEAN =
-  "const s = uiSlider({}); const d = fieldInput({ type: 'date' });\nconst a = div('timestrip');";
+  "const s = uiSlider({}); const d = dateField({});\nconst a = div('timestrip');";
 const FIXTURE_CSS_CLEAN = '.timestrip { color: red; }\n.timestrip-slider[hidden] { display: none; }';
 const FIXTURE_CHECKS: readonly RequirementCheck[] = [
   { name: 'ключ', pattern: /const KEY = 'ok';/, reason: 'ключ пропал' },
@@ -1943,23 +2022,31 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
   {
     name: 'facadeViolations: нет uiSlider — красный',
     run: () =>
-      assert.deepEqual(facadeViolations("const d = fieldInput({ type: 'date' });"), [
+      assert.deepEqual(facadeViolations('const d = dateField({});'), [
         'нет uiSlider — ползунок собирается только фасадом lib/ui/slider',
       ]),
   },
   {
-    name: 'facadeViolations: нет fieldInput — красный',
+    name: 'facadeViolations: нет dateField — красный',
     run: () =>
       assert.deepEqual(facadeViolations('const s = uiSlider({});'), [
-        'нет fieldInput — поле точной даты собирается фасадом lib/ui/field',
+        'нет dateField — поле точной даты собирается компонентом lib/date-field',
       ]),
   },
   {
-    name: 'facadeViolations: поле даты не type=date — красный',
+    name: 'facadeViolations: нативное type=date в полосе — красный',
     run: () =>
       assert.deepEqual(
-        facadeViolations('const s = uiSlider({}); const d = fieldInput({});'),
-        ['поле точной даты должно быть type=date — штатный календарь фасада lib/ui/field'],
+        facadeViolations("const s = uiSlider({}); const d = dateField({ type: 'date' });"),
+        ['нативное поле type=date в полосе запрещено — поле даты собирается dateField (волна 24, S4)'],
+      ),
+  },
+  {
+    name: 'facadeViolations: type=date атрибутом в полосе — красный',
+    run: () =>
+      assert.deepEqual(
+        facadeViolations('const s = uiSlider({}); const d = dateField({}); input.type = "date";'),
+        ['нативное поле type=date в полосе запрещено — поле даты собирается dateField (волна 24, S4)'],
       ),
   },
   {
@@ -1967,7 +2054,7 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
     run: () =>
       assert.deepEqual(
         facadeViolations(
-          "const s = uiSlider({}); const d = fieldInput({ type: 'date' }); input.type = 'range';",
+          "const s = uiSlider({}); const d = dateField({}); input.type = 'range';",
         ),
         ['собственный input/range в модуле полосы запрещён'],
       ),
@@ -2567,6 +2654,7 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
         'timelapse-settings-period-group',
         'timelapse-settings-period-mode',
         'timelapse-settings-period-to',
+        'timelapse-settings-preview-new',
         'timelapse-settings-px-input',
         'timelapse-settings-px-unit',
         'timelapse-settings-quality',
@@ -2784,6 +2872,9 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
           'волна 19: старые записи без showDiary читаются как false',
           'волна 19: сериализация showDiary — boolean',
           'волна 19: filterTimelapseHistory сохраняет HOME',
+          'волна 24: previewNew по умолчанию включён',
+          'волна 24: старые записи без previewNew читаются как включённый показ',
+          'волна 24: сериализация previewNew — boolean',
           'волна 22: searchQuery по умолчанию — пустая строка',
           'волна 22: старые записи без searchQuery читаются как пустая строка',
           'волна 22: сериализация searchQuery — строка',
@@ -2938,6 +3029,23 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
       ),
   },
   {
+    name: 'волна 24: перечень проверок экрана не снят',
+    run: () =>
+      assert.deepEqual(
+        SCREEN_WIRING_CHECKS.map((check) => check.name).filter((name) =>
+          name.startsWith('волна 24:'),
+        ),
+        [
+          'волна 24: каркас панели отбора — overlay на stage',
+          'волна 24: единый fp-host оборачивает холст, ленту и хост полосы',
+          'волна 24: панель отбора — дочерний узел stage',
+          'волна 24: скрытость панели отбора — по fp-hidden у stage',
+          'волна 24: previewNew входит в setData движка',
+          'волна 24: previewNew применяется и сохраняется экраном',
+        ],
+      ),
+  },
+  {
     name: 'волна 23: тоггл «Скрывать неактуальные» — проверка краснеет без инверсии hideInactive',
     run: () =>
       assert.equal(
@@ -2997,6 +3105,19 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
       ),
   },
   {
+    name: 'волна 24: перечень проверок диалога настроек не снят',
+    run: () =>
+      assert.deepEqual(
+        SETTINGS_FACADE_CHECKS.map((check) => check.name).filter((name) =>
+          name.startsWith('волна 24:'),
+        ),
+        [
+          'волна 24: опция «Предварительный показ новых мыслей» — штатный checkboxRow',
+          'волна 24: «Применить» передаёт previewNew',
+        ],
+      ),
+  },
+  {
     name: 'волна 23: команды панели отбора — проверка краснеет без набора «timelapse»',
     run: () =>
       assert.equal(
@@ -3006,6 +3127,51 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
             (check) => check.name === 'волна 23: команды панели отбора — набор «timelapse»',
           ),
           'FILTER_PANEL_CHECKS',
+        ).length,
+        1,
+      ),
+  },
+  {
+    name: 'волна 24: перечень проверок состояния previewNew не снят',
+    run: () =>
+      assert.deepEqual(
+        DIARY_STATE_CHECKS.map((check) => check.name).filter((name) =>
+          name.startsWith('волна 24:'),
+        ),
+        [
+          'волна 24: previewNew по умолчанию включён',
+          'волна 24: старые записи без previewNew читаются как включённый показ',
+          'волна 24: сериализация previewNew — boolean',
+        ],
+      ),
+  },
+  {
+    name: 'волна 24: перечень проверок поля даты и порядка не снят',
+    run: () =>
+      assert.deepEqual(
+        SINGLE_ROW_CHECKS.map((check) => check.name).filter(
+          (name) =>
+            name === 'порядок контролов справа от оси' ||
+            name === 'поле даты — dateField (yyyy-MM-dd, календарь, очистка)' ||
+            name === 'нативного type=date в полосе нет',
+        ),
+        [
+          'порядок контролов справа от оси',
+          'поле даты — dateField (yyyy-MM-dd, календарь, очистка)',
+          'нативного type=date в полосе нет',
+        ],
+      ),
+  },
+  {
+    name: 'волна 24: overlay панели — проверка краснеет без overlay',
+    run: () =>
+      assert.equal(
+        requirementCheckViolations(
+          "mountFilterPanelFrame({ container: stage, fixedPlacement: 'side' });",
+          SCREEN_WIRING_CHECKS.filter(
+            (check) => check.name === 'волна 24: каркас панели отбора — overlay на stage',
+          ),
+          'SCREEN_WIRING_CHECKS',
         ).length,
         1,
       ),
@@ -3024,6 +3190,78 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
         1,
       ),
   },
+  {
+    name: 'волна 24: порядок контролов — проверка краснеет при старом порядке',
+    run: () =>
+      assert.equal(
+        requirementCheckViolations(
+          'controls.append(jumpEndBtn, playBtn, recordToggle.root, dateRoot);',
+          SINGLE_ROW_CHECKS.filter(
+            (check) => check.name === 'порядок контролов справа от оси',
+          ),
+          'SINGLE_ROW_CHECKS',
+        ).length,
+        1,
+      ),
+  },
+  {
+    name: 'волна 24: dateField — проверка краснеет при возврате fieldInput type=date',
+    run: () =>
+      assert.equal(
+        requirementCheckViolations(
+          "const d = fieldInput({ type: 'date' });",
+          SINGLE_ROW_CHECKS.filter(
+            (check) => check.name === 'поле даты — dateField (yyyy-MM-dd, календарь, очистка)',
+          ),
+          'SINGLE_ROW_CHECKS',
+        ).length,
+        1,
+      ),
+  },
+  {
+    name: 'волна 24: previewNew по умолчанию — проверка краснеет при false',
+    run: () =>
+      assert.equal(
+        requirementCheckViolations(
+          'showDiary: false, previewNew: false,',
+          DIARY_STATE_CHECKS.filter(
+            (check) => check.name === 'волна 24: previewNew по умолчанию включён',
+          ),
+          'DIARY_STATE_CHECKS',
+        ).length,
+        1,
+      ),
+  },
+  {
+    name: 'волна 24: previewNew в setData — проверка краснеет без опции',
+    run: () =>
+      assert.equal(
+        requirementCheckViolations(
+          'selectionActive: appliedFilter !== null,',
+          SCREEN_WIRING_CHECKS.filter(
+            (check) => check.name === 'волна 24: previewNew входит в setData движка',
+          ),
+          'SCREEN_WIRING_CHECKS',
+        ).length,
+        1,
+      ),
+  },
+  {
+    name: 'волна 24: опция previewNew — проверка краснеет без checkboxRow',
+    run: () =>
+      assert.equal(
+        requirementCheckViolations(
+          "checkboxRow({ label: t('timelapse.settings.previewNew'), checked: previewNew });",
+          SETTINGS_FACADE_CHECKS.filter(
+            (check) =>
+              check.name ===
+              'волна 24: опция «Предварительный показ новых мыслей» — штатный checkboxRow',
+          ),
+          'SETTINGS_FACADE_CHECKS',
+        ).length,
+        1,
+      ),
+  },
 ];
 
 /**
@@ -3033,8 +3271,9 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
  */
 const SELF_CHECK_BASELINE: readonly string[] = [
   'facadeViolations: нет uiSlider — красный',
-  'facadeViolations: нет fieldInput — красный',
-  'facadeViolations: поле даты не type=date — красный',
+  'facadeViolations: нет dateField — красный',
+  'facadeViolations: нативное type=date в полосе — красный',
+  'facadeViolations: type=date атрибутом в полосе — красный',
   'facadeViolations: собственный range — красный',
   'facadeViolations: фасады на месте — чисто',
   'stripClassViolations: пустая линия — красный',
@@ -3122,6 +3361,16 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'волна 23: перечень проверок панели отбора не снят',
   'волна 23: команды панели отбора — проверка краснеет без набора «timelapse»',
   'волна 23: снятие набора команд — проверка краснеет без unregisterFilterPanelCommands',
+  'волна 24: перечень проверок экрана не снят',
+  'волна 24: перечень проверок диалога настроек не снят',
+  'волна 24: перечень проверок состояния previewNew не снят',
+  'волна 24: перечень проверок поля даты и порядка не снят',
+  'волна 24: overlay панели — проверка краснеет без overlay',
+  'волна 24: порядок контролов — проверка краснеет при старом порядке',
+  'волна 24: dateField — проверка краснеет при возврате fieldInput type=date',
+  'волна 24: previewNew по умолчанию — проверка краснеет при false',
+  'волна 24: previewNew в setData — проверка краснеет без опции',
+  'волна 24: опция previewNew — проверка краснеет без checkboxRow',
 ];
 
 /**
@@ -3583,7 +3832,7 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '8ffd8761ed2e48f6';
+const SELF_SOURCE_SKELETON_HASH = '0c05a70a4ff601e3';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: '6337efa6f0ff1076' },

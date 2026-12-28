@@ -27,6 +27,7 @@ import {
   BookOpen,
   Calendar,
   CalendarDays,
+  Camera,
   CheckCheck,
   ChevronDown,
   ChevronsDown,
@@ -194,13 +195,15 @@ export type IconName =
   | 'hash'
   // Кнопки таймлапса (0.18.1, задача ff013396, ревизия 6): Play/Square —
   // «Старт»/«Стоп», SkipBack/SkipForward — к началу/концу шкалы, Video —
-  // переключатель записи ролика, Maximize — «Вписать сеть».
+  // переключатель записи ролика, Maximize — «Вписать сеть», Camera — кнопка
+  // «Сделать скриншот» (волна 24, требование 44ab45ce).
   | 'play'
   | 'stop'
   | 'skip-back'
   | 'skip-forward'
   | 'video'
-  | 'maximize';
+  | 'maximize'
+  | 'camera';
 
 /**
  * Значки обвязки: kebab-имя проекта → узел Lucide (`IconNode`). Именованные
@@ -287,6 +290,7 @@ const CHROME_ICONS: Record<IconName, IconNode> = {
   'skip-forward': SkipForward,
   video: Video,
   maximize: Maximize,
+  camera: Camera,
 };
 
 /** Имена значков обвязки — каталог в порядке объявления. */

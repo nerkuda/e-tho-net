@@ -37,7 +37,7 @@
 
     {
       "name": "initial-state",
-      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const area = document.querySelector('.timelapse-canvas-area'); const strip = document.querySelector('.diarystrip'); const slider = document.querySelector('.timestrip-slider'); const date = document.querySelector('.timestrip-date'); const panels = [...document.querySelectorAll('[data-panel-id^=\"screen.timelapse\"]')].map((el) => el.getAttribute('data-panel-id')).sort(); const engine = document.querySelector('.timelapse-canvas'); return { showDiary: v?.dataset.timelapseShowDiary ?? '', hideInactive: v?.dataset.timelapseHideInactive ?? '', filterPanelVisible: v?.dataset.timelapseFilterPanelVisible ?? '', filtersHidden: area?.classList.contains('fp-hidden') === true, diaryHidden: strip?.hidden === true, positionAtStart: v?.dataset.timelapsePosition === v?.dataset.timelapseRangeStart, panels, engineTabIndex: engine?.tabIndex ?? -1, sliderType: slider?.getAttribute('type') ?? '', dateType: date?.getAttribute('type') ?? '' }; })()",
+      "probe": "(() => { const v = document.querySelector('.timelapse-view'); const area = document.querySelector('.timelapse-stage'); const strip = document.querySelector('.diarystrip'); const slider = document.querySelector('.timestrip-slider'); const dateInput = document.querySelector('.timestrip-date input'); const panels = [...document.querySelectorAll('[data-panel-id^=\"screen.timelapse\"]')].map((el) => el.getAttribute('data-panel-id')).sort(); const engine = document.querySelector('.timelapse-canvas'); return { showDiary: v?.dataset.timelapseShowDiary ?? '', hideInactive: v?.dataset.timelapseHideInactive ?? '', filterPanelVisible: v?.dataset.timelapseFilterPanelVisible ?? '', filtersHidden: area?.classList.contains('fp-hidden') === true, diaryHidden: strip?.hidden === true, positionAtStart: v?.dataset.timelapsePosition === v?.dataset.timelapseRangeStart, panels, engineTabIndex: engine?.tabIndex ?? -1, sliderType: slider?.getAttribute('type') ?? '', dateType: dateInput?.getAttribute('type') ?? '' }; })()",
       "expect": {
         "showDiary": "false",
         "hideInactive": "false",
@@ -54,7 +54,7 @@
         ],
         "engineTabIndex": 0,
         "sliderType": "range",
-        "dateType": "date"
+        "dateType": "text"
       }
     },
 
@@ -126,8 +126,8 @@
     { "name": "slider-focused", "waitFor": "document.activeElement?.classList.contains('timestrip-slider') === true", "timeout": 10000 },
     {
       "name": "timeline-entry-probe",
-      "probe": "(() => { const a = document.activeElement; const d = document.querySelector('.timestrip-date'); return { activeSlider: a?.classList.contains('timestrip-slider') === true, tag: a?.tagName ?? '', type: a?.getAttribute('type') ?? '', disabled: a?.disabled === true, insideTimeline: a?.closest('[data-panel-id]')?.getAttribute('data-panel-id') === 'screen.timelapse.timeline', dateTag: d?.tagName ?? '', dateType: d?.getAttribute('type') ?? '', dateDisabled: d?.disabled === true }; })()",
-      "expect": { "activeSlider": true, "tag": "INPUT", "type": "range", "disabled": false, "insideTimeline": true, "dateTag": "INPUT", "dateType": "date", "dateDisabled": false }
+      "probe": "(() => { const a = document.activeElement; const d = document.querySelector('.timestrip-date input'); return { activeSlider: a?.classList.contains('timestrip-slider') === true, tag: a?.tagName ?? '', type: a?.getAttribute('type') ?? '', disabled: a?.disabled === true, insideTimeline: a?.closest('[data-panel-id]')?.getAttribute('data-panel-id') === 'screen.timelapse.timeline', dateTag: d?.tagName ?? '', dateType: d?.getAttribute('type') ?? '', dateDisabled: d?.disabled === true }; })()",
+      "expect": { "activeSlider": true, "tag": "INPUT", "type": "range", "disabled": false, "insideTimeline": true, "dateTag": "INPUT", "dateType": "text", "dateDisabled": false }
     },
 
     { "name": "arrow-snapshot", "eval": "(() => { const v = document.querySelector('.timelapse-view'); const s = document.querySelector('.timestrip-slider'); window.__arrowBefore = { pos: Number(v.dataset.timelapsePosition), value: Number(s.value) }; return 'ok'; })()" },
@@ -226,7 +226,7 @@
     { "name": "jump-filters", "key": "o", "modifiers": ["ctrl", "shift"] },
     {
       "name": "filters-jump-applied",
-      "waitFor": "(() => { const p = document.querySelector('[data-panel-id=\"screen.timelapse.filters\"]'); const c = document.querySelector('.timelapse-canvas-area'); const v = document.querySelector('.timelapse-view'); return p !== null && p.contains(document.activeElement) && c !== null && !c.classList.contains('fp-hidden') && v?.dataset.timelapseFilterPanelVisible === 'true' && document.querySelector('.ui-panel-current') === null; })()",
+      "waitFor": "(() => { const p = document.querySelector('[data-panel-id=\"screen.timelapse.filters\"]'); const c = document.querySelector('.timelapse-stage'); const v = document.querySelector('.timelapse-view'); return p !== null && p.contains(document.activeElement) && c !== null && !c.classList.contains('fp-hidden') && v?.dataset.timelapseFilterPanelVisible === 'true' && document.querySelector('.ui-panel-current') === null; })()",
       "timeout": 15000
     },
     {

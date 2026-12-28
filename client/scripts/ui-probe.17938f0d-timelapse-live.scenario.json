@@ -105,11 +105,11 @@
     },
     {
       "name": "type-exact-date",
-      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '2026-10-10'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date input'); if (inp === null) throw new Error('no-date-input'); inp.value = '2026-10-10'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
     },
     {
       "name": "exact-date-position",
-      "probe": "(async () => { const view = document.querySelector('.timelapse-view'); const list = await window.etn.networks.list(); const net = list.find((n) => n.id === '{{networkId}}'); const fdw = net?.first_day_of_week ?? 1; const d = new Date(2026, 9, 10); const jsDow = d.getDay(); const fdwJs = fdw === 7 ? 0 : fdw; const offset = (jsDow - fdwJs + 7) % 7; const weekStart = new Date(d.getFullYear(), d.getMonth(), d.getDate() - offset).getTime(); const hl = document.querySelector('.timestrip-highlight'); const pos = Number(view.dataset.timelapsePosition); const inp = document.querySelector('.timestrip-controls .timestrip-date'); const pd = new Date(pos); const pad = (n) => (n < 10 ? '0' + n : String(n)); const posDay = pd.getFullYear() + '-' + pad(pd.getMonth() + 1) + '-' + pad(pd.getDate()); return { positionEqualsPeriodStart: pos === weekStart, inputShowsPositionDay: inp.value === posDay && inp.value.startsWith('2026-10-'), highlightStartsAtPosition: Number(hl?.getAttribute('data-period-start')) === pos, cameraCleared: view.dataset.timelapseCameraTarget === '', atTodayFalse: view.dataset.timelapseAtToday === 'false' }; })()",
+      "probe": "(async () => { const view = document.querySelector('.timelapse-view'); const list = await window.etn.networks.list(); const net = list.find((n) => n.id === '{{networkId}}'); const fdw = net?.first_day_of_week ?? 1; const d = new Date(2026, 9, 10); const jsDow = d.getDay(); const fdwJs = fdw === 7 ? 0 : fdw; const offset = (jsDow - fdwJs + 7) % 7; const weekStart = new Date(d.getFullYear(), d.getMonth(), d.getDate() - offset).getTime(); const hl = document.querySelector('.timestrip-highlight'); const pos = Number(view.dataset.timelapsePosition); const inp = document.querySelector('.timestrip-controls .timestrip-date input'); const pd = new Date(pos); const pad = (n) => (n < 10 ? '0' + n : String(n)); const posDay = pd.getFullYear() + '-' + pad(pd.getMonth() + 1) + '-' + pad(pd.getDate()); return { positionEqualsPeriodStart: pos === weekStart, inputShowsPositionDay: inp.value === posDay && inp.value.startsWith('2026-10-'), highlightStartsAtPosition: Number(hl?.getAttribute('data-period-start')) === pos, cameraCleared: view.dataset.timelapseCameraTarget === '', atTodayFalse: view.dataset.timelapseAtToday === 'false' }; })()",
       "expect": {
         "positionEqualsPeriodStart": true,
         "inputShowsPositionDay": true,
@@ -188,9 +188,9 @@
     {
       "name": "filter-panel-ready-to-open",
       "timeout": 20000,
-      "waitFor": "document.querySelector('.timelapse-settings') === null && document.querySelector('.timelapse-canvas-area > .fp-toggle') !== null"
+      "waitFor": "document.querySelector('.timelapse-settings') === null && document.querySelector('.timelapse-stage > .fp-toggle') !== null"
     },
-    { "name": "filter-panel-open", "click": ".timelapse-canvas-area > .fp-toggle" },
+    { "name": "filter-panel-open", "click": ".timelapse-stage > .fp-toggle" },
     {
       "name": "filter-panel-ready",
       "timeout": 20000,
@@ -277,7 +277,7 @@
     },
     {
       "name": "future-date",
-      "eval": "(() => { const view = document.querySelector('.timelapse-view'); window.__rangeBefore = [Number(view.dataset.timelapseRangeStart), Number(view.dataset.timelapseRangeEnd)]; const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '2099-01-01'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+      "eval": "(() => { const view = document.querySelector('.timelapse-view'); window.__rangeBefore = [Number(view.dataset.timelapseRangeStart), Number(view.dataset.timelapseRangeEnd)]; const inp = document.querySelector('.timestrip-controls .timestrip-date input'); if (inp === null) throw new Error('no-date-input'); inp.value = '2099-01-01'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
     },
     {
       "name": "future-date-clamped",

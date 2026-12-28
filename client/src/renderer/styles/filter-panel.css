@@ -72,6 +72,40 @@
   border-right: none;
 }
 
+/* Overlay-режим (волна 24, требование b7227b2b): панель лежит поверх
+   содержимого контейнера слева до нижнего края вида и не сжимает его;
+   ширина — переменная `--fp-panel-size` (каркас ставит её из сохранённого
+   размера и при перетаскивании). Контейнер остаётся единым `fp-host`. */
+.fp-host.fp-overlay {
+  flex-direction: column;
+}
+
+.fp-host.fp-overlay > .fp-panel {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 20;
+  width: var(--fp-panel-size, 300px);
+  max-height: none;
+  box-sizing: border-box;
+  overflow: auto;
+}
+
+.fp-host.fp-overlay > .fp-splitter {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--fp-panel-size, 300px) - 2px);
+  z-index: 21;
+  flex: 0 0 4px;
+  width: 4px;
+}
+
+.fp-host.fp-overlay > .fp-toggle {
+  z-index: 22;
+}
+
 .fp-host.fp-hidden > .fp-panel,
 .fp-host.fp-hidden > .fp-splitter {
   display: none;

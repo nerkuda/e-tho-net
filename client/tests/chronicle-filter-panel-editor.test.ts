@@ -96,6 +96,47 @@ describe('панель «Дневника» — единый редактор о
     });
   });
 
+  it('волна 24: chronicleFilterHasCriteria — дефолт $today–$today, пустое дерево и сортировка не критерий', async () => {
+    const panel = await panelModule();
+    panel.setFilterState(panel.applyChroniclePeriod(panel.getFilterState(), '$today', '$today') as never);
+    assert.equal(panel.chronicleFilterHasCriteria(), false, 'дефолт хроники $today–$today не считается');
+    panel.setFilterState(panel.applyChroniclePeriod(panel.getFilterState(), '$monthStart', '$monthEnd') as never);
+    assert.equal(panel.chronicleFilterHasCriteria(), true, 'другой период — отбор задан');
+    panel.setFilterState(panel.applyChroniclePeriod(panel.getFilterState(), '', '') as never);
+    assert.equal(panel.chronicleFilterHasCriteria(), false, 'пустое дерево (нет условий) не считается');
+    panel.setFilterState({
+      ...panel.getFilterState(),
+      tree: {
+        kind: 'group',
+        op: 'and',
+        children: [
+          {
+            kind: 'leaf',
+            entity: { kind: 'record_title' },
+            operator: 'matches',
+            value: { kind: 'scalar', value: 'кот' },
+          },
+        ],
+      },
+    } as never);
+    assert.equal(panel.chronicleFilterHasCriteria(), true, 'дополнительное условие — отбор задан');
+    panel.setFilterState({
+      ...panel.getFilterState(),
+      tree: { kind: 'group', op: 'and', children: [] },
+      order: 'asc',
+    } as never);
+    panel.setFilterState({
+      ...panel.applyChroniclePeriod(panel.getFilterState(), '$today', '$today'),
+      order: 'desc',
+    } as never);
+    assert.equal(panel.chronicleFilterHasCriteria(), false, 'направление сортировки не критерий');
+    panel.setFilterState({
+      ...panel.getFilterState(),
+      tree: { kind: 'group', op: 'and', children: [] },
+      order: 'asc',
+    } as never);
+  });
+
   /**
    * Ошибка 167860ac: вход в «Дневник» без отбора обязан дать период «текущая
    * дата». `defaultChroniclePeriod` — чистая добавка к чтению снимка (обёртка

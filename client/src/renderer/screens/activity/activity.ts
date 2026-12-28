@@ -34,7 +34,12 @@ import {
   sameFilterIssues,
   type FilterIssue,
 } from '../../lib/filter-diagnostics.js';
-import { ACTIVITY_ACTION_FILTERS, buildFilterAst, parseActivityCriteriaTreeDetailed } from '../../lib/filter-builder.js';
+import {
+  ACTIVITY_ACTION_FILTERS,
+  buildFilterAst,
+  filterTreeHasAnyCriteria,
+  parseActivityCriteriaTreeDetailed,
+} from '../../lib/filter-builder.js';
 import type { FilterTreeData } from '../../lib/filter-tree.js';
 import type { FilterValueEnumOption } from '../../lib/filter-value.js';
 import { resolveFirstDayOfWeek } from '../../lib/dates.js';
@@ -185,6 +190,19 @@ let panelWidth: number | null = null;
 /** Рукоятка общего каркаса панели отбора (скрытость/положение/размер). */
 let activityFrame: FilterPanelFrameHandle | null = null;
 /**
+ * Применённый отбор ленты задан (волна 24, требование 7bc5c36d): пустой
+ * фильтр условием не считается; индикатор кнопки панели отборов включается
+ * только при скрытой панели.
+ */
+let appliedHasCriteria = false;
+
+/** Индикатор кнопки панели отборов: применён отбор, панель скрыта. */
+function syncActivityFilterIndicator(): void {
+  const frame = activityFrame;
+  if (frame === null) return;
+  frame.setIndicator(appliedHasCriteria && frame.isHidden());
+}
+/**
  * Условия прежнего плоского пресета, отброшенные профилем «события» при
  * миграции (`parseActivityState` → `dropped`). Показываются жёлтой диагностикой
  * футера, пока пользователь не тронул отбор: потеря видна, а не молчит.
@@ -243,6 +261,8 @@ export async function ensureActivityInitialised(): Promise<void> {
   total = 0;
   offset = 0;
   filter = createDefaultActivityFilter();
+  appliedHasCriteria = false;
+  syncActivityFilterIndicator();
   migrationDropped = [];
   serverIssues = [];
   panelWidth = null;
@@ -423,7 +443,11 @@ export function mountActivity(hostEl: HTMLElement): () => void {
     minSizeTop: 80,
     maxSizeTop: 600,
     legacySize: () => panelWidth,
+    onHiddenChange: () => {
+      syncActivityFilterIndicator();
+    },
   });
+  syncActivityFilterIndicator();
   // Панель отборов — экранная панель (af1b8485 п. 6, задача 49c66a95): есть на
   // экранах, где смонтирован каркас. Скрытие каркасом (`fp-hidden`) убирает
   // панель с экрана целиком (display:none), оставляя плавающую кнопку
@@ -579,6 +603,8 @@ export function mountActivity(hostEl: HTMLElement): () => void {
     filterEditor = null;
     unsubscribe();
     unsubscribeUsers();
+    activityFrame = null;
+    appliedHasCriteria = false;
     host = null;
   };
 }
@@ -813,6 +839,10 @@ function dateToMs(value: string, endOfDay: boolean): number | null {
 async function applyQuery(): Promise<void> {
   const networkId = store.state.networkId;
   if (networkId === null || tableWrap === null) return;
+  // Волна 24 (требование 7bc5c36d): применённый отбор ленты задаёт индикатор
+  // кнопки панели отборов; пустой фильтр («вся лента») не считается.
+  appliedHasCriteria = filterTreeHasAnyCriteria(filter.tree ?? null);
+  syncActivityFilterIndicator();
   // Ответ адресуется паре на старте: после смены сети/вкладки запись строк
   // перетёрла бы состояние новой пары (ошибка 58c55bb9). Запрос ушёл в СВОЮ
   // сеть, поэтому 422 не даёт, но события чужой сети до перезапроса

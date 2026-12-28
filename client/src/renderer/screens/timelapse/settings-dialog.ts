@@ -189,6 +189,9 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
   // Волна 19 (задача bf964f1d): «Показывать дневниковые записи» — по умолчанию
   // выключено.
   let showDiary: boolean = opts.settings.showDiary === true;
+  // Волна 24 (требование d32c34cd): «Предварительный показ новых мыслей» — по
+  // умолчанию включён; старые вызовы без поля читаются как включённые.
+  let previewNew: boolean = opts.settings.previewNew !== false;
   // Волна 16: размеры имени над мини-облачком (группа «Параметры схемы»).
   let minNameWidth = clampMinNameWidthPx(opts.settings.minNameWidthPx);
   let maxNameWidth = clampMaxNameWidthPx(opts.settings.maxNameWidthPx);
@@ -263,6 +266,20 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
     },
   });
   qualityRow.append(qualityLabelEl, qualityControl.root);
+
+  // Волна 24 (требование d32c34cd): флажок «Предварительный показ новых мыслей»
+  // в группе «Параметры воспроизведения» сразу после качества ролика; включён
+  // по умолчанию.
+  const previewNewRow = div('timelapse-settings-row');
+  const previewNewControl = checkboxRow({
+    label: t('timelapse.settings.previewNew'),
+    checked: previewNew,
+    extraClass: 'timelapse-settings-preview-new',
+    onChange: (checked) => {
+      previewNew = checked;
+    },
+  });
+  previewNewRow.append(previewNewControl.row);
 
   // Волна 16: «Параметры схемы» — два целых поля в px как «Скорость»: ввод
   // принимает только корректное в диапазоне, при `change` — округление до
@@ -518,7 +535,7 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
     el('h3', 'settings-section-title', t('timelapse.settings.groupPlayback')),
     groupPlaybackBody,
   );
-  groupPlaybackBody.append(speedRow, qualityRow);
+  groupPlaybackBody.append(speedRow, qualityRow, previewNewRow);
 
   const body = div('timelapse-settings');
   body.append(groupScale, groupGraph, groupPlayback);
@@ -587,6 +604,7 @@ export function openTimelapseSettingsDialog(opts: OpenTimelapseSettingsOptions):
             minNameWidthPx: clampMinNameWidthPx(minNameWidth),
             maxNameWidthPx: clampMaxNameWidthPx(maxNameWidth),
             showDiary,
+            previewNew,
           });
         },
       },

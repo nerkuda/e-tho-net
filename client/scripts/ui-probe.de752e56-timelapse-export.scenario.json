@@ -16,7 +16,7 @@
     ]
   },
   "texts": {
-    "screenshot": { "ru": "Скриншот", "en": "Screenshot", "zh": "截图" },
+    "screenshot": { "ru": "Сделать скриншот", "en": "Take screenshot", "zh": "截图" },
     "recordToggle": {
       "ru": "Записывать ролик при воспроизведении",
       "en": "Record video during playback",
@@ -77,7 +77,7 @@
     },
     {
       "name": "export-controls",
-      "probe": "(() => { const bar = document.querySelector('.timelapse-toolbar'); const shot = bar?.querySelector('.timelapse-screenshot-btn'); const rec = document.querySelector('.timestrip-record'); const view = document.querySelector('.timelapse-view'); const label = (el) => (el?.textContent || '').trim(); return { toolbarPresent: bar !== null, screenshotInToolbar: shot !== null, recordInStrip: rec !== null && rec.closest('.timestrip-controls') !== null, recordNotInToolbar: bar?.querySelector('.timestrip-record') === null, fitInToolbar: bar?.querySelector('.timelapse-fit-btn') !== null, screenshotLabel: label(shot) === '{{text:screenshot}}', recordIcon: rec !== null && rec.querySelector('svg') !== null, recordTitle: rec?.getAttribute('aria-label') === '{{text:recordToggle}}', recordPressedFalse: rec?.getAttribute('aria-pressed') === 'false', screenshotEnabled: shot !== null && !shot.disabled, recordEnabled: rec !== null && !rec.disabled, screenshotDisabledAttr: view?.dataset.timelapseScreenshotDisabled === 'false', recordDisabledAttr: view?.dataset.timelapseRecordDisabled === 'false', recordArmedFalse: view?.dataset.timelapseRecordArmed === 'false', notRecording: view?.dataset.timelapseRecording === 'false', exportIdle: view?.dataset.timelapseExportBusy === 'false', playEnabled: view?.dataset.timelapsePlayDisabled === 'false' }; })()",
+      "probe": "(() => { const bar = document.querySelector('.timelapse-toolbar'); const shot = bar?.querySelector('.timelapse-screenshot-btn'); const rec = document.querySelector('.timestrip-record'); const view = document.querySelector('.timelapse-view'); const label = (el) => (el?.textContent || '').trim(); return { toolbarPresent: bar !== null, screenshotInToolbar: shot !== null, recordInStrip: rec !== null && rec.closest('.timestrip-controls') !== null, recordNotInToolbar: bar?.querySelector('.timestrip-record') === null, fitInToolbar: bar?.querySelector('.timelapse-fit-btn') !== null, screenshotLabel: (shot?.getAttribute('title') || '') === '{{text:screenshot}}' && (shot?.getAttribute('aria-label') || '') === '{{text:screenshot}}' && label(shot) === '' && shot?.querySelector('svg') !== null, recordIcon: rec !== null && rec.querySelector('svg') !== null, recordTitle: rec?.getAttribute('aria-label') === '{{text:recordToggle}}', recordPressedFalse: rec?.getAttribute('aria-pressed') === 'false', screenshotEnabled: shot !== null && !shot.disabled, recordEnabled: rec !== null && !rec.disabled, screenshotDisabledAttr: view?.dataset.timelapseScreenshotDisabled === 'false', recordDisabledAttr: view?.dataset.timelapseRecordDisabled === 'false', recordArmedFalse: view?.dataset.timelapseRecordArmed === 'false', notRecording: view?.dataset.timelapseRecording === 'false', exportIdle: view?.dataset.timelapseExportBusy === 'false', playEnabled: view?.dataset.timelapsePlayDisabled === 'false' }; })()",
       "expect": {
         "toolbarPresent": true,
         "screenshotInToolbar": true,
@@ -158,7 +158,7 @@
     },
     {
       "name": "move-to-today",
-      "eval": "(() => { const d = new Date(); const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = iso; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+      "eval": "(() => { const d = new Date(); const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; const inp = document.querySelector('.timestrip-controls .timestrip-date input'); if (inp === null) throw new Error('no-date-input'); inp.value = iso; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
     },
     {
       "name": "at-today",

@@ -149,7 +149,7 @@
     },
     {
       "name": "home-period-probe",
-      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const strip = document.querySelector('.diarystrip'); const win = document.querySelector('.diarystrip-window'); const chips = [...document.querySelectorAll('.diarystrip-chip')]; const children = [...(view ? view.children : [])]; const iCanvas = children.findIndex((c) => c.classList.contains('timelapse-canvas-area')); const iStrip = children.findIndex((c) => c.classList.contains('diarystrip')); const iHost = children.findIndex((c) => c.classList.contains('timelapse-strip-host')); const cs = strip ? getComputedStyle(strip) : null; const chip = chips[0]; const titleEl = chip ? chip.querySelector('.diarystrip-title') : null; const icon = chip ? chip.querySelector('.chip-icon svg') : null; const localDate = (iso) => { const d = new Date(iso); const p = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }; const period = localDate('{{homeIso}}'); return { showDiary: view?.dataset.timelapseShowDiary ?? '', visible: view?.dataset.timelapseDiaryVisible ?? '', count: view?.dataset.timelapseDiaryCount ?? '', overflow: view?.dataset.timelapseDiaryOverflow ?? '', scroll: view?.dataset.timelapseDiaryScroll ?? '', dense: view?.dataset.timelapseDiaryDense ?? '', contentWidthPositive: Number(view?.dataset.timelapseDiaryContentWidth ?? '0') > 0, renderedMatchesDom: Number(view?.dataset.timelapseDiaryRendered ?? '-1') === chips.length, hover: view?.dataset.timelapseDiaryHover ?? '', animating: view?.dataset.timelapseDiaryAnimating ?? '', playing: view?.dataset.timelapseDiaryPlaying ?? '', labels: view?.dataset.timelapseDiaryLabels ?? '', betweenCanvasAndHost: iCanvas >= 0 && iStrip > iCanvas && iHost > iStrip, stripTransparent: cs !== null && (cs.backgroundColor === 'rgba(0, 0, 0, 0)' || cs.backgroundColor === 'transparent'), stripBorderWidth: cs ? cs.borderTopWidth : '', stripHeight: strip ? Math.round(strip.getBoundingClientRect().height) : -1, windowHeight: win ? Math.round(win.getBoundingClientRect().height) : -1, chipCount: chips.length, chipId: chip ? (chip.getAttribute('data-diary-id') ?? '') : '', chipTitle: titleEl ? titleEl.textContent : '', hasPeriodSpan: chip ? chip.querySelector('.diarystrip-period') !== null : true, nativeTitleAbsent: chip ? chip.title === '' : false, markerKind: chip?.getAttribute('data-hp-kind') ?? '', markerId: chip?.getAttribute('data-hp-owner-id') ?? '', markerTitle: chip?.getAttribute('data-hp-title') ?? '', markerPeriodMatches: (chip?.getAttribute('data-hp-period') ?? '') === period, hasCalendarIcon: icon !== null, chipHeight: chip ? Math.round(chip.getBoundingClientRect().height) : -1 }; })()",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const strip = document.querySelector('.diarystrip'); const win = document.querySelector('.diarystrip-window'); const chips = [...document.querySelectorAll('.diarystrip-chip')]; const stageEl = view ? view.querySelector('.timelapse-stage') : null; const children = [...(stageEl ? stageEl.children : [])]; const iCanvas = children.findIndex((c) => c.classList.contains('timelapse-canvas-area')); const iStrip = children.findIndex((c) => c.classList.contains('diarystrip')); const iHost = children.findIndex((c) => c.classList.contains('timelapse-strip-host')); const cs = strip ? getComputedStyle(strip) : null; const chip = chips[0]; const titleEl = chip ? chip.querySelector('.diarystrip-title') : null; const icon = chip ? chip.querySelector('.chip-icon svg') : null; const localDate = (iso) => { const d = new Date(iso); const p = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }; const period = localDate('{{homeIso}}'); return { showDiary: view?.dataset.timelapseShowDiary ?? '', visible: view?.dataset.timelapseDiaryVisible ?? '', count: view?.dataset.timelapseDiaryCount ?? '', overflow: view?.dataset.timelapseDiaryOverflow ?? '', scroll: view?.dataset.timelapseDiaryScroll ?? '', dense: view?.dataset.timelapseDiaryDense ?? '', contentWidthPositive: Number(view?.dataset.timelapseDiaryContentWidth ?? '0') > 0, renderedMatchesDom: Number(view?.dataset.timelapseDiaryRendered ?? '-1') === chips.length, hover: view?.dataset.timelapseDiaryHover ?? '', animating: view?.dataset.timelapseDiaryAnimating ?? '', playing: view?.dataset.timelapseDiaryPlaying ?? '', labels: view?.dataset.timelapseDiaryLabels ?? '', betweenCanvasAndHost: iCanvas >= 0 && iStrip > iCanvas && iHost > iStrip, stripTransparent: cs !== null && (cs.backgroundColor === 'rgba(0, 0, 0, 0)' || cs.backgroundColor === 'transparent'), stripBorderWidth: cs ? cs.borderTopWidth : '', stripHeight: strip ? Math.round(strip.getBoundingClientRect().height) : -1, windowHeight: win ? Math.round(win.getBoundingClientRect().height) : -1, chipCount: chips.length, chipId: chip ? (chip.getAttribute('data-diary-id') ?? '') : '', chipTitle: titleEl ? titleEl.textContent : '', hasPeriodSpan: chip ? chip.querySelector('.diarystrip-period') !== null : true, nativeTitleAbsent: chip ? chip.title === '' : false, markerKind: chip?.getAttribute('data-hp-kind') ?? '', markerId: chip?.getAttribute('data-hp-owner-id') ?? '', markerTitle: chip?.getAttribute('data-hp-title') ?? '', markerPeriodMatches: (chip?.getAttribute('data-hp-period') ?? '') === period, hasCalendarIcon: icon !== null, chipHeight: chip ? Math.round(chip.getBoundingClientRect().height) : -1 }; })()",
       "expect": {
         "showDiary": "true",
         "visible": "true",
@@ -220,7 +220,7 @@
     },
     {
       "name": "goto-empty-period",
-      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '2026-11-11'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date input'); if (inp === null) throw new Error('no-date-input'); inp.value = '2026-11-11'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
     },
     {
       "name": "empty-period-ready",
@@ -260,7 +260,7 @@
     },
     {
       "name": "goto-overflow-period",
-      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '2026-09-16'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date input'); if (inp === null) throw new Error('no-date-input'); inp.value = '2026-09-16'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
     },
     {
       "name": "overflow-period-ready",
@@ -559,7 +559,7 @@
     },
     {
       "name": "goto-empty-reset",
-      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '2026-11-11'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date input'); if (inp === null) throw new Error('no-date-input'); inp.value = '2026-11-11'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
     },
     {
       "name": "empty-reset-ready",
@@ -568,7 +568,7 @@
     },
     {
       "name": "goto-overflow-reset",
-      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '2026-09-16'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date input'); if (inp === null) throw new Error('no-date-input'); inp.value = '2026-09-16'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
     },
     {
       "name": "overflow-reset-ready",
@@ -819,7 +819,7 @@
     },
     {
       "name": "goto-overflow-narrow",
-      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '2026-09-16'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date input'); if (inp === null) throw new Error('no-date-input'); inp.value = '2026-09-16'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
     },
     {
       "name": "overflow-narrow-ready",
@@ -911,7 +911,7 @@
     },
     {
       "name": "goto-today",
-      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date'); if (inp === null) throw new Error('no-date-input'); inp.value = '2099-01-01'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date input'); if (inp === null) throw new Error('no-date-input'); inp.value = '2099-01-01'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
     },
     {
       "name": "today-ready",

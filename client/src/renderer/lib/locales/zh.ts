@@ -1911,6 +1911,7 @@ export const zh = {
   'timelapse.settings.periodDateTitle': '时期边界日期',
   'timelapse.settings.hideInactive': '隐藏非当前想法',
   'timelapse.settings.showDiary': '显示日记记录',
+  'timelapse.settings.previewNew': '新想法预览',
   'timelapse.filterPanel.toggle': '想法筛选条件',
   'timelapse.filterPanel.setFilter': '设置筛选',
   'timelapse.scale.day': '日',

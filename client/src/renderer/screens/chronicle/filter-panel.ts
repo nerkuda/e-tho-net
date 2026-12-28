@@ -555,6 +555,18 @@ export function getFilterState(): FilterState {
 }
 
 /**
+ * Отбор «Дневника» задан (волна 24, требование 7bc5c36d): применённые условия
+ * отличаются от стартовых/дефолтных. Дефолт хроники «$today–$today» и пустое
+ * дерево условиями не считаются; направление сортировки не критерий.
+ */
+export function chronicleFilterHasCriteria(): boolean {
+  const tree = filter.tree ?? null;
+  if (tree === null || allLeaves(tree).length === 0) return false;
+  const defaultTree = applyChroniclePeriod(defaultState(), '$today', '$today').tree ?? null;
+  return canonicalFilterTree(tree) !== canonicalFilterTree(defaultTree);
+}
+
+/**
  * Сброс состояния панели к дефолтному. Зовётся при инициализации экрана на
  * НОВОЙ паре «сеть + вкладка»: панель — модульный синглтон и переживает
  * перемонтирование, поэтому отбор прежней сети попал бы в запрос новой

@@ -168,13 +168,15 @@ const FILTER_PANELS: readonly FilterPanelExpectation[] = [
     hiddenOf: 'hostEl',
   },
   // Волна 23 (ошибка 909ebbf3, требование a78dabe1): панель отборов
-  // таймлапса — тот же каркас (`fp-hidden` на `canvasArea`), подпись
-  // `panel.filters`; скрытая панель из обхода F6 выпадает.
+  // таймлапса — тот же каркас, подпись `panel.filters`; скрытая панель из
+  // обхода F6 выпадает. Волна 24 (требование b7227b2b): каркас вешается на
+  // единый `stage` (холст + лента + хост полосы), поэтому `fp-hidden` читается
+  // у `stage`.
   {
     file: 'screens/timelapse/timelapse.ts',
     id: 'screen.timelapse.filters',
     root: 'filterPanel.root',
-    hiddenOf: 'canvasArea',
+    hiddenOf: 'stage',
   },
 ];
 
@@ -1510,7 +1512,7 @@ describe('guard-screen-panels: центральные области экран�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '69979af6e4ba2c35';
+const SELF_SOURCE_SKELETON_HASH = '7c876d8aef4bd240';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и таблица самопроверки не пусты', hash: 'ed4a241c1e477f20' },
   { name: 'каждый экран объявляет свою панель с подписью и снимает её в teardown', hash: '632a75b816c39ed8' },
