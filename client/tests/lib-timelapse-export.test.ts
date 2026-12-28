@@ -3,9 +3,10 @@
  * задача de752e56, требования a67559cb, 81e1bff8, 7579ae3e, 0f425dca,
  * 65e4d452, 1f905f29; ADR 648922f3-c73c-47ce-b526-983e77b33772).
  *
- * Без DOM и Electron: выбор формата (MP4/H.264 → WebM), размеры кадра по
- * качеству, аккумулятор 30 кадров/с, место логотипа ETN, имя файла, разбор
- * data-URL, перенос названия облачка и тени.
+ * Без DOM и Electron: выбор формата (WebM/VP9 → VP8 → generic первым,
+ * MP4/H.264 запасной — ревизия 28.12.2026, ошибка e6f58d8f), размеры кадра
+ * по качеству, аккумулятор 30 кадров/с, место логотипа ETN, имя файла,
+ * разбор data-URL, перенос названия облачка и тени.
  */
 
 import assert from 'node:assert/strict';
@@ -46,26 +47,44 @@ import {
   cloudSize,
 } from '../src/renderer/lib/timelapse/layout.js';
 
-describe('export: формат и качество ролика (65e4d452, ADR экспорта)', () => {
-  it('первый кандидат — H.264 в MP4, есть запасной WebM', () => {
-    assert.equal(RECORDING_FORMAT_CANDIDATES[0]?.mimeType, 'video/mp4;codecs=avc1.42E01E');
-    assert.equal(RECORDING_FORMAT_CANDIDATES[0]?.extension, 'mp4');
-    assert.ok(
-      RECORDING_FORMAT_CANDIDATES.some((c) => c.extension === 'webm'),
-      'запасной WebM-формат присутствует',
+describe('export: формат и качество ролика (65e4d452, ревизия 28.12.2026 / e6f58d8f, ADR экспорта)', () => {
+  it('порядок кандидатов: WebM (VP9 → VP8 → generic) первым, MP4 (H.264) запасным', () => {
+    assert.deepEqual(
+      RECORDING_FORMAT_CANDIDATES.map((c) => `${c.mimeType}|${c.extension}`),
+      [
+        'video/webm;codecs=vp9|webm',
+        'video/webm;codecs=vp8|webm',
+        'video/webm|webm',
+        'video/mp4;codecs=avc1.42E01E|mp4',
+        'video/mp4;codecs=avc1|mp4',
+        'video/mp4|mp4',
+      ],
     );
   });
 
-  it('выбирается первый поддерживаемый формат; проверка идёт по порядку', () => {
+  it('при поддержке WebM выбирается WebM, проверка идёт по порядку', () => {
     const probed: string[] = [];
     const format = chooseRecordingFormat((mime) => {
       probed.push(mime);
-      return mime === 'video/webm;codecs=vp9';
+      return mime === 'video/webm;codecs=vp9' || mime === 'video/mp4';
     });
     assert.deepEqual(format, { mimeType: 'video/webm;codecs=vp9', extension: 'webm' });
     assert.deepEqual(
       probed,
-      RECORDING_FORMAT_CANDIDATES.slice(0, 4).map((c) => c.mimeType),
+      RECORDING_FORMAT_CANDIDATES.slice(0, 1).map((c) => c.mimeType),
+    );
+  });
+
+  it('без поддержки WebM — запасной путь MP4 (H.264)', () => {
+    const probed: string[] = [];
+    const format = chooseRecordingFormat((mime) => {
+      probed.push(mime);
+      return mime === 'video/mp4;codecs=avc1';
+    });
+    assert.deepEqual(format, { mimeType: 'video/mp4;codecs=avc1', extension: 'mp4' });
+    assert.deepEqual(
+      probed,
+      RECORDING_FORMAT_CANDIDATES.slice(0, 5).map((c) => c.mimeType),
     );
   });
 

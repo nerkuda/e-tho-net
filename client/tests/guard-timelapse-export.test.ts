@@ -11,7 +11,8 @@
  *     `export-recorder.ts`) не обращаются к серверу и сети: экспорт целиком
  *     локальный (требование 1f905f29).
  *  3. Константы требований: 30 кадров/с, качества 720p/1080p/4k (720/1080/
- *     2160), порядок форматов записи — сначала H.264 в MP4, затем WebM,
+ *     2160), порядок форматов записи — сначала WebM (VP9 → VP8 → generic),
+ *     затем MP4 (H.264) запасным (ревизия 28.12.2026, ошибка e6f58d8f),
  *     пропорции логотипа ETN.
  *  4. Три новых IPC-канала (`system.capturePage`, `system.writeClipboardImage`,
  *     `system.saveBinaryFile`) есть во всех трёх слоях: контракт `EtnApi`,
@@ -177,16 +178,24 @@ const EXPORT_REQUIREMENT_CONSTANTS: readonly RequirementCheck[] = [
     reason: 'качество ролика из настроек: 720p / Full HD / 4K (65e4d452)',
   },
   {
-    name: 'RECORDING_FORMAT_CANDIDATES: H.264 в MP4 первым',
+    name: 'RECORDING_FORMAT_CANDIDATES: WebM VP9 первым',
     pattern:
-      /export const RECORDING_FORMAT_CANDIDATES[^=]*=\s*\[\s*\{\s*mimeType: 'video\/mp4;codecs=avc1\.42E01E',\s*extension: 'mp4',?\s*\},/s,
-    reason: 'первый кандидат формата — H.264 в MP4 (65e4d452, ADR экспорта)',
+      /export const RECORDING_FORMAT_CANDIDATES[^=]*=\s*\[\s*\{\s*mimeType: 'video\/webm;codecs=vp9',\s*extension: 'webm',?\s*\},/s,
+    reason:
+      'первый кандидат формата — WebM VP9 (ревизия 28.12.2026, ошибка e6f58d8f, ADR экспорта)',
   },
   {
-    name: 'RECORDING_FORMAT_CANDIDATES: запасной WebM VP9/VP8',
+    name: 'RECORDING_FORMAT_CANDIDATES: WebM VP9/VP8/generic подряд',
     pattern:
       /mimeType: 'video\/webm;codecs=vp9',\s*extension: 'webm'[\s\S]*?mimeType: 'video\/webm;codecs=vp8',\s*extension: 'webm'[\s\S]*?mimeType: 'video\/webm',\s*extension: 'webm'/,
-    reason: 'запасные форматы WebM для сборки без H.264 (65e4d452)',
+    reason:
+      'форматы WebM идут первыми в порядке VP9 → VP8 → generic (ревизия 28.12.2026, e6f58d8f)',
+  },
+  {
+    name: 'RECORDING_FORMAT_CANDIDATES: MP4 (H.264) запасным после WebM',
+    pattern:
+      /mimeType: 'video\/webm',\s*extension: 'webm',?\s*\},\s*\{\s*mimeType: 'video\/mp4;codecs=avc1\.42E01E',\s*extension: 'mp4'/,
+    reason: 'MP4 (H.264) — запасной путь сборки без WebM (ревизия 28.12.2026, e6f58d8f)',
   },
   {
     name: 'LOGO_ASPECT_RATIO',
@@ -462,7 +471,8 @@ const RECORDER_CHECKS: readonly RequirementCheck[] = [
   {
     name: 'chooseRecordingFormat',
     pattern: /chooseRecordingFormat\(\(mime\) => MediaRecorder\.isTypeSupported\(mime\)\)/,
-    reason: 'формат выбирается по фактической поддержке сборки (MP4/H.264 → WebM)',
+    reason:
+      'формат выбирается по фактической поддержке сборки (WebM/VP9 → MP4/H.264, ревизия 28.12.2026)',
   },
   {
     name: 'engine.exportSnapshot()',
@@ -1468,7 +1478,7 @@ describe('guard: экспорт таймлапса — скриншот и ро�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'd6f1c3c6ea8830e5';
+const SELF_SOURCE_SKELETON_HASH = '1c5a51af8912e584';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'экспорт чист: без DOM, Electron и сервера; константы и форматы на месте', hash: '90cd960c644d0ba6' },
