@@ -125,7 +125,7 @@ export function screenshotDialogLabels(): DialogLabels {
   };
 }
 
-/** Диалог сохранения ролика таймлапса (MP4 или WebM по сборке). */
+/** Диалог сохранения ролика таймлапса (WebM или MP4 по сборке). */
 export function videoDialogLabels(): DialogLabels {
   return {
     title: t('dialog.saveVideo.title'),

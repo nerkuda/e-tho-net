@@ -2,7 +2,7 @@
  * Запись ролика таймлапса (задача de752e56, требования 7579ae3e, 0f425dca,
  * 65e4d452; ADR 648922f3-c73c-47ce-b526-983e77b33772): композитор кадров на
  * 2D-canvas (`export-canvas.ts`) → `canvas.captureStream(30)` →
- * `MediaRecorder` в выбранном сборкой формате (MP4/H.264, иначе WebM).
+ * `MediaRecorder` в выбранном сборкой формате (WebM/VP9, иначе MP4/H.264).
  *
  * Кадры подаются по `requestAnimationFrame` через аккумулятор 30 fps
  * (`recordFrameTick`): на один тик — не больше трёх кадров, отставание
@@ -50,8 +50,9 @@ export const RECORDER_TIMESLICE_MS = 1000;
 /**
  * Запускает запись ролика. `null` — запись невозможна: нет `MediaRecorder`,
  * сборка не поддерживает ни одного формата, движок не готов или canvas не
- * создался. Формат выбирается по фактической поддержке сборки: MP4 (H.264),
- * иначе WebM (требование 65e4d452).
+ * создался. Формат выбирается по фактической поддержке сборки: WebM
+ * (VP9/VP8), иначе MP4 (H.264) (решение 28.12.2026, ошибка e6f58d8f; ADR
+ * 648922f3).
  */
 export function startTimelapseRecording(
   options: RecordingStartOptions,
