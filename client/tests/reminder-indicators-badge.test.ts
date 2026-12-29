@@ -208,7 +208,7 @@ describe('индикатор напоминаний в облачке (ba827eb6)
     assert.ok(!cell.classList.contains('dim'), 'тусклой ячейки напоминаний больше нет');
   });
 
-  it('без напоминаний ⏰ нет ни в одном профиле; с напоминаниями — во всех', () => {
+  it('без напоминаний ⏰ нет ни в одном профиле; с напоминаниями — ровно одна во всех', () => {
     for (const profile of CLOUD_PROFILES) {
       reminderIndicatorInternals.setCache([]);
       const empty = createThoughtCloud({ id: 't1', title: 'Мысль' }, { profile });

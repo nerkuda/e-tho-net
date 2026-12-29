@@ -90,6 +90,9 @@ const CONVENTIONS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['screen.map', ['Alt+Shift+1']],
   ['screen.structures', ['Alt+Shift+2']],
   ['screen.chronicle', ['Alt+Shift+3']],
+  // «Таймлапс» (задача f94af44b): новый вид продолжает ряд — Alt+Shift+6;
+  // умолчания видов 1..5 пакета ad2229fd не переименовываются.
+  ['screen.timelapse', ['Alt+Shift+6']],
   ['screen.publications', ['Alt+Shift+4']],
   ['screen.activity', ['Alt+Shift+5']],
   ['app.settings', ['Ctrl+,', 'Meta+,']],
@@ -111,6 +114,9 @@ const CONVENTIONS: ReadonlyArray<readonly [string, readonly string[]]> = [
   // Команды и диалоги.
   ['app.commandPalette', ['Ctrl+F1']],
   ['app.shortcutEditor', ['Ctrl+F2']],
+  // Снимок окна (волна 26, задача 9ad1ea8d, решение заказчика 28.12.2026):
+  // Ctrl+F3 — глобальная команда вне ряда модальностей.
+  ['app.screenshot', ['Ctrl+F3']],
   ['palette.configureShortcut', ['F2']],
   // Добавление мысли (решения заказчика 2026-12-06, задача c2abc15f); механизм
   // `list.add` (Insert в списках и таблицах) проверяет сторож guard-insert-add.

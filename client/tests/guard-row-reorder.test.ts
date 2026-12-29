@@ -102,6 +102,15 @@ const DND_ALLOW = new Set([
   // закрытие поповера кликом вне и ресайзер-сплиттер.
   'lib/ui/popover.ts',
   'lib/ui/splitter.ts',
+  // Ползунок полосы времени (ревизия 24.12.2026 по приёмке заказчика, ошибка
+  // 24bd993c): нативный `<input type="range">` фасада `uiSlider` растянут по
+  // оси; mousedown/mouseup только поднимают и снимают подсветку захвата
+  // (`data-timelapse-dragging`), сам drag ведёт браузер — не перестановка строк.
+  'lib/timelapse/time-strip.ts',
+  // Перетаскивание мысли-эллипса в таймлапсе (ревизия 24.12.2026 по приёмке
+  // заказчика, ошибка 24bd993c): pointer-жест двигает ноду графа cosmos и её
+  // связи, а не строки списка (как canvas/canvas.ts и canvas/drag-cloud.ts).
+  'lib/timelapse/engine.ts',
 ]);
 
 /** Нативный HTML5 DnD, pointer- и mouse-драг. */
@@ -265,7 +274,7 @@ describe('guard: единственный канал row-reorder (223f7d50)', ()
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'fe4dea39cce04add';
+const SELF_SOURCE_SKELETON_HASH = 'e8e14f5b05744ef9';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'компонента объявлена и переиспользует общий drag-фасад, а не свой жест', hash: '4f49ae74506dae9c' },
   { name: 'демо-стенд поставлен вместе с задачей (список-прототип, не потребители)', hash: 'f0b88ff92ea0a47c' },

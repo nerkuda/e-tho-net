@@ -1,0 +1,344 @@
+{
+  "name": "ff013396-timelapse-history",
+  "description": "Волна 25, 28.12.2026 (ошибка 56637a57): наполнение облачка пропорционально облачку — кегль 12..64 по влезанию (сетка шаг 2), иконка 0.4 высоты (fillMetricsWave25); проверки исправлены под новые метрики (alphaFontFitted, alphaIconProportional, alphaFillDrawn, alphaMaxLinesPositive, miniNoFill). GUI-сценарий задачи ff013396 (волна 4 ТП aa432b2b, сценарий d90ed9f3 «посмотреть историю сети»; ревизия 24.12.2026 по приёмке заказчика, ошибка 24bd993c; ревизия 3, 24.12.2026 — пилюля панели закреплённых, подпись только типизированной связи, усиленный драг с медленными шагами и ассертом «сосед сместился ≥30 %», дефолтная иконка детального облачка; ревизия 4, 24.12.2026 — кегль 12 px и иконка 18 px фиксированы на экране при двух зумах (detail и mini), перенос текста по ширине (maxTextLines), локальная физика драга без глобального разогрева: сосед следует ≥20 % смещения (и уже на середине драга), счётчик отрисованных узлов drawnNodes постоянен во время драга (отсечка внеэкранных отключена)): движок таймлапса force-graph (Canvas 2D + d3-force/d3-zoom) на холсте вида; облачка-силуэты и имена рисуются в canvas движка, DOM-слоя эллипсов нет, состояние читается программно (window.__etnTimelapseProbe). Проверяет: старт в начале диапазона (видна только HOME, кадр 1 мысль / 0 связей, облачко-пилюля в canvas), «Старт» с перемоткой пустых промежутков плашкой «Перемотка…» и остановкой на «сегодня» (все мысли и связи снимка на кадре, кнопка «Старт» недоступна), предупреждения о медленности нет; физику перетаскивания на паузе (медленный драг Beta мышью, 20 промежуточных событий: Beta сдвинут, связанная Alpha следует по пружине и смещается ≥30 % смещения Beta, усиление физики dragBoost активно во время драга и снято после, масштаб не меняется, клик по завершении драга не открывает «Дневник»); наведение на нетипизированную связь не показывает подпись типа; переход датой к периоду записи Alpha (кадр HOME+Alpha, связей 0, два облачка в canvas); поиск мысли наводит камеру (камера-цель и рост зума), облачко при детальном масштабе переходит в обычный профиль (detail = 1), дефолтная иконка мысли отрисована (iconKind = default, iconDrawn, defaultSrcReady); колесо мыши плавно отдаляет (штатный d3-zoom) до мини-облачков (detail = 0, форма пилюли сохраняется, имя сверху рисуется в canvas); клик по мини-облачку на паузе открывает вкладку «Дневник» на записи периода. Тексты не сверяются — только DOM и программные значения. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ff013396-timelapse-history.scenario.json --out .tmp/ff013396/gui-history.; ревизия 5, 24.12.2026 — драг идёт штатной волновой физикой force-graph без lerp-хака: ассерт «Beta сместилась вниз» снят (после отпускания связка возвращается к своей связи, и вертикальная составляющая сетевого смещения Beta может измениться знак при смещении вправо), сохранены проверки смещения Beta вправо и далеко, следование Alpha ≥ 20 % смещения Beta (в т.ч. на середине драга), буст пружин перетаскиваемой мысли активен во время драга и снят после.",
+  "timeout": 180000,
+  "stand": {
+    "stubMain": true,
+    "scenarioSeed": "ui-probe.17938f0d-timelapse-seed.mjs"
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.view-switch') !== null"
+    },
+    {
+      "name": "switch-to-timelapse",
+      "key": "6",
+      "modifiers": [
+        "alt",
+        "shift"
+      ]
+    },
+    {
+      "name": "timelapse-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.timelapse-view[data-timelapse-history-state=\"ready\"]') !== null"
+    },
+    {
+      "name": "engine-initial-frame",
+      "timeout": 30000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const c = document.querySelector('.timelapse-canvas'); return c !== null && c.dataset.timelapseEngine === 'force-graph' && Number(c.dataset.timelapseOpenMs || '0') > 0 && view.dataset.timelapseFrameThoughts === '1' && view.dataset.timelapseFrameLinks === '0'; })()"
+    },
+    {
+      "name": "engine-initial-probe",
+      "probe": "(async () => { const view = document.querySelector('.timelapse-view'); const c = document.querySelector('.timelapse-canvas'); const history = await window.etn.networks.timelapseHistory('{{networkId}}'); const stubTitle = document.querySelector('.timelapse-view .canvas-empty .ui-empty__title'); const p = typeof window.__etnTimelapseProbe === 'function' ? window.__etnTimelapseProbe() : null; const node = p === null || p === undefined ? null : (p.nodes[0] ?? null); return { engineForceGraph: c?.dataset.timelapseEngine === 'force-graph', canvasPresent: c !== null, graphCanvasPresent: document.querySelector('.timelapse-graph canvas') !== null, cloudMode: view.dataset.timelapseCloudMode, probeReady: p !== null && p !== undefined && p.ready === true, probeEngine: p?.engine === 'force-graph', probeCloudMode: p?.cloudMode === 'clouds', probeNodeCountOne: p !== null && p !== undefined && Array.isArray(p.nodes) && p.nodes.length === 1, homeNodePresent: p !== null && p !== undefined && p.nodes.some((n) => n.id === '{{homeId}}'), cloudHasShape: node !== null && node.width > node.height && node.height > 0, detailInRange: node !== null && node.detail >= 0 && node.detail <= 1, domCloudsAbsent: document.querySelectorAll('.timelapse-cloud, .timelapse-ellipse, .timelapse-cloud-name').length === 0, frameThoughtsOne: view.dataset.timelapseFrameThoughts === '1', frameLinksZero: view.dataset.timelapseFrameLinks === '0', atStart: Number(view.dataset.timelapsePosition) === Number(view.dataset.timelapseRangeStart), playEnabled: view.dataset.timelapsePlayDisabled === 'false', openMsPositive: Number(c?.dataset.timelapseOpenMs || '0') > 0, webglAvailable: view.dataset.timelapseWebglUnavailable === 'false', budgetBannerAbsent: document.querySelector('.timelapse-budget-warning') === null, visibleCountsMatch: Number(view.dataset.timelapseVisibleThoughts) === history.thoughts.length && Number(view.dataset.timelapseVisibleLinks) === history.links.length, stubTitlePresent: stubTitle !== null && (stubTitle.textContent || '').trim().length > 0 }; })()",
+      "expect": {
+        "engineForceGraph": true,
+        "canvasPresent": true,
+        "graphCanvasPresent": true,
+        "cloudMode": "clouds",
+        "probeReady": true,
+        "probeEngine": true,
+        "probeCloudMode": true,
+        "probeNodeCountOne": true,
+        "homeNodePresent": true,
+        "cloudHasShape": true,
+        "detailInRange": true,
+        "domCloudsAbsent": true,
+        "frameThoughtsOne": true,
+        "frameLinksZero": true,
+        "atStart": true,
+        "playEnabled": true,
+        "openMsPositive": true,
+        "webglAvailable": true,
+        "budgetBannerAbsent": true,
+        "visibleCountsMatch": true,
+        "stubTitlePresent": true
+      }
+    },
+    {
+      "name": "install-play-observer",
+      "eval": "(() => { const view = document.querySelector('.timelapse-view'); const skip = document.querySelector('.timestrip-skip'); window.__tlPlay = { positions: [Number(view.dataset.timelapsePosition)], skips: 0 }; const record = () => { const p = Number(view.dataset.timelapsePosition); if (!window.__tlPlay.positions.includes(p)) window.__tlPlay.positions.push(p); if (skip !== null && !skip.hidden) window.__tlPlay.skips += 1; }; const mo = new MutationObserver(record); mo.observe(view, { attributes: true, attributeFilter: ['data-timelapse-position', 'data-timelapse-at-today', 'data-timelapse-playing'] }); if (skip !== null) mo.observe(skip, { attributes: true, attributeFilter: ['hidden'] }); window.__tlPlay.mo = mo; return 'ok'; })()"
+    },
+    {
+      "name": "start-playback",
+      "click": ".timestrip-play"
+    },
+    {
+      "name": "playback-playing",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.timelapse-view')?.dataset.timelapsePlaying === 'true'"
+    },
+    {
+      "name": "playback-reaches-today",
+      "timeout": 60000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); return view?.dataset.timelapsePlaying === 'false' && view.dataset.timelapseAtToday === 'true'; })()"
+    },
+    {
+      "name": "playback-result",
+      "probe": "(async () => { const view = document.querySelector('.timelapse-view'); const history = await window.etn.networks.timelapseHistory('{{networkId}}'); const p = window.__tlPlay; p.mo?.disconnect(); const pos = Number(view.dataset.timelapsePosition); const rangeEnd = Number(view.dataset.timelapseRangeEnd); return { endedAtRangeEnd: pos === rangeEnd, atToday: view.dataset.timelapseAtToday === 'true', playingStopped: view.dataset.timelapsePlaying === 'false', playDisabledAtToday: view.dataset.timelapsePlayDisabled === 'true', positionsObservedAtLeast2: p.positions.length >= 2, skipsObserved: p.skips > 0, finalFrameThoughtsAll: Number(view.dataset.timelapseFrameThoughts) === history.thoughts.length, finalFrameLinksAll: Number(view.dataset.timelapseFrameLinks) === history.links.length }; })()",
+      "expect": {
+        "endedAtRangeEnd": true,
+        "atToday": true,
+        "playingStopped": true,
+        "playDisabledAtToday": true,
+        "positionsObservedAtLeast2": true,
+        "skipsObserved": true,
+        "finalFrameThoughtsAll": true,
+        "finalFrameLinksAll": true
+      }
+    },
+    {
+      "name": "budget-snapshot",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const c = document.querySelector('.timelapse-canvas'); return { openMs: Number(c?.dataset.timelapseOpenMs || 0), avgFps: c?.dataset.timelapseAvgFps ?? '', webglUnavailable: view.dataset.timelapseWebglUnavailable ?? '', budgetBannerPresent: document.querySelector('.timelapse-budget-warning') !== null, cloudMode: view.dataset.timelapseCloudMode ?? '' }; })()"
+    },
+    {
+      "name": "drag-settle-wait",
+      "eval": "(async () => { await new Promise((r) => setTimeout(r, 1200)); return 'ok'; })()"
+    },
+    {
+      "name": "drag-beta-exec",
+      "probe": "(async () => {\n  const canvasEl = document.querySelector('.timelapse-graph canvas');\n  if (canvasEl === null) throw new Error('no-canvas');\n  const p0 = window.__etnTimelapseProbe?.();\n  if (p0 === null || p0 === undefined) throw new Error('no-probe');\n  const beta = p0.nodes.find((n) => n.id === '{{betaId}}');\n  const alpha = p0.nodes.find((n) => n.id === '{{alphaId}}');\n  if (beta === undefined || alpha === undefined) throw new Error('no-nodes');\n  const rect = canvasEl.getBoundingClientRect();\n  const x0 = rect.left + beta.screenX;\n  const y0 = rect.top + beta.screenY;\n  window.__tlDrag = {\n    before: Object.fromEntries(p0.nodes.map((n) => [n.id, { x: n.x, y: n.y }])),\n    zoom: p0.zoom,\n    start: { x: x0, y: y0 },\n    tabs: [...document.querySelectorAll('.editor-tab')].map((t) => t.classList.contains('active')),\n    hovered: false,\n    dragBoostSeen: false,\n    dragBoostSamples: [],\n    drawnSamples: [],\n    midAlpha: null,\n    steps: 20,\n  };\n  const mk = (x, y, buttons) => ({ bubbles: true, cancelable: true, clientX: x, clientY: y, view: window, button: 0, buttons, pointerId: 1, isPrimary: true, pointerType: 'mouse' });\n  canvasEl.dispatchEvent(new PointerEvent('pointermove', mk(x0, y0, 0)));\n  for (let w = 0; w < 6000 && !canvasEl.classList.contains('clickable'); w += 200) {\n    await new Promise((r) => setTimeout(r, 200));\n  }\n  window.__tlDrag.hovered = canvasEl.classList.contains('clickable');\n  canvasEl.dispatchEvent(new PointerEvent('pointerdown', mk(x0, y0, 1)));\n  canvasEl.dispatchEvent(new MouseEvent('mousedown', mk(x0, y0, 1)));\n  for (let i = 1; i <= window.__tlDrag.steps; i += 1) {\n    const x = x0 + (240 * i) / window.__tlDrag.steps;\n    const y = y0 + (75 * i) / window.__tlDrag.steps;\n    canvasEl.dispatchEvent(new PointerEvent('pointermove', mk(x, y, 1)));\n    window.dispatchEvent(new MouseEvent('mousemove', mk(x, y, 1)));\n    await new Promise((r) => setTimeout(r, 40));\n    if (i === 4 || i === 8 || i === 12 || i === 16 || i === 20) {\n      const s = window.__etnTimelapseProbe?.() ?? null;\n      window.__tlDrag.drawnSamples.push(s?.drawnNodes ?? -1);\n      window.__tlDrag.dragBoostSamples.push(s?.dragBoost === true);\n    }\n    if (i === 10) {\n      const m = window.__etnTimelapseProbe?.() ?? null;\n      const am = m?.nodes?.find((n) => n.id === '{{alphaId}}') ?? null;\n      const bm = m?.nodes?.find((n) => n.id === '{{betaId}}') ?? null;\n      window.__tlDrag.midAlpha = am !== null && bm !== null ? { ax: am.x, ay: am.y, bx: bm.x, by: bm.y } : null;\n    }\n    if (i === 6) {\n      const mid = window.__etnTimelapseProbe?.();\n      window.__tlDrag.dragBoostSeen = mid?.dragBoost === true;\n      window.__tlDrag.midDrag = mid === null || mid === undefined ? null : { dragBoost: mid.dragBoost };\n    }\n  }\n  canvasEl.dispatchEvent(new PointerEvent('pointerup', mk(x0 + 240, y0 + 75, 0)));\n  window.dispatchEvent(new MouseEvent('mouseup', mk(x0 + 240, y0 + 75, 0)));\n  await new Promise((r) => setTimeout(r, 1800));\n  const p1 = window.__etnTimelapseProbe?.();\n  window.__tlDrag.after = p1 === null || p1 === undefined ? {} : Object.fromEntries(p1.nodes.map((n) => [n.id, { x: n.x, y: n.y }]));\n  window.__tlDrag.zoomAfter = p1?.zoom ?? 0;\n  window.__tlDrag.playing = p1?.playing ?? null;\n  window.__tlDrag.dragBoostAfter = p1?.dragBoost ?? null;\n  window.__tlDrag.tabsAfter = [...document.querySelectorAll('.editor-tab')].map((t) => t.classList.contains('active'));\n  return 'ok';\n})()",
+      "expect": "ok"
+    },
+    {
+      "name": "drag-beta-result",
+      "probe": "(() => {\n  const d = window.__tlDrag;\n  if (d === undefined || d === null) return { dragInstalled: false };\n  const b0 = d.before?.['{{betaId}}'] ?? null;\n  const b1 = d.after?.['{{betaId}}'] ?? null;\n  const a0 = d.before?.['{{alphaId}}'] ?? null;\n  const a1 = d.after?.['{{alphaId}}'] ?? null;\n  const dxBeta = b0 !== null && b1 !== null ? b1.x - b0.x : 0;\n  const dyBeta = b0 !== null && b1 !== null ? b1.y - b0.y : 0;\n  const dBeta = Math.hypot(dxBeta, dyBeta);\n  const dAlpha = a0 !== null && a1 !== null ? Math.hypot(a1.x - a0.x, a1.y - a0.y) : 0;\n  const tabsSame = Array.isArray(d.tabs) && Array.isArray(d.tabsAfter) && d.tabs.length === d.tabsAfter.length && d.tabs.every((v, i) => v === d.tabsAfter[i]);\n  const drawn = Array.isArray(d.drawnSamples) ? d.drawnSamples : [];\n  const boostSamples = Array.isArray(d.dragBoostSamples) ? d.dragBoostSamples : [];\n  const midAlpha = d.midAlpha ?? null;\n  const midAlphaMoved = midAlpha !== null && a0 !== null ? Math.hypot(midAlpha.ax - a0.x, midAlpha.ay - a0.y) : 0;\n  const drawnConstant = drawn.length >= 3 && drawn.every((v) => v > 0 && v === drawn[0]);\n  window.__tlDrag.metrics = { dxBeta, dyBeta, dBeta, dAlpha, alphaRatio: dBeta > 0 ? dAlpha / dBeta : 0, drawnNodesSamples: drawn, dragBoostSamples: boostSamples, midAlphaMoved, dragBoostMid: d.midDrag ?? null, dragBoostAfter: d.dragBoostAfter ?? null };\n  return {\n    dragInstalled: true,\n    dragHovered: d.hovered === true,\n    dragSlowSteps: d.steps === 20,\n    betaMovedRight: dxBeta > 20,\n    betaMovedFar: dBeta > 30,\n    alphaFollowed: dAlpha > 2,\n    alphaFollowedRatio: dBeta > 0 && dAlpha / dBeta >= 0.2,\n    alphaFollowedMidDrag: midAlphaMoved > 1,\n    drawnNodesConstant: drawnConstant,\n    dragBoostDuringSamples: boostSamples.length >= 3 && boostSamples.every((v) => v === true),\n    dragBoostDuringDrag: d.dragBoostSeen === true,\n    dragBoostRestored: d.dragBoostAfter === false,\n    zoomStable: Math.abs(d.zoomAfter - d.zoom) < 0.01,\n    dragClickNotOpened: tabsSame,\n    dragOnPause: d.playing === false,\n  };\n})()",
+      "expect": {
+        "dragInstalled": true,
+        "dragHovered": true,
+        "dragSlowSteps": true,
+        "betaMovedRight": true,
+        "betaMovedFar": true,
+        "alphaFollowed": true,
+        "alphaFollowedRatio": true,
+        "alphaFollowedMidDrag": true,
+        "drawnNodesConstant": true,
+        "dragBoostDuringSamples": true,
+        "dragBoostDuringDrag": true,
+        "dragBoostRestored": true,
+        "zoomStable": true,
+        "dragClickNotOpened": true,
+        "dragOnPause": true
+      }
+    },
+    {
+      "name": "drag-beta-metrics",
+      "probe": "window.__tlDrag?.metrics ?? null"
+    },
+    {
+      "name": "line-settle-wait",
+      "eval": "(async () => { await new Promise((r) => setTimeout(r, 1200)); return 'ok'; })()"
+    },
+    {
+      "name": "line-pixel-probe",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; const canvasEl = document.querySelector('.timelapse-graph canvas'); if (p === null || canvasEl === null) return { linePixelVisible: false, reason: 'no-canvas' }; const a = p.nodes.find((n) => n.id === '{{alphaId}}'); const b = p.nodes.find((n) => n.id === '{{betaId}}'); if (a === undefined || b === undefined) return { linePixelVisible: false, reason: 'no-nodes' }; const ctx = canvasEl.getContext('2d'); const dpr = window.devicePixelRatio || 1; let hits = 0; let samples = 0; for (const t of [0.35, 0.5, 0.65]) { const x = a.screenX + (b.screenX - a.screenX) * t; const y = a.screenY + (b.screenY - a.screenY) * t; for (let dx = -1; dx <= 1; dx += 1) { for (let dy = -1; dy <= 1; dy += 1) { const d = ctx.getImageData(Math.round((x + dx) * dpr), Math.round((y + dy) * dpr), 1, 1).data; samples += 1; if (d[3] > 0) hits += 1; } } } window.__tlLine = { hits, samples, distance: Math.hypot(b.screenX - a.screenX, b.screenY - a.screenY), zoom: p.zoom }; return { linePixelVisible: hits > 0, reason: 'ok' }; })()",
+      "expect": {
+        "linePixelVisible": true,
+        "reason": "ok"
+      }
+    },
+    {
+      "name": "line-pixel-metrics",
+      "probe": "window.__tlLine ?? null"
+    },
+    {
+      "name": "link-hover-untyped",
+      "probe": "(async () => {\n      const p = window.__etnTimelapseProbe?.() ?? null;\n      const canvasEl = document.querySelector('.timelapse-graph canvas');\n      if (p === null || canvasEl === null) return { hoverInstalled: false };\n      const a = p.nodes.find((n) => n.id === '{{alphaId}}');\n      const b = p.nodes.find((n) => n.id === '{{betaId}}');\n      if (a === undefined || b === undefined) return { hoverInstalled: false };\n      const rect = canvasEl.getBoundingClientRect();\n      const x = rect.left + (a.screenX + b.screenX) / 2;\n      const y = rect.top + (a.screenY + b.screenY) / 2;\n      const mk = (buttons) => ({ bubbles: true, cancelable: true, clientX: x, clientY: y, view: window, button: 0, buttons, pointerId: 1, isPrimary: true, pointerType: 'mouse' });\n      canvasEl.dispatchEvent(new PointerEvent('pointermove', mk(0)));\n      await new Promise((r) => setTimeout(r, 200));\n      canvasEl.dispatchEvent(new PointerEvent('pointermove', mk(0)));\n      await new Promise((r) => setTimeout(r, 400));\n      const label = document.querySelector('.timelapse-link-label');\n      const hidden = label === null || label.classList.contains('hidden');\n      const text = (label?.textContent ?? '').trim();\n      window.__tlLinkHover = { hidden, text, linkTypesCount: null };\n      return { hoverInstalled: true, noLabelForUntypedLink: hidden && text === '' };\n    })()",
+      "expect": {
+        "hoverInstalled": true,
+        "noLabelForUntypedLink": true
+      }
+    },
+    {
+      "name": "link-hover-metrics",
+      "probe": "window.__tlLinkHover ?? null"
+    },
+    {
+      "name": "zoom-out-line-mini",
+      "probe": "(async () => { const canvasEl = document.querySelector('.timelapse-graph canvas'); if (canvasEl === null) throw new Error('no-canvas'); const rect = canvasEl.getBoundingClientRect(); const cx = rect.left + rect.width / 2; const cy = rect.top + rect.height / 2; for (let i = 0; i < 6; i += 1) { canvasEl.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, deltaY: 250, deltaMode: 0, view: window })); await new Promise((r) => setTimeout(r, 80)); } await new Promise((r) => setTimeout(r, 1200)); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "mini-line-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; return p !== null && p !== undefined && p.nodes.length >= 2 && p.nodes.every((n) => n.detail <= 0.01) && p.zoom > 0; })()"
+    },
+    {
+      "name": "line-pixel-probe-mini",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; const canvasEl = document.querySelector('.timelapse-graph canvas'); if (p === null || canvasEl === null) return { miniLinePixelVisible: false, reason: 'no-canvas' }; const a = p.nodes.find((n) => n.id === '{{alphaId}}'); const b = p.nodes.find((n) => n.id === '{{betaId}}'); if (a === undefined || b === undefined) return { miniLinePixelVisible: false, reason: 'no-nodes' }; const ctx = canvasEl.getContext('2d'); const dpr = window.devicePixelRatio || 1; let hits = 0; let samples = 0; for (const t of [0.35, 0.5, 0.65]) { const x = a.screenX + (b.screenX - a.screenX) * t; const y = a.screenY + (b.screenY - a.screenY) * t; for (let dx = -1; dx <= 1; dx += 1) { for (let dy = -1; dy <= 1; dy += 1) { const d = ctx.getImageData(Math.round((x + dx) * dpr), Math.round((y + dy) * dpr), 1, 1).data; samples += 1; if (d[3] > 0) hits += 1; } } } window.__tlLineMini = { hits, samples, distance: Math.hypot(b.screenX - a.screenX, b.screenY - a.screenY), zoom: p.zoom, detail: a.detail }; return { miniLinePixelVisible: hits > 0, reason: 'ok' }; })()",
+      "expect": {
+        "miniLinePixelVisible": true,
+        "reason": "ok"
+      }
+    },
+    {
+      "name": "line-pixel-mini-metrics",
+      "probe": "window.__tlLineMini ?? null"
+    },
+    {
+      "name": "move-to-alpha-period",
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date input'); if (inp === null) throw new Error('no-date-input'); inp.value = '2026-09-20'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "alpha-period-frame",
+      "timeout": 30000,
+      "waitFor": "(async () => { const list = await window.etn.networks.list(); const net = list.find((n) => n.id === '{{networkId}}'); const fdw = net?.first_day_of_week ?? 1; const d = new Date(2026, 8, 20); const jsDow = d.getDay(); const fdwJs = fdw === 7 ? 0 : fdw; const offset = (jsDow - fdwJs + 7) % 7; const expected = new Date(d.getFullYear(), d.getMonth(), d.getDate() - offset).getTime(); const view = document.querySelector('.timelapse-view'); return Number(view.dataset.timelapsePosition) === expected && view.dataset.timelapseFrameThoughts === '2' && view.dataset.timelapseFrameLinks === '0'; })()"
+    },
+    {
+      "name": "alpha-period-probe",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const c = document.querySelector('.timelapse-canvas'); const p = window.__etnTimelapseProbe?.() ?? null; window.__zoomBefore = Number(c?.dataset.timelapseZoom || 0); const nodes = p === null || p === undefined ? [] : p.nodes; return { atAlphaWeek: new Date(Number(view.dataset.timelapsePosition)).getDate() >= 14 && new Date(Number(view.dataset.timelapsePosition)).getDate() <= 20, frameThoughtsTwo: view.dataset.timelapseFrameThoughts === '2', frameLinksZero: view.dataset.timelapseFrameLinks === '0', cloudModeClouds: view.dataset.timelapseCloudMode === 'clouds' && p?.cloudMode === 'clouds', probeNodesTwo: nodes.length === 2, homeAndAlphaVisible: nodes.some((n) => n.id === '{{homeId}}') && nodes.some((n) => n.id === '{{alphaId}}'), cloudsShaped: nodes.length === 2 && nodes.every((n) => n.width > n.height && n.height > 0), domCloudsAbsent: document.querySelectorAll('.timelapse-cloud, .timelapse-ellipse, .timelapse-cloud-name').length === 0, zoomBeforePositive: window.__zoomBefore > 0, cameraCleared: view.dataset.timelapseCameraTarget === '' }; })()",
+      "expect": {
+        "atAlphaWeek": true,
+        "frameThoughtsTwo": true,
+        "frameLinksZero": true,
+        "cloudModeClouds": true,
+        "probeNodesTwo": true,
+        "homeAndAlphaVisible": true,
+        "cloudsShaped": true,
+        "domCloudsAbsent": true,
+        "zoomBeforePositive": true,
+        "cameraCleared": true
+      }
+    },
+    {
+      "name": "search-alpha-focus",
+      "click": ".timelapse-search-input"
+    },
+    {
+      "name": "search-alpha-text",
+      "text": "{{alphaTitle}}"
+    },
+    {
+      "name": "search-alpha-suggest",
+      "timeout": 30000,
+      "waitFor": "[...document.querySelectorAll('.type-combo-item')].some((row) => row.getBoundingClientRect().width > 0 && (row.textContent || '').includes('{{alphaTitle}}'))"
+    },
+    {
+      "name": "search-alpha-pick",
+      "probe": "(() => { const rows = [...document.querySelectorAll('.type-combo-item')]; const row = rows.find((r) => r.getBoundingClientRect().width > 0 && (r.textContent || '').includes('{{alphaTitle}}')); if (row === undefined) return 'no-row'; row.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "camera-target-alpha",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.timelapse-view')?.dataset.timelapseCameraTarget === '{{alphaId}}'"
+    },
+    {
+      "name": "camera-focus-zoomed",
+      "timeout": 20000,
+      "waitFor": "(() => { const c = document.querySelector('.timelapse-canvas'); const view = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; const alpha = p?.nodes?.find((n) => n.id === '{{alphaId}}') ?? null; return Number(c?.dataset.timelapseZoom || 0) > Number(window.__zoomBefore || 0) && view.dataset.timelapseCloudMode === 'clouds' && alpha !== null && alpha.width >= 112 && alpha.detail === 1; })()"
+    },
+    {
+      "name": "cloud-layer-probe",
+      "probe": "(() => {\n  const view = document.querySelector('.timelapse-view');\n  const c = document.querySelector('.timelapse-canvas');\n  const p = window.__etnTimelapseProbe?.() ?? null;\n  const nodes = p === null || p === undefined ? [] : p.nodes;\n  const alpha = nodes.find((n) => n.id === '{{alphaId}}') ?? null;\n  const home = nodes.find((n) => n.id === '{{homeId}}') ?? null;\n  return {\n    cloudModeClouds: view.dataset.timelapseCloudMode === 'clouds' && p?.cloudMode === 'clouds',\n    alphaCloudPresent: alpha !== null,\n    alphaTitleText: alpha !== null && alpha.title.includes('Alpha'),\n    alphaCloudShape: alpha !== null && alpha.width > alpha.height && alpha.height > 0,\n    alphaDetailFull: alpha !== null && alpha.detail === 1 && alpha.width >= 112,\n    alphaDefaultIcon: alpha !== null && alpha.iconKind === 'default',\n    alphaIconDrawn: alpha !== null && alpha.iconDrawn === true,\n    alphaFontFitted: alpha !== null && alpha.fontPx >= 12 && alpha.fontPx <= 64 && alpha.fontPx % 2 === 0,\n    alphaIconProportional: alpha !== null && Math.abs(alpha.iconPx - alpha.height * 0.4) < 0.5,\n    alphaFillDrawn: alpha !== null && alpha.fillDrawn === true,\n    alphaMaxLinesPositive: alpha !== null && alpha.maxTextLines >= 1,\n    defaultIconSrcReady: p?.icons?.defaultSrcReady === true,\n    iconsFailedZero: p?.icons?.failed === 0,\n    homeCloudPresent: home !== null && home.width > home.height,\n    zoomAfter: Number(c?.dataset.timelapseZoom || 0) > 0 && p !== null && p !== undefined && p.zoom > 0,\n    domCloudsAbsent: document.querySelectorAll('.timelapse-cloud, .timelapse-ellipse, .timelapse-cloud-name').length === 0,\n    noReminderAnyCloud: document.querySelectorAll('.timelapse-cloud .ind-reminder').length === 0,\n  };\n})()",
+      "expect": {
+        "cloudModeClouds": true,
+        "alphaCloudPresent": true,
+        "alphaTitleText": true,
+        "alphaCloudShape": true,
+        "alphaDetailFull": true,
+        "alphaDefaultIcon": true,
+        "alphaIconDrawn": true,
+        "defaultIconSrcReady": true,
+        "iconsFailedZero": true,
+        "homeCloudPresent": true,
+        "zoomAfter": true,
+        "domCloudsAbsent": true,
+        "noReminderAnyCloud": true,
+        "alphaFontFitted": true,
+        "alphaIconProportional": true,
+        "alphaFillDrawn": true,
+        "alphaMaxLinesPositive": true
+      }
+    },
+    {
+      "name": "zoom-out-wheel",
+      "probe": "(async () => { const canvasEl = document.querySelector('.timelapse-graph canvas'); if (canvasEl === null) throw new Error('no-canvas'); const rect = canvasEl.getBoundingClientRect(); const cx = rect.left + rect.width / 2; const cy = rect.top + rect.height / 2; for (let i = 0; i < 6; i += 1) { canvasEl.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, deltaY: 250, deltaMode: 0, view: window })); await new Promise((r) => setTimeout(r, 80)); } await new Promise((r) => setTimeout(r, 1200)); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "mini-profile-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const p = window.__etnTimelapseProbe?.() ?? null; return p !== null && p !== undefined && p.nodes.length === 2 && p.nodes.every((n) => n.detail <= 0.01) && p.zoom > 0; })()"
+    },
+    {
+      "name": "mini-profile-probe",
+      "probe": "(() => {\n  const view = document.querySelector('.timelapse-view');\n  const p = window.__etnTimelapseProbe?.() ?? null;\n  const nodes = p === null || p === undefined ? [] : p.nodes;\n  const alpha = nodes.find((n) => n.id === '{{alphaId}}') ?? null;\n  const home = nodes.find((n) => n.id === '{{homeId}}') ?? null;\n  return {\n    cloudModeClouds: view.dataset.timelapseCloudMode === 'clouds' && p?.cloudMode === 'clouds',\n    probeNodesTwo: nodes.length === 2,\n    miniAllNodes: nodes.length === 2 && nodes.every((n) => n.detail <= 0.01),\n    miniNoFill: nodes.length === 2 && nodes.every((n) => n.fillDrawn === false && n.detail <= 0.01),\n    shapePreservedAtDistance: alpha !== null && home !== null && alpha.width > alpha.height && home.width > home.height,\n    alphaWideEnough: alpha !== null && alpha.width > 8,\n    smallerThanAtDetail: alpha !== null && alpha.width < 60,\n    domCloudsAbsent: document.querySelectorAll('.timelapse-cloud, .timelapse-ellipse, .timelapse-cloud-name').length === 0,\n  };\n})()",
+      "expect": {
+        "cloudModeClouds": true,
+        "probeNodesTwo": true,
+        "miniAllNodes": true,
+        "shapePreservedAtDistance": true,
+        "alphaWideEnough": true,
+        "smallerThanAtDetail": true,
+        "domCloudsAbsent": true,
+        "miniNoFill": true
+      }
+    },
+    {
+      "name": "click-alpha-hover",
+      "probe": "(async () => { const p = window.__etnTimelapseProbe?.(); const alpha = p?.nodes?.find((n) => n.id === '{{alphaId}}'); if (alpha === undefined || alpha === null) throw new Error('no-alpha'); const canvasEl = document.querySelector('.timelapse-graph canvas'); if (canvasEl === null) throw new Error('no-canvas'); const rect = canvasEl.getBoundingClientRect(); const x = rect.left + alpha.screenX; const y = rect.top + alpha.screenY; window.__tlClickPos = { x, y }; canvasEl.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x, clientY: y, pointerType: 'mouse', pointerId: 1, isPrimary: true, button: 0, buttons: 0, view: window })); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "click-alpha-hovered",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.timelapse-graph canvas')?.classList.contains('clickable') === true"
+    },
+    {
+      "name": "click-alpha-dispatch",
+      "probe": "(() => { const pos = window.__tlClickPos; if (pos === undefined || pos === null) throw new Error('no-click-pos'); const canvasEl = document.querySelector('.timelapse-graph canvas'); if (canvasEl === null) throw new Error('no-canvas'); const base = { bubbles: true, cancelable: true, clientX: pos.x, clientY: pos.y, view: window, button: 0, buttons: 1, pointerId: 1, isPrimary: true, pointerType: 'mouse' }; canvasEl.dispatchEvent(new PointerEvent('pointerdown', base)); canvasEl.dispatchEvent(new MouseEvent('mousedown', base)); const up = { ...base, buttons: 0 }; canvasEl.dispatchEvent(new PointerEvent('pointerup', up)); window.dispatchEvent(new MouseEvent('mouseup', up)); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "diary-tab-opened",
+      "timeout": 20000,
+      "waitFor": "(() => { const tabs = document.querySelectorAll('.editor-tab'); const grid = document.querySelector('.chrono-tab vaadin-grid'); return tabs[4]?.classList.contains('active') === true && grid !== null && grid.activeItem?.id !== null && grid.activeItem?.id !== undefined; })()"
+    },
+    {
+      "name": "diary-record-probe",
+      "probe": "(() => { const tabs = document.querySelectorAll('.editor-tab'); const grid = document.querySelector('.chrono-tab vaadin-grid'); const items = grid?.items ?? []; const activeId = grid?.activeItem?.id ?? null; const titleInput = document.querySelector('.editor-title-input'); return { chronoTabActive: tabs[4]?.classList.contains('active') === true, hasActiveRecord: typeof activeId === 'string' && activeId.length > 0, recordCount: items.length, alphaEditorOpen: (titleInput?.value ?? '').includes('Alpha') }; })()",
+      "expect": {
+        "chronoTabActive": true,
+        "hasActiveRecord": true,
+        "recordCount": 1,
+        "alphaEditorOpen": true
+      }
+    }
+  ]
+}

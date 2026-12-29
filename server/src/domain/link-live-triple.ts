@@ -28,6 +28,7 @@ import { EtnError } from '@etn/shared';
 
 import type { NetworkDb } from '../db/network-db.js';
 import { materializeShadow } from '../db/layer-write.js';
+import { activeEditDate, ownerHistoryMoment } from './history-date.js';
 
 /** Строка ребра тройки в разрешённом слое: логический id + признак корзины. */
 export interface LinkTripleRow {
@@ -108,6 +109,11 @@ export function restoreLinkRow(
   materializeLiveLinkShadow(ndb, linkId);
   const nowMs = Date.now();
   const now = new Date(nowMs).toISOString();
+  const hist = ownerHistoryMoment(ndb, 'links', linkId, { nowMs, now });
+  const visualRestored =
+    attributes.color !== undefined ||
+    attributes.style !== undefined ||
+    attributes.width !== undefined;
   const sets = [
     'marked_for_deletion = 0',
     'marked_for_deletion_at = NULL',
@@ -134,8 +140,22 @@ export function restoreLinkRow(
     sets.push('active = ?');
     args.push(attributes.active ? 1 : 0);
   }
-  sets.push('updated_at = ?', 'updated_by = ?', 'updated_at_ms = ?', 'version = version + 1');
-  args.push(now, actorUserId, nowMs, linkId, ndb.layerId);
+  // Восстановление из корзины — смена `marked_for_deletion` (ADR b1a6fe13,
+  // поле истории таймлапса `actuality_changed_at`); `active` из атрибутов
+  // относится туда же и входит в тот же момент.
+  sets.push(
+    'actuality_changed_at = ?',
+    'updated_at = ?',
+    'updated_by = ?',
+    'updated_at_ms = ?',
+    'version = version + 1',
+  );
+  args.push(hist.now, now, actorUserId, nowMs);
+  if (visualRestored && activeEditDate(ndb) !== undefined) {
+    sets.push('content_changed_at = ?');
+    args.push(hist.now);
+  }
+  args.push(linkId, ndb.layerId);
   ndb
     .prepare(`UPDATE links SET ${sets.join(', ')} WHERE id = ? AND layer_id = ?`)
     .run(...args);

@@ -21,7 +21,11 @@ import { describe, it } from 'node:test';
 
 import type { ChronicleTarget, ChronicleTargetLink, ThoughtRef } from '@etn/shared';
 
-import { recordTargetRef, visibleRecordTargets } from '../src/renderer/lib/record-targets.js';
+import {
+  menuRecordTargets,
+  recordTargetRef,
+  visibleRecordTargets,
+} from '../src/renderer/lib/record-targets.js';
 
 const HOME = '11111111-1111-4111-8111-111111111111';
 const THOUGHT_A = '22222222-2222-4222-8222-222222222222';
@@ -180,5 +184,19 @@ describe('видимые привязки записи: общий предик�
       id: THOUGHT_A,
     });
     assert.deepEqual(recordTargetRef(linkTarget()), { kind: 'link', id: LINK_1 });
+  });
+
+  it('меню перехода без HOME: menuRecordTargets сохраняет остальные цели', () => {
+    const targets = [
+      { id: THOUGHT_A, isHome: false },
+      { id: HOME, isHome: true },
+      { id: THOUGHT_B, isHome: false },
+    ];
+
+    assert.deepEqual(
+      menuRecordTargets(targets).map((target) => target.id),
+      [THOUGHT_A, THOUGHT_B],
+      'HOME — служебная привязка: в меню перехода не показывается',
+    );
   });
 });

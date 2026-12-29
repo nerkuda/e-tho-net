@@ -152,8 +152,10 @@ const APPLY_SITES = (rel: string): boolean => rel.startsWith('screens/') || rel.
  * Известные места единого редактора (версия 0.13.1): диалог отбора типа мысли,
  * панели «Структур»/«Дневника», лента «Событий», строка поиска карты (пятое
  * место; задача 8f3b2cf2 — снято прежнее исключение строки поиска из правил
- * спец-секций) и вкладка «Рецепты» редактора публикаций (шестое место; задача
- * a0c071f8 — пересборка рецепта заголовков на дерево).
+ * спец-секций), вкладка «Рецепты» редактора публикаций (шестое место; задача
+ * a0c071f8 — пересборка рецепта заголовков на дерево) и панель условий
+ * отбора таймлапса (седьмое место; задачи 17938f0d, 9a50e758 — отбор мыслей
+ * таймлапса переехал из настроек в отдельную панель, профиль «мысли»).
  */
 const EDITOR_PLACE_FILES: ReadonlySet<string> = new Set([
   'screens/thought-type/filter-dialog.ts',
@@ -162,6 +164,7 @@ const EDITOR_PLACE_FILES: ReadonlySet<string> = new Set([
   'screens/activity/activity.ts',
   'search/search.ts',
   'screens/publications/recipe.ts',
+  'screens/timelapse/filter-panel.ts',
 ]);
 
 /**
@@ -2467,7 +2470,7 @@ const GUARD_POSITIVE_BASELINE: readonly string[] = [
  * `npm run guard:anchors -- <пакет>`; свежесть якорей стережёт
  * `guard-anchors-fresh.test.ts`.
  */
-const SELF_SOURCE_SKELETON_HASH = '718b694b6e9e95d1';
+const SELF_SOURCE_SKELETON_HASH = '23618623f88f3a4b';
 
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },

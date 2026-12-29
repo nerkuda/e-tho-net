@@ -500,19 +500,24 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
     // path (the `etnimg:` scheme falls back to this endpoint). Registered
     // next to the search route, before the `:id` routes: the static `raw`
     // segment wins over the `:id` parameter.
+    // `compress: false` — бинарная отдача файла (ADR `3d8f580c`): содержимое
+    // произвольное и часто уже сжато, `content-length` из `stat` и поток
+    // остаются как есть.
     app.get(
       '/networks/:networkId/attachments/raw',
-      { preHandler: [app.authPreHandler, requireNetworkMember()] },
+      { preHandler: [app.authPreHandler, requireNetworkMember()], compress: false },
       streamAttachmentByPath,
     );
 
     // Download by attachment id (0.17.2, задача 0ba37e4d): `Range` не
-    // поддерживается — команда скачивает файл целиком.
+    // поддерживается — команда скачивает файл целиком. `compress: false` —
+    // та же причина: бинарная отдача файла (ADR `3d8f580c`).
     app.get(
       '/networks/:networkId/attachments/:id/raw',
       {
         onRequest: [downloadTokenDispatcher],
         preHandler: [requireNetworkMember()],
+        compress: false,
       },
       streamAttachmentById,
     );

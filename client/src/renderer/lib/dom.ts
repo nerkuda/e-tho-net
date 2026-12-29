@@ -172,7 +172,13 @@ export function isServerUpdatingError(err: unknown): boolean {
 const RAW_NETWORK_ERROR_RE =
   /fetch failed|failed to fetch|networkerror|econn(?:refused|reset|aborted)|etimedout|ehostunreach|enotfound|сетевая ошибка/i;
 
-/** Неудачное завершение отменённой операции (`AbortError`, «aborted»). */
+/**
+ * Неудачное завершение отменённой ТРАНСПОРТНОЙ операции без серверного кода
+ * (`AbortError`, «aborted»). К серверным ошибкам шаблон не применяется:
+ * их английский `message` разбирается по `code`/`details` (ADR daab6ac4), а
+ * слово «aborted» в тексте (бюджет обхода иерархии) — не отмена пользователем
+ * (ошибка d7334ead).
+ */
 const ABORT_ERROR_RE = /\babort(?:ed)?\b/i;
 
 /**
@@ -182,8 +188,8 @@ const ABORT_ERROR_RE = /\babort(?:ed)?\b/i;
  * - `connection-lost` (`details.kind`) → «нет соединения с сервером»;
  * - `INTERNAL` с `details.kind = 'safe-storage-unavailable'` или
  *   `'client-log-unavailable'` → локализованный отказ main (ошибка e0c0ef0c);
- * - прочий `AbortError` → «действие отменено» (пользовательская отмена — не
- *   сетевой сбой; verifier remark);
+ * - транспортная отмена (`AbortError`/`ABORT_ERR`) → «действие отменено»
+ *   (пользовательская отмена — не сетевой сбой; verifier remark);
  * - `INTERNAL` and raw transport errors (`fetch failed`, `ECONN*`,
  *   `ETIMEDOUT`, «Сетевая ошибка») → «сервер недоступен, попробуйте позже» —
  *   technical words, codes and stacks never leak;
@@ -199,9 +205,12 @@ const ABORT_ERROR_RE = /\babort(?:ed)?\b/i;
  * - серверные ошибки (`code` есть) — словарный текст по цепочке
  *   `code` → `details.reason`/`details.issue` → общий текст (ADR daab6ac4):
  *   `error.message` английский и пользователю не показывается, причина по
- *   тексту не определяется;
+ *   тексту не определяется; превышение бюджета обхода «в иерархии»
+ *   (`details.reason === 'hierarchy_budget'`) — текст с числами по `details`
+ *   (ошибка d7334ead);
  * - локальные ошибки без `code` (проверки клиента, сообщения main) — свой
- *   текст как есть.
+ *   текст как есть (транспортная отмена без кода распознаётся шаблоном
+ *   сообщения).
  *
  * `hints` — знания вызывающего, которых нет в серверном конверте (сейчас —
  * имя типа-владельца строки привязки, ошибка eb3afd06).
@@ -209,7 +218,11 @@ const ABORT_ERROR_RE = /\babort(?:ed)?\b/i;
 export function errText(err: unknown, hints?: ErrTextHints): string {
   if (isConnectionLostError(err)) return t('errors.connectionLost');
   const like = asErrorLike(err);
-  if (like?.name === 'AbortError') return t('errors.actionCancelled');
+  // Транспортная отмена (DOMException/fetch `AbortError` — имя переживает
+  // contextBridge/IPC; Node-код отмены запроса `ABORT_ERR`). Не серверный отказ.
+  if (like?.name === 'AbortError' || like?.code === 'ABORT_ERR') {
+    return t('errors.actionCancelled');
+  }
   // `INTERNAL` с `request_id` — канонический отказ САМОГО сервера: он ответил,
   // но не смог выполнить запрос. Это не «сервер недоступен» и не повод
   // советовать «попробуйте позже» без кода: пользователь видит точную
@@ -229,7 +242,6 @@ export function errText(err: unknown, hints?: ErrTextHints): string {
   }
   if (like?.code === 'SERVER_UPDATING') return serverUpdatingText(like.details);
   const message = err instanceof Error ? err.message : String(err);
-  if (ABORT_ERROR_RE.test(message)) return t('errors.actionCancelled');
   if (RAW_NETWORK_ERROR_RE.test(message)) return t('errors.serverUnavailable');
   const sideText = propertySideErrorText(like);
   if (sideText !== null) return sideText;
@@ -237,8 +249,13 @@ export function errText(err: unknown, hints?: ErrTextHints): string {
   if (bindingTypeText !== null) return bindingTypeText;
   const fieldText = propertyFieldErrorText(like);
   if (fieldText !== null) return fieldText;
+  // Серверная ошибка (`code` есть) разбирается по `code`/`details` ДО шаблона
+  // отмены: его английский `message` может содержать слово «aborted» в
+  // значении «прерван бюджетом» (ошибка d7334ead, ADR daab6ac4).
   const serverText = serverErrorText(like);
   if (serverText !== null) return serverText;
+  // Шаблон отмены — только для транспортной отмены без серверного кода.
+  if (ABORT_ERROR_RE.test(message)) return t('errors.actionCancelled');
   return message;
 }
 
@@ -284,6 +301,35 @@ function typeRoleLabel(role: string): string {
   return key === undefined ? role : t(key);
 }
 
+/** Целое положительное число из `details` (счётчик бюджета); иначе `null`. */
+function positiveIntOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null;
+}
+
+/**
+ * Текст превышения бюджета обхода «в иерархии» (ошибка d7334ead, ADR
+ * daab6ac4). Сервер шлёт `VALIDATION_ERROR` с `details.reason =
+ * 'hierarchy_budget'`, `cause` (`max_nodes` | `timeout`), `collected` (сколько
+ * узлов собрано) и `limit` (предел: узлы или миллисекунды). Английский
+ * `message` со словом «aborted» пользователю не показывается. Сервер старше
+ * 0.18.1 без `collected`/`cause` получает общий текст без чисел — без лжи о
+ * причине и без «действие отменено».
+ */
+function hierarchyBudgetText(details: {
+  cause?: unknown;
+  collected?: unknown;
+  limit?: unknown;
+}): string {
+  const collected = positiveIntOrNull(details.collected);
+  const limit = positiveIntOrNull(details.limit);
+  if (collected === null || limit === null) return t('errors.hierarchyBudgetGeneric');
+  if (details.cause === 'timeout') {
+    return t('errors.hierarchyBudgetTimeout', [Math.max(1, Math.ceil(limit / 1000)), collected]);
+  }
+  if (details.cause === 'max_nodes') return t('errors.hierarchyBudget', [collected, limit]);
+  return t('errors.hierarchyBudgetGeneric');
+}
+
 function serverErrorText(like: ErrorLike | null): string | null {
   const code = typeof like?.code === 'string' ? like.code : null;
   if (code === null) return null;
@@ -297,6 +343,8 @@ function serverErrorText(like: ErrorLike | null): string | null {
       status?: unknown;
       field?: unknown;
       limit?: unknown;
+      cause?: unknown;
+      collected?: unknown;
     };
     // Потолок тела/файла (HTTP 413 от прокси или сервера) — это не «сервер
     // недоступен»: неканонический отказ по размеру получает собственный текст
@@ -326,6 +374,11 @@ function serverErrorText(like: ErrorLike | null): string | null {
     // идут прежним путём (code → details.reason/issue → общий текст).
     if (code === 'VALIDATION_ERROR' && typeof record.role === 'string' && record.role !== '') {
       return t('thoughtTypes.deleteRoleBlocked', typeRoleLabel(record.role));
+    }
+    // Превышение бюджета обхода «в иерархии» (ошибка d7334ead): причина с
+    // числами по `details`, а не английский текст со словом «aborted».
+    if (code === 'VALIDATION_ERROR' && record.reason === 'hierarchy_budget') {
+      return hierarchyBudgetText(record);
     }
     // Локальная валидация main при добавлении подключения (ошибка e0c0ef0c):
     // адрес сервера и пустой API-key получают свои формулировки вместо

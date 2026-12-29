@@ -34,7 +34,9 @@ import type { DraftRow, LocalDb, ServerProfileRow } from '../db/local-db.js';
 import { getClientLog } from '../log/client-log.js';
 import type {
   AppInfo,
+  CapturePageResult,
   ClientLanguage,
+  ClipboardImageWriteResult,
   ClipboardReadResult,
   ClientLogState,
   DialogLabels,
@@ -45,6 +47,8 @@ import type {
   PickArchiveResult,
   PickFileResult,
   PickImageResult,
+  SaveBinaryFileRequest,
+  SaveBinaryFileResult,
   SaveFileResult,
   ServerMaintenanceDto,
   TabViewMode,
@@ -54,6 +58,12 @@ import type { CompatibilityResult } from '../compatibility.js';
 import type { ConnectPrefill } from '../connect-prefill.js';
 import { openClientUpdatePage } from '../client-update.js';
 import { readClipboard } from './clipboard.js';
+import { decodePngDataUrl, writeClipboardImage } from './clipboard-write.js';
+import {
+  binarySaveDialogOptions,
+  capturePageToDataUrl,
+  decodeBase64Payload,
+} from './export-io.js';
 import { classifyOpenTarget } from './open-target.js';
 import { printHtmlToPdf, type PdfPrintWindow } from '../print-pdf.js';
 import { wallpaperCacheDir } from '../wallpaper/wallpaper-cache.js';
@@ -321,6 +331,14 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
   handlers.set(
     'networks.statistics',
     bind((id: string) => requireRest(deps).networkStatistics(id)),
+  );
+  handlers.set(
+    'networks.timelapseHistory',
+    bind((id: string, layerId?: string) => requireRest(deps).timelapseHistory(id, layerId)),
+  );
+  handlers.set(
+    'networks.timelapseDiary',
+    bind((id: string, layerId?: string) => requireRest(deps).timelapseDiary(id, layerId)),
   );
 
   // --- tabs (Q2, 07-client-electron.md §3.6) --------------------------------
@@ -782,6 +800,41 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
     'activityFilters.remove',
     bind((networkId: string, filterId: string) =>
       requireRest(deps).deleteActivityFilter(networkId, filterId, {
+        clientRequestId: randomUUID(),
+      }),
+    ),
+  );
+
+  // --- «Таймлапс»: личные именованные отборы мыслей (0.18.1, 9a50e758) -----
+  handlers.set(
+    'timelapseFilters.list',
+    bind((networkId: string) => requireRest(deps).listTimelapseFilters(networkId)),
+  );
+  handlers.set(
+    'timelapseFilters.create',
+    bind((networkId: string, input: Parameters<RestClient['createTimelapseFilter']>[1]) =>
+      requireRest(deps).createTimelapseFilter(networkId, input, {
+        clientRequestId: randomUUID(),
+      }),
+    ),
+  );
+  handlers.set(
+    'timelapseFilters.update',
+    bind(
+      (
+        networkId: string,
+        filterId: string,
+        input: Parameters<RestClient['updateTimelapseFilter']>[2],
+      ) =>
+        requireRest(deps).updateTimelapseFilter(networkId, filterId, input, {
+          clientRequestId: randomUUID(),
+        }),
+    ),
+  );
+  handlers.set(
+    'timelapseFilters.remove',
+    bind((networkId: string, filterId: string) =>
+      requireRest(deps).deleteTimelapseFilter(networkId, filterId, {
         clientRequestId: randomUUID(),
       }),
     ),
@@ -1490,11 +1543,12 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
         key: string,
         value: unknown,
         side?: 'source' | 'target' | null,
+        editDate?: string | null,
       ) => {
         const rest = requireRest(deps);
         return ownerType === 'thought'
-          ? rest.setThoughtProperty(networkId, ownerId, key, value as never, side)
-          : rest.setLinkProperty(networkId, ownerId, key, value as never, side);
+          ? rest.setThoughtProperty(networkId, ownerId, key, value as never, side, undefined, editDate)
+          : rest.setLinkProperty(networkId, ownerId, key, value as never, side, undefined, editDate);
       },
     ),
   );
@@ -1507,11 +1561,12 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
         ownerId: string,
         key: string,
         side?: 'source' | 'target' | null,
+        editDate?: string | null,
       ) => {
         const rest = requireRest(deps);
         return ownerType === 'thought'
-          ? rest.deleteThoughtProperty(networkId, ownerId, key, side)
-          : rest.deleteLinkProperty(networkId, ownerId, key, side);
+          ? rest.deleteThoughtProperty(networkId, ownerId, key, side, undefined, editDate)
+          : rest.deleteLinkProperty(networkId, ownerId, key, side, undefined, editDate);
       },
     ),
   );
@@ -1611,8 +1666,13 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
   );
   handlers.set(
     'comments.remove',
-    bind((networkId: string, id: string, expectedVersion: number) =>
-      requireRest(deps).deleteComment(networkId, id, expectedVersion),
+    bind(
+      (
+        networkId: string,
+        id: string,
+        expectedVersion: number,
+        editDate?: string | null,
+      ) => requireRest(deps).deleteComment(networkId, id, expectedVersion, editDate),
     ),
   );
   handlers.set(
@@ -2280,6 +2340,18 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
     bind(() => readSystemClipboard()),
   );
   handlers.set(
+    'system.capturePage',
+    bind(() => captureWindowPage(deps)),
+  );
+  handlers.set(
+    'system.writeClipboardImage',
+    bind((pngDataUrl: string) => writeSystemClipboardImage(pngDataUrl)),
+  );
+  handlers.set(
+    'system.saveBinaryFile',
+    bind((request: SaveBinaryFileRequest) => saveBinaryFile(request)),
+  );
+  handlers.set(
     'system.openPath',
     bind((filePath: string) => openPathShell(filePath)),
   );
@@ -2619,6 +2691,67 @@ async function readSystemClipboard(): Promise<ClipboardReadResult> {
   };
   if (clipboard === undefined) return { text: null, imagePngDataUrl: null };
   return readClipboard(clipboard);
+}
+
+/**
+ * Снимок страницы главного окна для «Скриншота» таймлапса (задача de752e56,
+ * требование a67559cb): `webContents.capturePage()` — всё, что на экране, в
+ * разрешении экрана. Нет окна — код `capture_failed`.
+ */
+async function captureWindowPage(deps: HandlerDeps): Promise<CapturePageResult> {
+  const win = deps.getWindow();
+  if (win === null || win === undefined) return { status: 'error', code: 'capture_failed' };
+  return capturePageToDataUrl(win.webContents);
+}
+
+/**
+ * Запись изображения в системный буфер обмена (задача de752e56, требование
+ * 81e1bff8, ADR 648922f3): новый канал записи поверх `clipboard.writeImage`
+ * (`clipboard-write.ts`). Electron импортируется лениво — модуль остаётся
+ * загружаемым в Node-тестах.
+ */
+async function writeSystemClipboardImage(pngDataUrl: string): Promise<ClipboardImageWriteResult> {
+  if (decodePngDataUrl(pngDataUrl) === null) return { status: 'error', code: 'invalid_image' };
+  const electron = (await import('electron')) as unknown as {
+    clipboard?: import('./clipboard-write.js').ClipboardWriter;
+    nativeImage?: {
+      createFromBuffer(buffer: Buffer): import('./clipboard-write.js').NativeImageLike;
+    };
+  };
+  if (electron.clipboard === undefined || electron.nativeImage === undefined) {
+    return { status: 'error', code: 'clipboard_unavailable' };
+  }
+  const nativeImage = electron.nativeImage;
+  return writeClipboardImage(electron.clipboard, {
+    createFromBuffer: (buffer) => nativeImage.createFromBuffer(Buffer.from(buffer)),
+  }, pngDataUrl);
+}
+
+/**
+ * Сохранение бинарного файла экспорта через диалог ОС `showSaveDialog`
+ * (задача de752e56, требование 81e1bff8): новый контракт `system.saveBinaryFile`,
+ * сам диалог переиспользован. Подписи — из `DialogLabels`, отказы — кодами.
+ */
+async function saveBinaryFile(request: SaveBinaryFileRequest): Promise<SaveBinaryFileResult> {
+  const bytes = decodeBase64Payload(request.dataBase64);
+  if (bytes === null) return { status: 'error', code: 'invalid_data' };
+  const opts = binarySaveDialogOptions(request);
+  const { dialog, BrowserWindow } = await import('electron');
+  const win = BrowserWindow.getFocusedWindow();
+  const save =
+    win !== null && win !== undefined
+      ? await dialog.showSaveDialog(win, opts)
+      : await dialog.showSaveDialog(opts);
+  if (save.canceled || save.filePath === undefined || save.filePath === '') {
+    return { status: 'cancelled' };
+  }
+  try {
+    writeFileSync(save.filePath, bytes);
+  } catch (err) {
+    logLocalFailure('system.saveBinaryFile: write failed', err);
+    return { status: 'error', code: 'write_failed' };
+  }
+  return { status: 'saved', saved_path: save.filePath };
 }
 
 /**

@@ -46,6 +46,15 @@
  * {@link DEFAULT_MAX_ENTRIES}/{@link DEFAULT_MAX_BYTES}, тесты могут их
  * уменьшить через {@link setViewResultCacheLimits}.
  *
+ * **Два вида записей — один кэш и одно поколение.** Кроме страниц отборов
+ * (`views/run`) здесь кэшируется снимок метаданных истории таймлапса
+ * (0.18.1, задача 3ebe4827): это готовая JSON-строка ~десятков мегабайт на
+ * большой сети. Поколение, инвалидация и LRU общие; квоты у видов свои —
+ * {@link DEFAULT_TIMELAPSE_MAX_ENTRIES}/{@link DEFAULT_TIMELAPSE_MAX_BYTES}
+ * снимают снимку потолок страниц отбора и не дают страницам отбора занять
+ * память снимка. Вытеснение — единый LRU: при переполнении квоты вида
+ * вытесняется его самая старая запись.
+ *
  * **Чего кэш НЕ делает.** Не обходит проверки доступа и валидацию входа:
  * REST/MCP проверяют членство в сети до вызова домена, а домен до обращения к
  * кэшу резолвит мысль (`getThought`) и валидирует токены
@@ -61,6 +70,16 @@ import type { RunViewQueryOptions, RunViewResult } from './thought-type-views-se
 export const DEFAULT_MAX_ENTRIES = 200;
 /** Потолок оценённого размера кэша (UTF-8 JSON результатов). */
 export const DEFAULT_MAX_BYTES = 16 * 1024 * 1024;
+/**
+ * Потолок числа таймлапс-снимков в кэше: снимок — вся история сети (на
+ * профиле 30k/300k это ~60 МБ JSON), поэтому их единицы, а не сотни.
+ */
+export const DEFAULT_TIMELAPSE_MAX_ENTRIES = 4;
+/**
+ * Потолок оценённого размера кэша таймлапс-снимков (UTF-8 JSON): 256 МиБ
+ * вмещают ~4 снимка профиля 30k/300k.
+ */
+export const DEFAULT_TIMELAPSE_MAX_BYTES = 256 * 1024 * 1024;
 
 /** Публичная статистика кэша — доказательство попаданий в тестах и замерах. */
 export interface ViewResultCacheStats {
@@ -80,10 +99,15 @@ export interface ViewResultCacheStats {
   bytes: number;
 }
 
+/** Вид записи кэша: страница отбора или таймлапс-снимок (у каждого своя квота). */
+type CacheEntryKind = 'view' | 'timelapse';
+
 interface CacheEntry {
+  kind: CacheEntryKind;
   /** Поколение данных на момент исполнения — см. {@link viewResultCacheGeneration}. */
   generation: string;
-  result: RunViewResult;
+  /** `RunViewResult` для `view`, готовая JSON-строка снимка для `timelapse`. */
+  result: unknown;
   /** Оценка размера записи в памяти (UTF-8 JSON). */
   bytes: number;
 }
@@ -102,6 +126,8 @@ const networkDataVersions = new Map<string, number>();
 
 let maxEntries = DEFAULT_MAX_ENTRIES;
 let maxBytes = DEFAULT_MAX_BYTES;
+let timelapseMaxEntries = DEFAULT_TIMELAPSE_MAX_ENTRIES;
+let timelapseMaxBytes = DEFAULT_TIMELAPSE_MAX_BYTES;
 let totalBytes = 0;
 
 /**
@@ -201,8 +227,94 @@ export function buildViewResultCacheKey(input: ViewResultCacheKeyInput): string 
  * сменилось). Устаревшая запись удаляется сразу: она уже никогда не оживёт.
  */
 export function lookupViewResult(key: string, generation: string): RunViewResult | null {
+  const entry = lookupEntry(key, generation, 'view');
+  return entry === null ? null : (entry.result as RunViewResult);
+}
+
+/** Положить успешный результат в кэш, вытеснив старые записи при переполнении. */
+export function storeViewResult(key: string, generation: string, result: RunViewResult): void {
+  storeEntry('view', key, generation, result, estimateBytes(result));
+}
+
+/** Входные данные ключа кэша таймлапс-снимка. */
+export interface TimelapseHistoryCacheKeyInput {
+  networkId: string;
+  /**
+   * Слой сессии: снимок показывает то, что видит текущий слой (требование
+   * 6fa5641a), поэтому слой входит в ключ.
+   */
+  layerId: string;
+  /** Идентичность соединения — изоляция по образцу ключа отборов. */
+  instanceId: string;
+}
+
+/**
+ * Ключ кэша таймлапс-снимка: сеть, слой, соединение. Пользователь в ключ не
+ * входит осознанно — снимок один и тот же для всех участников сети, а
+ * членство проверяется до вызова домена.
+ */
+export function buildTimelapseHistoryCacheKey(input: TimelapseHistoryCacheKeyInput): string {
+  const payload = {
+    version: 1,
+    kind: 'timelapse-history',
+    network_id: input.networkId,
+    layer_id: input.layerId,
+    connection_id: input.instanceId,
+  };
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+}
+
+/** Взять JSON таймлапс-снимка из кэша (`null` — промах или смена поколения). */
+export function lookupTimelapseHistory(key: string, generation: string): string | null {
+  const entry = lookupEntry(key, generation, 'timelapse');
+  return entry === null ? null : (entry.result as string);
+}
+
+/**
+ * Положить JSON таймлапс-снимка в кэш. Размер считается по готовой строке —
+ * повторной сериализации снимка на пути записи нет.
+ */
+export function storeTimelapseHistory(key: string, generation: string, json: string): void {
+  storeEntry('timelapse', key, generation, json, Buffer.byteLength(json, 'utf8'));
+}
+
+/**
+ * Ключ кэша дневниковых подписей таймлапса (волна 19, задача bf964f1d): сеть,
+ * слой, соединение — та же изоляция, что у снимка истории (свой namespace
+ * `timelapse-diary`, квота вида `timelapse` общая).
+ */
+export function buildTimelapseDiaryCacheKey(input: TimelapseHistoryCacheKeyInput): string {
+  const payload = {
+    version: 1,
+    kind: 'timelapse-diary',
+    network_id: input.networkId,
+    layer_id: input.layerId,
+    connection_id: input.instanceId,
+  };
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+}
+
+/** Взять JSON дневниковых подписей из кэша (`null` — промах или смена поколения). */
+export function lookupTimelapseDiary(key: string, generation: string): string | null {
+  const entry = lookupEntry(key, generation, 'timelapse');
+  return entry === null ? null : (entry.result as string);
+}
+
+/** Положить JSON дневниковых подписей в кэш (размер — по готовой строке). */
+export function storeTimelapseDiary(key: string, generation: string, json: string): void {
+  storeEntry('timelapse', key, generation, json, Buffer.byteLength(json, 'utf8'));
+}
+
+/** Общая часть поиска: проверка поколения/вида, LRU-освежение и счётчики. */
+function lookupEntry(key: string, generation: string, kind: CacheEntryKind): CacheEntry | null {
   const entry = entries.get(key);
   if (entry === undefined) {
+    counters.misses += 1;
+    return null;
+  }
+  if (entry.kind !== kind) {
+    // Ключи видов разведены пространством имён (kind в payload), коллизия
+    // невозможна; чужую запись не трогаем — просто промах.
     counters.misses += 1;
     return null;
   }
@@ -216,18 +328,23 @@ export function lookupViewResult(key: string, generation: string): RunViewResult
   entries.delete(key);
   entries.set(key, entry);
   counters.hits += 1;
-  return entry.result;
+  return entry;
 }
 
-/** Положить успешный результат в кэш, вытеснив старые записи при переполнении. */
-export function storeViewResult(key: string, generation: string, result: RunViewResult): void {
-  const bytes = estimateBytes(result);
+/** Общая часть записи: замена прежней записи того же ключа и вытеснение. */
+function storeEntry(
+  kind: CacheEntryKind,
+  key: string,
+  generation: string,
+  result: unknown,
+  bytes: number,
+): void {
   const previous = entries.get(key);
   if (previous !== undefined) {
     totalBytes -= previous.bytes;
     entries.delete(key);
   }
-  entries.set(key, { generation, result, bytes });
+  entries.set(key, { kind, generation, result, bytes });
   totalBytes += bytes;
   counters.stores += 1;
   evictOverflow();
@@ -253,21 +370,33 @@ export function resetViewResultCache(): void {
   counters.evictions = 0;
   maxEntries = DEFAULT_MAX_ENTRIES;
   maxBytes = DEFAULT_MAX_BYTES;
+  timelapseMaxEntries = DEFAULT_TIMELAPSE_MAX_ENTRIES;
+  timelapseMaxBytes = DEFAULT_TIMELAPSE_MAX_BYTES;
 }
 
 /**
  * Уменьшить/изменить лимиты кэша (тесты вытеснения и эксплуатационная
- * настройка). Переполнение вытесняется немедленно.
+ * настройка). Переполнение вытесняется немедленно. `maxEntries`/`maxBytes` —
+ * квота страниц отборов; `timelapseMaxEntries`/`timelapseMaxBytes` — квота
+ * таймлапс-снимков.
  */
 export function setViewResultCacheLimits(limits: {
   maxEntries?: number;
   maxBytes?: number;
+  timelapseMaxEntries?: number;
+  timelapseMaxBytes?: number;
 }): void {
   if (limits.maxEntries !== undefined) {
     maxEntries = Math.max(0, Math.floor(limits.maxEntries));
   }
   if (limits.maxBytes !== undefined) {
     maxBytes = Math.max(0, Math.floor(limits.maxBytes));
+  }
+  if (limits.timelapseMaxEntries !== undefined) {
+    timelapseMaxEntries = Math.max(0, Math.floor(limits.timelapseMaxEntries));
+  }
+  if (limits.timelapseMaxBytes !== undefined) {
+    timelapseMaxBytes = Math.max(0, Math.floor(limits.timelapseMaxBytes));
   }
   evictOverflow();
 }
@@ -278,16 +407,44 @@ function removeEntry(key: string, entry: CacheEntry): void {
   totalBytes -= entry.bytes;
 }
 
-/** Вытеснять самые старые записи, пока не уложимся в оба лимита. */
+/**
+ * Вытеснять самые старые записи, пока переполнена квота какого-либо вида.
+ * Единый LRU-порядок `entries`: среди записей переполненного вида вытесняется
+ * самая старая; записи другого вида не трогаются, пока их квота цела.
+ */
 function evictOverflow(): void {
-  while (entries.size > maxEntries || totalBytes > maxBytes) {
-    const oldestKey = entries.keys().next().value as string | undefined;
-    if (oldestKey === undefined) return;
-    const oldest = entries.get(oldestKey);
-    if (oldest === undefined) return;
-    removeEntry(oldestKey, oldest);
+  for (;;) {
+    const usage = kindUsage();
+    const overView = usage.view.entries > maxEntries || usage.view.bytes > maxBytes;
+    const overTimelapse =
+      usage.timelapse.entries > timelapseMaxEntries || usage.timelapse.bytes > timelapseMaxBytes;
+    if (!overView && !overTimelapse) return;
+    let victimKey: string | undefined;
+    for (const [key, entry] of entries) {
+      if ((entry.kind === 'view' && overView) || (entry.kind === 'timelapse' && overTimelapse)) {
+        victimKey = key;
+        break;
+      }
+    }
+    if (victimKey === undefined) return;
+    const victim = entries.get(victimKey);
+    if (victim === undefined) return;
+    removeEntry(victimKey, victim);
     counters.evictions += 1;
   }
+}
+
+/** Текущее потребление квот по видам записей. */
+function kindUsage(): Record<CacheEntryKind, { entries: number; bytes: number }> {
+  const usage = {
+    view: { entries: 0, bytes: 0 },
+    timelapse: { entries: 0, bytes: 0 },
+  };
+  for (const entry of entries.values()) {
+    usage[entry.kind].entries += 1;
+    usage[entry.kind].bytes += entry.bytes;
+  }
+  return usage;
 }
 
 /** Оценка памяти записи по UTF-8-длине сериализованного результата. */

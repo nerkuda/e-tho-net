@@ -35,6 +35,7 @@ import {
   type FilterPanelPlacement,
   type FilterPanelState,
   clampFilterPanelSize,
+  clampOverlayPanelWidth,
   filterPanelPlacement,
   filterPanelTopLimit,
   filterPanelWidthLimit,
@@ -75,6 +76,35 @@ export interface FilterPanelFrameOptions {
    * `apply()`, поэтому измерение доступно после монтирования узлов.
    */
   resultsMinSize?: number | (() => number);
+  /**
+   * Начальная скрытость панели, когда её скрытость не запоминается
+   * (`persistHidden: false`) — «Таймлапс» стартует со скрытой панелью, как
+   * требует решение 17 техпроекта aa432b2b.
+   */
+  initialHidden?: boolean;
+  /**
+   * Запоминать ли скрытость в `ui_state` (по умолчанию да, как у «Структур»,
+   * «Хроники» и «Событий»). `false` — скрытость задаёт только экран через
+   * `initialHidden`/`setHidden`/`toggle`, а размеры по-прежнему сохраняются.
+   */
+  persistHidden?: boolean;
+  /**
+   * Не создавать плавающую кнопку `fp-toggle`: видимость переключает своя
+   * кнопка экрана (верхняя панель «Таймлапса»), а каркас даёт геометрию,
+   * классы и сохранение размера.
+   */
+  externalToggle?: boolean;
+  /** Жёсткое положение панели вместо порога ширины полотна. */
+  fixedPlacement?: FilterPanelPlacement;
+  /**
+   * Overlay-режим (волна 24, требование b7227b2b): панель лежит поверх
+   * содержимого контейнера слева до нижнего края вида и не сжимает его;
+   * размер задаёт CSS-переменная `--fp-panel-size` на контейнере. Контейнер
+   * при этом остаётся единым `fp-host` (холст + лента + хост полосы таймлапса).
+   */
+  overlay?: boolean;
+  /** Экран узнаёт о смене скрытости — в том числе после асинхронной загрузки. */
+  onHiddenChange?: (hidden: boolean) => void;
 }
 
 /** Рукоятка каркаса панели отбора. */
@@ -93,6 +123,14 @@ export interface FilterPanelFrameHandle {
   isHidden(): boolean;
   /** Текущее положение панели. */
   placement(): FilterPanelPlacement;
+  /**
+   * Подсветить плавающую кнопку как индикатор (например, применён отбор, а
+   * панель скрыта): `true` включает класс `fp-toggle--indicator`. Без
+   * плавающей кнопки (`externalToggle: true`) — no-op.
+   */
+  setIndicator(active: boolean): void;
+  /** Отключает наблюдатель и снимает собственные узлы каркаса (уход с экрана). */
+  destroy(): void;
 }
 
 /** Классы, которыми каркас помечает узлы экрана (и общий CSS). */
@@ -120,21 +158,33 @@ export function mountFilterPanelFrame(opts: FilterPanelFrameOptions): FilterPane
       typeof opts.resultsMinSize === 'function' ? opts.resultsMinSize() : opts.resultsMinSize;
     return raw !== undefined && Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_RESULTS_MIN_SIZE;
   };
-  let state: FilterPanelState = { ...DEFAULT_FILTER_PANEL_STATE };
+  let state: FilterPanelState = {
+    ...DEFAULT_FILTER_PANEL_STATE,
+    hidden: opts.initialHidden === true,
+  };
+  /** Экран получает onHiddenChange только при фактической смене скрытости. */
+  let lastNotifiedHidden: boolean | null = null;
 
   container.classList.add(HOST_CLASS);
   panel.classList.add(PANEL_CLASS);
   splitter.classList.add(SPLITTER_CLASS);
+  const overlay = opts.overlay === true;
+  if (overlay) container.classList.add('fp-overlay');
 
-  // Плавающая кнопка «скрыть/показать» — левый верхний угол полотна.
-  const toggle = el('button', TOGGLE_CLASS) as HTMLButtonElement;
-  toggle.type = 'button';
-  const iconBox = el('span', 'fp-toggle-icon');
-  toggle.append(iconBox);
-  container.prepend(toggle);
+  // Плавающая кнопка «скрыть/показать» — левый верхний угол полотна. Экран
+  // с собственной кнопкой (externalToggle) её не получает.
+  let toggle: HTMLButtonElement | null = null;
+  let iconBox: HTMLElement | null = null;
+  if (opts.externalToggle !== true) {
+    toggle = el('button', TOGGLE_CLASS) as HTMLButtonElement;
+    toggle.type = 'button';
+    iconBox = el('span', 'fp-toggle-icon');
+    toggle.append(iconBox);
+    container.prepend(toggle);
+  }
 
   const currentPlacement = (): FilterPanelPlacement =>
-    filterPanelPlacement(container.clientWidth);
+    opts.fixedPlacement ?? filterPanelPlacement(container.clientWidth);
 
   const limitsOf = (placement: FilterPanelPlacement): { min: number; max: number } => {
     const min = placement === 'top' ? (opts.minSizeTop ?? opts.minSize) : opts.minSize;
@@ -173,6 +223,7 @@ export function mountFilterPanelFrame(opts: FilterPanelFrameOptions): FilterPane
   };
 
   const renderToggle = (placement: FilterPanelPlacement): void => {
+    if (toggle === null || iconBox === null) return;
     const visible = !state.hidden;
     toggle.setAttribute('aria-pressed', visible ? 'true' : 'false');
     toggle.classList.toggle('pressed', visible);
@@ -183,6 +234,26 @@ export function mountFilterPanelFrame(opts: FilterPanelFrameOptions): FilterPane
     );
     toggle.setAttribute('aria-label', visible ? t('filterPanel.hidePanelView') : t('filterPanel.showPanelView'));
     toggle.dataset['placement'] = placement;
+  };
+
+  /** Размер панели: обычный flex-basis или CSS-переменная overlay-контейнера. */
+  const applyPanelSize = (size: number | null): void => {
+    if (overlay) {
+      panel.style.removeProperty('flex-basis');
+      // Волна 24 (замечание 2 приёмки a1b2ea26): в overlay-режиме панель не
+      // шире полотна вида — в узком окне 300px-панель выходила за правый край,
+      // а её шов оказывался под соседней панелью редактора. Ширина зажимается
+      // на каждом apply() (ResizeObserver ловит ресайз), сохранённый размер
+      // state не меняется — на широком полотне вернётся своё значение.
+      const width = clampOverlayPanelWidth(size, container.clientWidth);
+      container.style.setProperty('--fp-panel-size', `${width}px`);
+      return;
+    }
+    if (size === null) {
+      panel.style.removeProperty('flex-basis');
+    } else {
+      panel.style.flexBasis = `${size}px`;
+    }
   };
 
   const apply = (): void => {
@@ -211,12 +282,16 @@ export function mountFilterPanelFrame(opts: FilterPanelFrameOptions): FilterPane
 
     const size = sizeFor(placement);
     if (size === null) {
-      panel.style.removeProperty('flex-basis');
+      applyPanelSize(null);
     } else {
       const { min, max } = limitsOf(placement);
-      panel.style.flexBasis = `${clampFilterPanelSize(size, min, max)}px`;
+      applyPanelSize(clampFilterPanelSize(size, min, max));
     }
     renderToggle(placement);
+    if (lastNotifiedHidden !== state.hidden) {
+      lastNotifiedHidden = state.hidden;
+      opts.onHiddenChange?.(state.hidden);
+    }
   };
 
   const setHidden = (hidden: boolean): void => {
@@ -227,9 +302,11 @@ export function mountFilterPanelFrame(opts: FilterPanelFrameOptions): FilterPane
 
   // Кнопка, программный `setHidden` и `toggle()` меняют скрытость одной
   // функцией — состояние, DOM и сохранение не расходятся.
-  toggle.addEventListener('click', () => {
-    setHidden(!state.hidden);
-  });
+  if (toggle !== null) {
+    toggle.addEventListener('click', () => {
+      setHidden(!state.hidden);
+    });
+  }
 
   // Перетаскивание границы ведёт общий компонент `lib/ui/splitter`
   // (задача 50f57b82): каркас задаёт только политику — ось по положению
@@ -250,7 +327,7 @@ export function mountFilterPanelFrame(opts: FilterPanelFrameOptions): FilterPane
       };
     },
     apply: (value) => {
-      panel.style.flexBasis = `${value}px`;
+      applyPanelSize(value);
     },
     commit: () => {
       const measured =
@@ -276,7 +353,11 @@ export function mountFilterPanelFrame(opts: FilterPanelFrameOptions): FilterPane
       return;
     }
     const raw = await etn.ui.getState(networkId, stateKey).catch(() => null);
-    state = parseFilterPanelState(raw);
+    const saved = parseFilterPanelState(raw);
+    state =
+      opts.persistHidden === false
+        ? { ...saved, hidden: opts.initialHidden === true }
+        : saved;
     apply();
   };
 
@@ -291,5 +372,12 @@ export function mountFilterPanelFrame(opts: FilterPanelFrameOptions): FilterPane
       setHidden(!state.hidden);
     },
     isHidden: () => state.hidden,
+    setIndicator: (active: boolean) => {
+      toggle?.classList.toggle('fp-toggle--indicator', active);
+    },
+    destroy: () => {
+      observer.disconnect();
+      toggle?.remove();
+    },
   };
 }

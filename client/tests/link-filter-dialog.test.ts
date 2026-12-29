@@ -15,7 +15,12 @@ import { describe, it } from 'node:test';
 
 import type { LinkType } from '@etn/shared';
 
-import { linkFilterCommands } from '../src/renderer/canvas/link-filter-dialog.js';
+import {
+  STRUCTURAL_ROW_ID,
+  linkFilterCommands,
+  linkFilterFromPickedIds,
+  linkFilterPickedIds,
+} from '../src/renderer/canvas/link-filter-dialog.js';
 import type { EntityPickerDialogCtx } from '../src/renderer/lib/entity-picker.js';
 import { store } from '../src/renderer/state.js';
 
@@ -94,5 +99,26 @@ describe('link-filter-dialog: команды-иконки верхней стр�
     resetOff.onClick();
     assert.deepEqual([...off.ctx.checked], ['la']);
     assert.deepEqual(syntheticIds(off.ctx.checked, ['la']), [], 'структура не отмечена');
+  });
+
+  it('«Пометить все» берёт переданный список типов (таймлапс, волна 7, задача 9a50e758)', () => {
+    store.update({ linkTypes: [lt('root', 'основной', true), lt('la', 'A'), lt('lb', 'B')] });
+    const { ctx } = makeCtx([]);
+    const cmds = linkFilterCommands({ include_structural: true }, ['la', 'lb', 'lc'])(ctx);
+    cmds[0]?.onClick();
+    assert.deepEqual([...ctx.checked].sort(), ['la', 'lb', 'lc', STRUCTURAL_ROW_ID].sort());
+  });
+
+  it('набор отметок ↔ фильтр: синтетическая «Структура» и типы', () => {
+    assert.deepEqual(linkFilterPickedIds({ include_structural: true, type_ids: ['a'] }).sort(), [
+      STRUCTURAL_ROW_ID,
+      'a',
+    ]);
+    assert.deepEqual(linkFilterFromPickedIds(['a', STRUCTURAL_ROW_ID]), {
+      include_structural: true,
+      type_ids: ['a'],
+    });
+    assert.deepEqual(linkFilterFromPickedIds([]), { include_structural: false });
+    assert.deepEqual(linkFilterPickedIds(linkFilterFromPickedIds(['b'])), ['b']);
   });
 });

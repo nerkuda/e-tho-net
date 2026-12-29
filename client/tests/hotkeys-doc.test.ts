@@ -187,14 +187,37 @@ describe('hotkeys-doc: полнота реестра', () => {
     // ADR fc1f92c9): comment.table, comment.hr, comment.htmlComment —
     // 333 действия, 329 строк, 55 областей, 296 локальных, сочетаний
     // по-прежнему 324, missing = 5.
-    assert.equal(model.coverage.actions, 333);
-    assert.equal(model.coverage.rows, 329);
+    // +2 действия вида «Таймлапс» (задача f94af44b): глобальный переход
+    // `screen.timelapse` (Alt+Shift+6) и команда панели `timelapse.play`
+    // (Ctrl+Alt+Space, новая область `panel-timelapse`) — 335 действий,
+    // 331 строка, 56 областей, 38 глобальных, 297 локальных, сочетаний 326.
+    // +1 действие без сочетания `timelapse.freeInput` — свободный ввод на
+    // таймлапсе (волна 22, ошибка 9270fbc6): 336 действий, 332 строки,
+    // 39 глобальных, сочетаний по-прежнему 326, missing = 3.
+    // +8 команд поверхности «Таймлапс» (волна 23, ошибка 909ebbf3,
+    // требование a78dabe1): jumpStart (Ctrl+Alt+Home), jumpEnd (Ctrl+Alt+End),
+    // recordToggle (Ctrl+Alt+V), settings (Ctrl+Alt+,), fitNetwork (Ctrl+Alt+F),
+    // toggleHideInactive (Ctrl+Alt+H), toggleShowDiary (Ctrl+Alt+D) — та же
+    // область `panel-timelapse`: 344 действия, 340 строк, 56 областей,
+    // сочетаний 334.
+    // Волна 26 (задача 9ad1ea8d): `timelapse.screenshot` (Ctrl+Alt+P) убрана
+    // (−1 локальная команда), добавлено глобальное действие `app.screenshot`
+    // (Ctrl+F3, меню «Мыслесеть») — действий и сочетаний столько же:
+    // 344 действия, 340 строк, 56 областей, 40 глобальных, 304 локальных,
+    // сочетаний 334, без сочетаний 6, жестов 4.
+    // Волна 24б (ошибка a1b2ea26, требование 233d7c63): редактируемые даты
+    // метаданных мысли/связи — +2 локальных действия в новой области
+    // `metadata-date`: `metadata.date.save` (Enter-варианты) и
+    // `metadata.date.cancel` (Esc) — 346 действий, 342 строки, 57 областей,
+    // 40 глобальных, 306 локальных, сочетаний 336, без сочетаний 6, жестов 4.
+    assert.equal(model.coverage.actions, 346);
+    assert.equal(model.coverage.rows, 342);
     assert.equal(model.coverage.merged, 4);
-    assert.equal(model.coverage.scopes, 55);
-    assert.equal(model.coverage.global, 37);
-    assert.equal(model.coverage.local, 296);
+    assert.equal(model.coverage.scopes, 57);
+    assert.equal(model.coverage.global, 40);
+    assert.equal(model.coverage.local, 306);
     assert.equal(model.coverage.gestures, 4);
-    assert.equal(model.coverage.withChords, 324);
+    assert.equal(model.coverage.withChords, 336);
 
     const rows = rowsById(model);
     for (const action of visible) {

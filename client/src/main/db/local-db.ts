@@ -120,8 +120,8 @@ export interface VisitHistoryRow {
   visited_at: string;
 }
 
-/** Workspace view modes (08-ui-spec.md §15.1, задача f27809d0 «События»; 0.11.1 — «Публикации»). */
-export type TabViewMode = 'map' | 'structures' | 'chronicle' | 'activity' | 'publications';
+/** Workspace view modes (08-ui-spec.md §15.1, задача f27809d0 «События»; 0.11.1 — «Публикации»; задача f94af44b — «Таймлапс»). */
+export type TabViewMode = 'map' | 'structures' | 'chronicle' | 'timelapse' | 'publications' | 'activity';
 
 /** Row of `tabs` (07-client-electron.md §3.6, фаза Q). */
 export interface TabRow {

@@ -1,0 +1,207 @@
+{
+  "name": "ff013396-timelapse-test1",
+  "description": "Замер облачков-пилюль и fps на КОПИИ сети «Тест 1» (задача ff013396, ревизия 3, 24.12.2026, З.6: порог облачков поднят до 8000 — Тест 1 ~1000 мыслей рисуется облачками, а не синими точками). Открывает сеть «Тест 1» из копии данных полигона (стенд: --no-seed --data-from .tmp/ff013396/test1-data --api-key <ключ>), ставит масштаб «неделя» и скорость 10 дней/с, дату 2026-10-20 и запускает воспроизведение до заполнения 5-секундного окна FPS: печатает openMs, avgFps, frames, cloudMode, число облачков и распределение профилей детализации (pre-play-metrics / play-fps-numbers). Затем на паузе меряет fps по приросту кадров при удержании драга (симуляция разогрета, облачка в кадре рисуются каждый кадр) на трёх масштабах: детальный (колесо до zoom ≥ 2.2 вокруг самого плотного узла кадра), мини (колесо до zoom ≤ 0.3) и средний (колесо до zoom ≥ 1.0); итог — шаг scale-metrics. Запуск: node client/scripts/ui-probe-stand.mjs --no-seed --data-from .tmp/ff013396/test1-data --api-key <key> --scenario client/scripts/ui-probe.ff013396-timelapse-test1.scenario.json --out .tmp/ff013396/gui-test1.",
+  "timeout": 300000,
+  "stand": {
+    "stubMain": true
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 60000,
+      "waitFor": "[...document.querySelectorAll('.network-item')].some((n) => (n.textContent || '').includes('Тест 1'))"
+    },
+    {
+      "name": "open-test1",
+      "probe": "(() => { const rows = [...document.querySelectorAll('.network-item')]; const row = rows.find((n) => (n.textContent || '').includes('Тест 1')); if (row === undefined) return 'no-network'; row.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 120000,
+      "waitFor": "document.querySelector('.view-switch') !== null"
+    },
+    {
+      "name": "switch-to-timelapse",
+      "key": "6",
+      "modifiers": [
+        "alt",
+        "shift"
+      ]
+    },
+    {
+      "name": "timelapse-ready",
+      "timeout": 120000,
+      "waitFor": "document.querySelector('.timelapse-view[data-timelapse-history-state=\"ready\"]') !== null"
+    },
+    {
+      "name": "engine-initial-frame",
+      "timeout": 60000,
+      "waitFor": "(() => { const c = document.querySelector('.timelapse-canvas'); return c !== null && c.dataset.timelapseEngine === 'force-graph' && Number(c.dataset.timelapseOpenMs || '0') > 0; })()"
+    },
+    {
+      "name": "open-settings",
+      "click": ".timelapse-toolbar .ui-btn--icon"
+    },
+    {
+      "name": "settings-ready",
+      "timeout": 30000,
+      "waitFor": "(() => { const s = document.querySelector('.timelapse-settings .timelapse-settings-speed-input'); return s !== null && s.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "settings-scale-week",
+      "eval": "(() => { const btns = document.querySelectorAll('.timelapse-settings .timelapse-settings-scale .ui-btn'); if (btns.length < 2) throw new Error('no-scale-buttons'); btns[1].click(); return 'ok'; })()"
+    },
+    {
+      "name": "settings-speed-10",
+      "eval": "(() => { const speed = document.querySelector('.timelapse-settings .timelapse-settings-speed-input'); if (speed === null || speed === undefined) throw new Error('no-speed'); speed.value = '10'; speed.dispatchEvent(new Event('input', { bubbles: true })); speed.dispatchEvent(new Event('change', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "settings-apply",
+      "probe": "(() => { const d = [...document.querySelectorAll('.dialog-backdrop')].pop(); const b = d?.querySelector('.dialog-footer .ui-btn--primary'); if (b === null || b === undefined) return 'no-apply'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "settings-applied",
+      "timeout": 30000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); return document.querySelector('.timelapse-settings') === null && view?.dataset.timelapseHistoryState === 'ready' && document.querySelector('.timelapse-canvas') !== null; })()"
+    },
+    {
+      "name": "move-to-late-history",
+      "eval": "(() => { const inp = document.querySelector('.timestrip-controls .timestrip-date input'); if (inp === null) throw new Error('no-date-input'); inp.value = '2026-10-20'; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "full-frame-ready",
+      "timeout": 60000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; return Number(view?.dataset.timelapseFrameThoughts || '0') >= 850 && p !== null && p.nodes.length >= 850 && p.cloudMode === 'clouds' && view?.dataset.timelapseCloudMode === 'clouds'; })()"
+    },
+    {
+      "name": "pre-play-metrics",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const c = document.querySelector('.timelapse-canvas'); const p = window.__etnTimelapseProbe?.() ?? null; const nodes = p === null || p === undefined ? [] : p.nodes; const heights = nodes.map((n) => n.height); return { cloudMode: view?.dataset.timelapseCloudMode ?? '', probeCloudMode: p?.cloudMode ?? '', probeNodes: nodes.length, frameThoughts: Number(view?.dataset.timelapseFrameThoughts || 0), frameLinks: Number(view?.dataset.timelapseFrameLinks || 0), zoom: p?.zoom ?? 0, mini: nodes.filter((n) => n.detail <= 0.01).length, mid: nodes.filter((n) => n.detail > 0.01 && n.detail < 0.99).length, full: nodes.filter((n) => n.detail >= 0.99).length, shapesPill: nodes.every((n) => n.width > n.height && n.height > 0), minHeight: heights.length > 0 ? Math.min(...heights) : 0, maxHeight: heights.length > 0 ? Math.max(...heights) : 0, openMs: Number(c?.dataset.timelapseOpenMs || 0), domCloudsAbsent: document.querySelectorAll('.timelapse-cloud, .timelapse-ellipse, .timelapse-cloud-name').length === 0 }; })()"
+    },
+    {
+      "name": "pre-play-check",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; const nodes = p === null || p === undefined ? [] : p.nodes; return { cloudsMode: view?.dataset.timelapseCloudMode === 'clouds' && p?.cloudMode === 'clouds', manyNodes: nodes.length >= 850, pillShape: nodes.length > 0 && nodes.every((n) => n.width > n.height && n.height > 0), noDomClouds: document.querySelectorAll('.timelapse-cloud, .timelapse-ellipse, .timelapse-cloud-name').length === 0 }; })()",
+      "expect": {
+        "cloudsMode": true,
+        "manyNodes": true,
+        "pillShape": true,
+        "noDomClouds": true
+      }
+    },
+    {
+      "name": "start-playback",
+      "click": ".timestrip-play"
+    },
+    {
+      "name": "playback-playing",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.timelapse-view')?.dataset.timelapsePlaying === 'true'"
+    },
+    {
+      "name": "fps-window-filled",
+      "timeout": 30000,
+      "waitFor": "(() => { const c = document.querySelector('.timelapse-canvas'); const w = document.querySelector('.timelapse-view'); return c !== null && (c.dataset.timelapseAvgFps ?? '') !== '' && w?.dataset.timelapsePlaying === 'true'; })()"
+    },
+    {
+      "name": "play-fps-numbers",
+      "probe": "(() => { const c = document.querySelector('.timelapse-canvas'); const view = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; const nodes = p === null || p === undefined ? [] : p.nodes; return { openMs: Number(c?.dataset.timelapseOpenMs || 0), avgFps: Number(c?.dataset.timelapseAvgFps || 0), frames: Number(c?.dataset.timelapseFrames || 0), cloudMode: view?.dataset.timelapseCloudMode ?? '', probeCloudMode: p?.cloudMode ?? '', probeNodes: nodes.length, frameThoughts: Number(view?.dataset.timelapseFrameThoughts || 0), frameLinks: Number(view?.dataset.timelapseFrameLinks || 0), zoom: p?.zoom ?? 0, playing: view?.dataset.timelapsePlaying === 'true', mini: nodes.filter((n) => n.detail <= 0.01).length, mid: nodes.filter((n) => n.detail > 0.01 && n.detail < 0.99).length, full: nodes.filter((n) => n.detail >= 0.99).length, domCloudsAbsent: document.querySelectorAll('.timelapse-cloud, .timelapse-ellipse, .timelapse-cloud-name').length === 0 }; })()"
+    },
+    {
+      "name": "play-fps-check",
+      "probe": "(() => { const c = document.querySelector('.timelapse-canvas'); const view = document.querySelector('.timelapse-view'); const p = window.__etnTimelapseProbe?.() ?? null; const fps = Number(c?.dataset.timelapseAvgFps || 0); return { avgFpsPositive: fps > 0, fpsAtLeast24: fps >= 24, cloudsMode: view?.dataset.timelapseCloudMode === 'clouds' && p?.cloudMode === 'clouds', playing: view?.dataset.timelapsePlaying === 'true' }; })()",
+      "expect": {
+        "avgFpsPositive": true,
+        "fpsAtLeast24": true,
+        "cloudsMode": true,
+        "playing": true
+      }
+    },
+    {
+      "name": "stop-playback",
+      "click": ".timestrip-play"
+    },
+    {
+      "name": "playback-stopped",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.timelapse-view')?.dataset.timelapsePlaying === 'false'"
+    },
+    {
+      "name": "search-focus-prepare",
+      "probe": "(() => { const p = window.__etnTimelapseProbe?.(); if (p === null || p === undefined) throw new Error('no-probe'); const nodes = (p.nodes ?? []).filter((n) => typeof n.title === 'string' && n.title.trim() !== ''); if (nodes.length === 0) throw new Error('no-titled-nodes'); nodes.sort((a, b) => (b.degree - a.degree) || a.title.localeCompare(b.title)); const pivot = nodes[0]; window.__tlFocus = { id: pivot.id, title: pivot.title }; const inp = document.querySelector('.timelapse-search-input'); if (inp === null) throw new Error('no-search-input'); inp.focus(); inp.value = pivot.title; inp.dispatchEvent(new Event('input', { bubbles: true })); return { id: pivot.id, title: pivot.title, degree: pivot.degree, fitZoom: p.fitZoom, zoom: p.zoom }; })()"
+    },
+    {
+      "name": "search-focus-suggest",
+      "timeout": 30000,
+      "waitFor": "(() => { const t = window.__tlFocus?.title ?? ''; return t !== '' && [...document.querySelectorAll('.type-combo-item')].some((row) => row.getBoundingClientRect().width > 0 && (row.textContent || '').includes(t)); })()"
+    },
+    {
+      "name": "search-focus-select",
+      "probe": "(() => { const t = window.__tlFocus?.title ?? ''; const rows = [...document.querySelectorAll('.type-combo-item')]; const row = rows.find((r) => r.getBoundingClientRect().width > 0 && (r.textContent || '').includes(t)); if (row === undefined) return 'no-row'; row.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "search-focus-camera",
+      "timeout": 15000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const id = window.__tlFocus?.id ?? ''; if (id === '' || view?.dataset.timelapseCameraTarget !== id) return false; const p = window.__etnTimelapseProbe?.(); const n = (p?.nodes ?? []).find((x) => x.id === id); return n !== undefined && n !== null && n.detail >= 0.99; })()"
+    },
+    {
+      "name": "zoom-to-detail",
+      "probe": "(async () => {\n  const canvasEl = document.querySelector('.timelapse-graph canvas');\n  if (canvasEl === null) throw new Error('no-canvas');\n  const rect = canvasEl.getBoundingClientRect();\n  const p0 = window.__etnTimelapseProbe?.();\n  if (p0 === null || p0 === undefined) throw new Error('no-probe');\n  let inside = p0.nodes.filter((n) => n.screenX > 30 && n.screenX < rect.width - 30 && n.screenY > 30 && n.screenY < rect.height - 30);\n  if (inside.length === 0) inside = p0.nodes.filter((n) => n.screenX > 0 && n.screenX < rect.width && n.screenY > 0 && n.screenY < rect.height);\n  if (inside.length === 0) {\n    inside = p0.nodes.slice().sort((a, b) => Math.hypot(a.screenX - rect.width / 2, a.screenY - rect.height / 2) - Math.hypot(b.screenX - rect.width / 2, b.screenY - rect.height / 2)).slice(0, 1);\n  }\n  if (inside.length === 0) throw new Error('no-pivot-in-view zoom=' + p0.zoom);\n  let pivot = inside[0];\n  let best = -1;\n  for (const n of inside) {\n    let cnt = 0;\n    for (const m of inside) {\n      if (Math.abs(m.screenX - n.screenX) <= 70 && Math.abs(m.screenY - n.screenY) <= 70) cnt += 1;\n    }\n    if (cnt > best) { best = cnt; pivot = n; }\n  }\n  const cx = rect.left + pivot.screenX;\n  const cy = rect.top + pivot.screenY;\n  const deltaY = -120;\n  for (let i = 0; i < 100; i += 1) {\n    const p = window.__etnTimelapseProbe?.();\n    if (p === null || p === undefined) break;\n    if (p.zoom >= 2.2) break;\n    canvasEl.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, deltaY, deltaMode: 0, view: window }));\n    await new Promise((r) => setTimeout(r, 40));\n  }\n  await new Promise((r) => setTimeout(r, 500));\n  const p = window.__etnTimelapseProbe?.() ?? null;\n  window.__tlScale = window.__tlScale ?? {};\n  window.__tlScale['detailZoom'] = p === null ? null : {\n    zoom: p.zoom,\n    nodes: p.nodes.length,\n    mini: p.nodes.filter((n) => n.detail <= 0.01).length,\n    mid: p.nodes.filter((n) => n.detail > 0.01 && n.detail < 0.99).length,\n    full: p.nodes.filter((n) => n.detail >= 0.99).length,\n    inView: p.nodes.filter((n) => n.screenX > 0 && n.screenX < rect.width && n.screenY > 0 && n.screenY < rect.height).length,\n    pivotNeighbors: best,\n  };\n  return 'ok';\n})()",
+      "expect": "ok"
+    },
+    {
+      "name": "drag-fps-detail",
+      "probe": "(async () => {\n  const canvasEl = document.querySelector('.timelapse-graph canvas');\n  if (canvasEl === null) throw new Error('no-canvas');\n  const mk = (x, y, buttons) => ({ bubbles: true, cancelable: true, clientX: x, clientY: y, view: window, button: 0, buttons, pointerId: 1, isPrimary: true, pointerType: 'mouse' });\n  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));\n  let rect = canvasEl.getBoundingClientRect();\n  let x0 = 0;\n  let y0 = 0;\n  let attempts = 0;\n  let insideCount = 0;\n  let started = false;\n  for (let attempt = 1; attempt <= 5 && !started; attempt += 1) {\n    attempts = attempt;\n    const p0 = window.__etnTimelapseProbe?.();\n    if (p0 === null || p0 === undefined) throw new Error('no-probe');\n    rect = canvasEl.getBoundingClientRect();\n    const inside = p0.nodes.filter((n) => n.screenX > 60 && n.screenX < rect.width - 60 && n.screenY > 60 && n.screenY < rect.height - 60);\n    insideCount = inside.length;\n    if (inside.length === 0) { await sleep(200); continue; }\n    const target = inside[Math.floor(inside.length / 2)];\n    const id = target.id;\n    x0 = rect.left + target.screenX;\n    y0 = rect.top + target.screenY;\n    canvasEl.dispatchEvent(new PointerEvent('pointermove', mk(x0, y0, 0)));\n    for (let w = 0; w < 1500 && !canvasEl.classList.contains('clickable'); w += 100) await sleep(100);\n    await sleep(150);\n    const pT = window.__etnTimelapseProbe?.();\n    const cur = pT?.nodes.find((n) => n.id === id);\n    if (cur !== undefined && cur !== null) {\n      x0 = rect.left + cur.screenX;\n      y0 = rect.top + cur.screenY;\n      canvasEl.dispatchEvent(new PointerEvent('pointermove', mk(x0, y0, 0)));\n      await sleep(150);\n    }\n    canvasEl.dispatchEvent(new PointerEvent('pointerdown', mk(x0, y0, 1)));\n    canvasEl.dispatchEvent(new MouseEvent('mousedown', mk(x0, y0, 1)));\n    await sleep(120);\n    if (canvasEl.classList.contains('grabbable')) {\n      started = true;\n    } else {\n      canvasEl.dispatchEvent(new PointerEvent('pointerup', mk(x0, y0, 0)));\n      window.dispatchEvent(new MouseEvent('mouseup', mk(x0, y0, 0)));\n      await sleep(250);\n    }\n  }\n  if (!started) throw new Error('drag-not-started zoom=' + (window.__etnTimelapseProbe?.()?.zoom ?? 0) + ' inside=' + insideCount + ' attempts=' + attempts);\n  const f0 = window.__etnTimelapseProbe?.()?.framesRendered ?? 0;\n  const t0 = performance.now();\n  const dur = 2600;\n  let i = 0;\n  while (performance.now() - t0 < dur) {\n    const a = ((i % 40) / 40) * Math.PI * 2;\n    const x = x0 + Math.sin(a) * 28;\n    const y = y0 + Math.cos(a) * 20;\n    canvasEl.dispatchEvent(new PointerEvent('pointermove', mk(x, y, 1)));\n    window.dispatchEvent(new MouseEvent('mousemove', mk(x, y, 1)));\n    await sleep(50);\n    i += 1;\n  }\n  const t1 = performance.now();\n  const p1 = window.__etnTimelapseProbe?.();\n  const f1 = p1?.framesRendered ?? 0;\n  const boostMid = p1?.dragBoost === true;\n  canvasEl.dispatchEvent(new PointerEvent('pointerup', mk(x0, y0, 0)));\n  window.dispatchEvent(new MouseEvent('mouseup', mk(x0, y0, 0)));\n  await sleep(500);\n  const p2 = window.__etnTimelapseProbe?.();\n  const nodes = p1?.nodes ?? [];\n  const inView = nodes.filter((n) => n.screenX > 0 && n.screenX < rect.width && n.screenY > 0 && n.screenY < rect.height);\n  window.__tlScale = window.__tlScale ?? {};\n  window.__tlScale['detail'] = {\n    zoom: p1?.zoom ?? 0,\n    nodes: nodes.length,\n    drawnNodes: p1?.drawnNodes ?? -1,\n    mini: nodes.filter((n) => n.detail <= 0.01).length,\n    mid: nodes.filter((n) => n.detail > 0.01 && n.detail < 0.99).length,\n    full: nodes.filter((n) => n.detail >= 0.99).length,\n    inView: inView.length,\n    inViewFull: inView.filter((n) => n.detail >= 0.99).length,\n    attempts,\n    dragTargetInView: insideCount,\n    frames: f1 - f0,\n    elapsedMs: Math.round(t1 - t0),\n    fps: Math.round(((f1 - f0) / ((t1 - t0) / 1000)) * 10) / 10,\n    dragBoostMid: boostMid,\n    dragBoostAfter: p2?.dragBoost ?? null,\n    cloudMode: p1?.cloudMode ?? '',\n  };\n  return 'ok';\n})()",
+      "expect": "ok"
+    },
+    {
+      "name": "zoom-to-mini",
+      "probe": "(async () => {\n  const canvasEl = document.querySelector('.timelapse-graph canvas');\n  if (canvasEl === null) throw new Error('no-canvas');\n  const rect = canvasEl.getBoundingClientRect();\n  const p0 = window.__etnTimelapseProbe?.();\n  if (p0 === null || p0 === undefined) throw new Error('no-probe');\n  let inside = p0.nodes.filter((n) => n.screenX > 30 && n.screenX < rect.width - 30 && n.screenY > 30 && n.screenY < rect.height - 30);\n  if (inside.length === 0) inside = p0.nodes.filter((n) => n.screenX > 0 && n.screenX < rect.width && n.screenY > 0 && n.screenY < rect.height);\n  if (inside.length === 0) {\n    inside = p0.nodes.slice().sort((a, b) => Math.hypot(a.screenX - rect.width / 2, a.screenY - rect.height / 2) - Math.hypot(b.screenX - rect.width / 2, b.screenY - rect.height / 2)).slice(0, 1);\n  }\n  if (inside.length === 0) throw new Error('no-pivot-in-view zoom=' + p0.zoom);\n  let pivot = inside[0];\n  let best = -1;\n  for (const n of inside) {\n    let cnt = 0;\n    for (const m of inside) {\n      if (Math.abs(m.screenX - n.screenX) <= 70 && Math.abs(m.screenY - n.screenY) <= 70) cnt += 1;\n    }\n    if (cnt > best) { best = cnt; pivot = n; }\n  }\n  const cx = rect.left + pivot.screenX;\n  const cy = rect.top + pivot.screenY;\n  const deltaY = 120;\n  for (let i = 0; i < 100; i += 1) {\n    const p = window.__etnTimelapseProbe?.();\n    if (p === null || p === undefined) break;\n    if (p.zoom <= 0.3) break;\n    canvasEl.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, deltaY, deltaMode: 0, view: window }));\n    await new Promise((r) => setTimeout(r, 40));\n  }\n  await new Promise((r) => setTimeout(r, 500));\n  const p = window.__etnTimelapseProbe?.() ?? null;\n  window.__tlScale = window.__tlScale ?? {};\n  window.__tlScale['miniZoom'] = p === null ? null : {\n    zoom: p.zoom,\n    nodes: p.nodes.length,\n    mini: p.nodes.filter((n) => n.detail <= 0.01).length,\n    mid: p.nodes.filter((n) => n.detail > 0.01 && n.detail < 0.99).length,\n    full: p.nodes.filter((n) => n.detail >= 0.99).length,\n    inView: p.nodes.filter((n) => n.screenX > 0 && n.screenX < rect.width && n.screenY > 0 && n.screenY < rect.height).length,\n    pivotNeighbors: best,\n  };\n  return 'ok';\n})()",
+      "expect": "ok"
+    },
+    {
+      "name": "drag-fps-mini",
+      "probe": "(async () => {\n  const canvasEl = document.querySelector('.timelapse-graph canvas');\n  if (canvasEl === null) throw new Error('no-canvas');\n  const mk = (x, y, buttons) => ({ bubbles: true, cancelable: true, clientX: x, clientY: y, view: window, button: 0, buttons, pointerId: 1, isPrimary: true, pointerType: 'mouse' });\n  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));\n  let rect = canvasEl.getBoundingClientRect();\n  let x0 = 0;\n  let y0 = 0;\n  let attempts = 0;\n  let insideCount = 0;\n  let started = false;\n  for (let attempt = 1; attempt <= 5 && !started; attempt += 1) {\n    attempts = attempt;\n    const p0 = window.__etnTimelapseProbe?.();\n    if (p0 === null || p0 === undefined) throw new Error('no-probe');\n    rect = canvasEl.getBoundingClientRect();\n    const inside = p0.nodes.filter((n) => n.screenX > 60 && n.screenX < rect.width - 60 && n.screenY > 60 && n.screenY < rect.height - 60);\n    insideCount = inside.length;\n    if (inside.length === 0) { await sleep(200); continue; }\n    const target = inside[Math.floor(inside.length / 2)];\n    const id = target.id;\n    x0 = rect.left + target.screenX;\n    y0 = rect.top + target.screenY;\n    canvasEl.dispatchEvent(new PointerEvent('pointermove', mk(x0, y0, 0)));\n    for (let w = 0; w < 1500 && !canvasEl.classList.contains('clickable'); w += 100) await sleep(100);\n    await sleep(150);\n    const pT = window.__etnTimelapseProbe?.();\n    const cur = pT?.nodes.find((n) => n.id === id);\n    if (cur !== undefined && cur !== null) {\n      x0 = rect.left + cur.screenX;\n      y0 = rect.top + cur.screenY;\n      canvasEl.dispatchEvent(new PointerEvent('pointermove', mk(x0, y0, 0)));\n      await sleep(150);\n    }\n    canvasEl.dispatchEvent(new PointerEvent('pointerdown', mk(x0, y0, 1)));\n    canvasEl.dispatchEvent(new MouseEvent('mousedown', mk(x0, y0, 1)));\n    await sleep(120);\n    if (canvasEl.classList.contains('grabbable')) {\n      started = true;\n    } else {\n      canvasEl.dispatchEvent(new PointerEvent('pointerup', mk(x0, y0, 0)));\n      window.dispatchEvent(new MouseEvent('mouseup', mk(x0, y0, 0)));\n      await sleep(250);\n    }\n  }\n  if (!started) throw new Error('drag-not-started zoom=' + (window.__etnTimelapseProbe?.()?.zoom ?? 0) + ' inside=' + insideCount + ' attempts=' + attempts);\n  const f0 = window.__etnTimelapseProbe?.()?.framesRendered ?? 0;\n  const t0 = performance.now();\n  const dur = 2600;\n  let i = 0;\n  while (performance.now() - t0 < dur) {\n    const a = ((i % 40) / 40) * Math.PI * 2;\n    const x = x0 + Math.sin(a) * 28;\n    const y = y0 + Math.cos(a) * 20;\n    canvasEl.dispatchEvent(new PointerEvent('pointermove', mk(x, y, 1)));\n    window.dispatchEvent(new MouseEvent('mousemove', mk(x, y, 1)));\n    await sleep(50);\n    i += 1;\n  }\n  const t1 = performance.now();\n  const p1 = window.__etnTimelapseProbe?.();\n  const f1 = p1?.framesRendered ?? 0;\n  const boostMid = p1?.dragBoost === true;\n  canvasEl.dispatchEvent(new PointerEvent('pointerup', mk(x0, y0, 0)));\n  window.dispatchEvent(new MouseEvent('mouseup', mk(x0, y0, 0)));\n  await sleep(500);\n  const p2 = window.__etnTimelapseProbe?.();\n  const nodes = p1?.nodes ?? [];\n  const inView = nodes.filter((n) => n.screenX > 0 && n.screenX < rect.width && n.screenY > 0 && n.screenY < rect.height);\n  window.__tlScale = window.__tlScale ?? {};\n  window.__tlScale['mini'] = {\n    zoom: p1?.zoom ?? 0,\n    nodes: nodes.length,\n    drawnNodes: p1?.drawnNodes ?? -1,\n    mini: nodes.filter((n) => n.detail <= 0.01).length,\n    mid: nodes.filter((n) => n.detail > 0.01 && n.detail < 0.99).length,\n    full: nodes.filter((n) => n.detail >= 0.99).length,\n    inView: inView.length,\n    inViewFull: inView.filter((n) => n.detail >= 0.99).length,\n    attempts,\n    dragTargetInView: insideCount,\n    frames: f1 - f0,\n    elapsedMs: Math.round(t1 - t0),\n    fps: Math.round(((f1 - f0) / ((t1 - t0) / 1000)) * 10) / 10,\n    dragBoostMid: boostMid,\n    dragBoostAfter: p2?.dragBoost ?? null,\n    cloudMode: p1?.cloudMode ?? '',\n  };\n  return 'ok';\n})()",
+      "expect": "ok"
+    },
+    {
+      "name": "zoom-to-mid",
+      "probe": "(async () => {\n  const canvasEl = document.querySelector('.timelapse-graph canvas');\n  if (canvasEl === null) throw new Error('no-canvas');\n  const rect = canvasEl.getBoundingClientRect();\n  const p0 = window.__etnTimelapseProbe?.();\n  if (p0 === null || p0 === undefined) throw new Error('no-probe');\n  let inside = p0.nodes.filter((n) => n.screenX > 30 && n.screenX < rect.width - 30 && n.screenY > 30 && n.screenY < rect.height - 30);\n  if (inside.length === 0) inside = p0.nodes.filter((n) => n.screenX > 0 && n.screenX < rect.width && n.screenY > 0 && n.screenY < rect.height);\n  if (inside.length === 0) {\n    inside = p0.nodes.slice().sort((a, b) => Math.hypot(a.screenX - rect.width / 2, a.screenY - rect.height / 2) - Math.hypot(b.screenX - rect.width / 2, b.screenY - rect.height / 2)).slice(0, 1);\n  }\n  if (inside.length === 0) throw new Error('no-pivot-in-view zoom=' + p0.zoom);\n  let pivot = inside[0];\n  let best = -1;\n  for (const n of inside) {\n    let cnt = 0;\n    for (const m of inside) {\n      if (Math.abs(m.screenX - n.screenX) <= 70 && Math.abs(m.screenY - n.screenY) <= 70) cnt += 1;\n    }\n    if (cnt > best) { best = cnt; pivot = n; }\n  }\n  const cx = rect.left + pivot.screenX;\n  const cy = rect.top + pivot.screenY;\n  const deltaY = -120;\n  for (let i = 0; i < 100; i += 1) {\n    const p = window.__etnTimelapseProbe?.();\n    if (p === null || p === undefined) break;\n    if (p.zoom >= 1.0) break;\n    canvasEl.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, deltaY, deltaMode: 0, view: window }));\n    await new Promise((r) => setTimeout(r, 40));\n  }\n  await new Promise((r) => setTimeout(r, 500));\n  const p = window.__etnTimelapseProbe?.() ?? null;\n  window.__tlScale = window.__tlScale ?? {};\n  window.__tlScale['midZoom'] = p === null ? null : {\n    zoom: p.zoom,\n    nodes: p.nodes.length,\n    mini: p.nodes.filter((n) => n.detail <= 0.01).length,\n    mid: p.nodes.filter((n) => n.detail > 0.01 && n.detail < 0.99).length,\n    full: p.nodes.filter((n) => n.detail >= 0.99).length,\n    inView: p.nodes.filter((n) => n.screenX > 0 && n.screenX < rect.width && n.screenY > 0 && n.screenY < rect.height).length,\n    pivotNeighbors: best,\n  };\n  return 'ok';\n})()",
+      "expect": "ok"
+    },
+    {
+      "name": "drag-fps-mid",
+      "probe": "(async () => {\n  const canvasEl = document.querySelector('.timelapse-graph canvas');\n  if (canvasEl === null) throw new Error('no-canvas');\n  const mk = (x, y, buttons) => ({ bubbles: true, cancelable: true, clientX: x, clientY: y, view: window, button: 0, buttons, pointerId: 1, isPrimary: true, pointerType: 'mouse' });\n  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));\n  let rect = canvasEl.getBoundingClientRect();\n  let x0 = 0;\n  let y0 = 0;\n  let attempts = 0;\n  let insideCount = 0;\n  let started = false;\n  for (let attempt = 1; attempt <= 5 && !started; attempt += 1) {\n    attempts = attempt;\n    const p0 = window.__etnTimelapseProbe?.();\n    if (p0 === null || p0 === undefined) throw new Error('no-probe');\n    rect = canvasEl.getBoundingClientRect();\n    const inside = p0.nodes.filter((n) => n.screenX > 60 && n.screenX < rect.width - 60 && n.screenY > 60 && n.screenY < rect.height - 60);\n    insideCount = inside.length;\n    if (inside.length === 0) { await sleep(200); continue; }\n    const target = inside[Math.floor(inside.length / 2)];\n    const id = target.id;\n    x0 = rect.left + target.screenX;\n    y0 = rect.top + target.screenY;\n    canvasEl.dispatchEvent(new PointerEvent('pointermove', mk(x0, y0, 0)));\n    for (let w = 0; w < 1500 && !canvasEl.classList.contains('clickable'); w += 100) await sleep(100);\n    await sleep(150);\n    const pT = window.__etnTimelapseProbe?.();\n    const cur = pT?.nodes.find((n) => n.id === id);\n    if (cur !== undefined && cur !== null) {\n      x0 = rect.left + cur.screenX;\n      y0 = rect.top + cur.screenY;\n      canvasEl.dispatchEvent(new PointerEvent('pointermove', mk(x0, y0, 0)));\n      await sleep(150);\n    }\n    canvasEl.dispatchEvent(new PointerEvent('pointerdown', mk(x0, y0, 1)));\n    canvasEl.dispatchEvent(new MouseEvent('mousedown', mk(x0, y0, 1)));\n    await sleep(120);\n    if (canvasEl.classList.contains('grabbable')) {\n      started = true;\n    } else {\n      canvasEl.dispatchEvent(new PointerEvent('pointerup', mk(x0, y0, 0)));\n      window.dispatchEvent(new MouseEvent('mouseup', mk(x0, y0, 0)));\n      await sleep(250);\n    }\n  }\n  if (!started) throw new Error('drag-not-started zoom=' + (window.__etnTimelapseProbe?.()?.zoom ?? 0) + ' inside=' + insideCount + ' attempts=' + attempts);\n  const f0 = window.__etnTimelapseProbe?.()?.framesRendered ?? 0;\n  const t0 = performance.now();\n  const dur = 2600;\n  let i = 0;\n  while (performance.now() - t0 < dur) {\n    const a = ((i % 40) / 40) * Math.PI * 2;\n    const x = x0 + Math.sin(a) * 28;\n    const y = y0 + Math.cos(a) * 20;\n    canvasEl.dispatchEvent(new PointerEvent('pointermove', mk(x, y, 1)));\n    window.dispatchEvent(new MouseEvent('mousemove', mk(x, y, 1)));\n    await sleep(50);\n    i += 1;\n  }\n  const t1 = performance.now();\n  const p1 = window.__etnTimelapseProbe?.();\n  const f1 = p1?.framesRendered ?? 0;\n  const boostMid = p1?.dragBoost === true;\n  canvasEl.dispatchEvent(new PointerEvent('pointerup', mk(x0, y0, 0)));\n  window.dispatchEvent(new MouseEvent('mouseup', mk(x0, y0, 0)));\n  await sleep(500);\n  const p2 = window.__etnTimelapseProbe?.();\n  const nodes = p1?.nodes ?? [];\n  const inView = nodes.filter((n) => n.screenX > 0 && n.screenX < rect.width && n.screenY > 0 && n.screenY < rect.height);\n  window.__tlScale = window.__tlScale ?? {};\n  window.__tlScale['mid'] = {\n    zoom: p1?.zoom ?? 0,\n    nodes: nodes.length,\n    drawnNodes: p1?.drawnNodes ?? -1,\n    mini: nodes.filter((n) => n.detail <= 0.01).length,\n    mid: nodes.filter((n) => n.detail > 0.01 && n.detail < 0.99).length,\n    full: nodes.filter((n) => n.detail >= 0.99).length,\n    inView: inView.length,\n    inViewFull: inView.filter((n) => n.detail >= 0.99).length,\n    attempts,\n    dragTargetInView: insideCount,\n    frames: f1 - f0,\n    elapsedMs: Math.round(t1 - t0),\n    fps: Math.round(((f1 - f0) / ((t1 - t0) / 1000)) * 10) / 10,\n    dragBoostMid: boostMid,\n    dragBoostAfter: p2?.dragBoost ?? null,\n    cloudMode: p1?.cloudMode ?? '',\n  };\n  return 'ok';\n})()",
+      "expect": "ok"
+    },
+    {
+      "name": "scale-metrics",
+      "probe": "window.__tlScale ?? null"
+    }
+  ]
+}

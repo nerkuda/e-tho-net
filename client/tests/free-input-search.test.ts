@@ -546,4 +546,19 @@ describe('привязка `map.freeInput` в app.ts (якорь)', () => {
     assert.doesNotMatch(block, /isSearchPanelVisible/, 'панель поиска не входит в условия события');
     assert.match(block, /!hasOpenKeyOverlay\(\)/, 'открытые всплывающие слои по-прежнему отсекаются');
   });
+
+  it('свободный ввод таймлапса — та же предикатная форма и тот же слой (волна 22)', () => {
+    const source = readFileSync(APP_TS, 'utf8');
+    const block =
+      source.match(/predicateBinding\(\s*'timelapse\.freeInput',[\s\S]*?\n {4}\),/)?.[0] ?? '';
+    assert.notEqual(block, '', 'привязка `timelapse.freeInput` найдена');
+    assert.match(block, /isPrintableKeyEvent/, 'совпадение — предикат печатного нажатия');
+    assert.match(
+      block,
+      /typeIntoTimelapseSearch\(event\.key\)/,
+      'обработчик — свободный ввод таймлапса',
+    );
+    assert.match(block, /!hasOpenKeyOverlay\(\)/, 'открытые всплывающие слои отсекаются');
+    assert.doesNotMatch(block, /playing/, 'воспроизведение ввод не блокирует');
+  });
 });

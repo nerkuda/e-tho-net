@@ -19,6 +19,7 @@ import {
 import { ensureActivityInitialised } from './activity/activity.js';
 import { ensureStructuresInitialised } from './structures/structures.js';
 import { ensureChronicleInitialised } from './chronicle/chronicle.js';
+import { ensureTimelapseInitialised } from './timelapse/timelapse.js';
 import {
   ensurePublicationsInitialised,
   openPublicationWorkspace,
@@ -56,6 +57,7 @@ function applyView(view: WorkspaceView): void {
   }
   if (view === 'structures') void ensureStructuresInitialised();
   if (view === 'chronicle') void ensureChronicleInitialised();
+  if (view === 'timelapse') void ensureTimelapseInitialised();
   if (view === 'activity') void ensureActivityInitialised();
   if (view === 'publications') void ensurePublicationsInitialised();
 }

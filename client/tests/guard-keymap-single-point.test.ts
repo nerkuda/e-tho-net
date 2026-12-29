@@ -160,6 +160,13 @@ const LEGACY_KEYDOWN_SITES: readonly LegacyKeydownSite[] = [
     reason:
       'Enter/Space и Ctrl+Enter на облачке мысли (требование 0d64d860): клавиатурный жест объявлен в самом компоненте (`wireCloudGestures`), событие принадлежит фокусируемому узлу-кнопке и обрабатывается на нём (element-scoped, гасится до внешних обработчиков); полосы активацию не дублируют — атрибут `data-cloud-keys` в `strip-nav`.',
   },
+  {
+    file: 'lib/date-field.ts',
+    count: 1,
+    category: 'element',
+    reason:
+      'Клавиатурный контракт поля даты с сегментной маской yyyy-MM-dd (волна 27, ошибка 4341a02a): цифры, ←/→, Tab/Shift+Tab, Backspace/Delete — событие принадлежит единственному фокусируемому вводу поля (element-scoped, прочие клавиши и F6 не перехватываются).',
+  },
 ];
 
 /**
@@ -649,7 +656,7 @@ describe('сторож: Ctrl+Tab и Alt+цифры — только записи
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '1f8ffd05b24b029b';
+const SELF_SOURCE_SKELETON_HASH = 'fcb287a27be472e5';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'диспетчер владеет по одному слушателю на пару «тип × фаза»', hash: '0ef244381433b85c' },
   { name: 'счётчик фаз отличает capture-слушатель от bubble-слушателя', hash: '9b8c1134851ca1d2' },

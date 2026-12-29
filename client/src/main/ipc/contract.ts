@@ -114,6 +114,7 @@ import type {
   PropertyValue,
   SavedFilter,
   SavedFilterCriteria,
+  TimelapseSavedFilter,
   PinnedThoughtEntry,
   Publication,
   PublicationActiveFilter,
@@ -198,6 +199,8 @@ import type {
   NetworkPropertyWithCounters,
   RunThoughtTypeViewResult,
   ThoughtTypeViewsResult,
+  TimelapseDiaryLabel,
+  TimelapseHistory,
 } from '@etn/shared';
 
 /** Payload of the single `etn:invoke` channel used by the preload bridge. */
@@ -482,6 +485,58 @@ export interface ClipboardReadResult {
 }
 
 /**
+ * Снимок страницы главного окна (`system.capturePage`, задача de752e56,
+ * требование a67559cb): PNG как `data:`-URL и размеры кадра в физических
+ * пикселях — «всё, что на экране», в разрешении экрана. Отказ — код
+ * `capture_failed` (окно скрыто, снимок пуст или вызов не удался).
+ */
+export type CapturePageResult =
+  | { status: 'ok'; dataUrl: string; width: number; height: number }
+  | { status: 'error'; code: 'capture_failed' };
+
+/** Код отказа записи изображения в системный буфер обмена. */
+export type ClipboardImageErrorCode = 'invalid_image' | 'clipboard_unavailable';
+
+/**
+ * Результат записи изображения в системный буфер (`system.writeClipboardImage`
+ * — новый канал записи, задача de752e56, требование 81e1bff8). Успех —
+ * размеры записанной картинки; отказ — код причины, текст собирает рендерер.
+ */
+export type ClipboardImageWriteResult =
+  | { status: 'ok'; width: number; height: number }
+  | { status: 'error'; code: ClipboardImageErrorCode };
+
+/** Код отказа сохранения бинарного файла экспорта (`system.saveBinaryFile`). */
+export type SaveBinaryErrorCode = 'invalid_data' | 'write_failed';
+
+/**
+ * Запрос сохранения бинарного файла экспорта через диалог ОС
+ * (`system.saveBinaryFile`, задача de752e56): диалог `showSaveDialog`
+ * переиспользован, байты передаются в base64. Подписи диалога — из
+ * рендерера (`DialogLabels`), главный процесс текст не собирает.
+ */
+export interface SaveBinaryFileRequest {
+  /** Предлагаемое имя файла для диалога. */
+  suggestedFilename: string;
+  /** Байты файла в base64 (без префикса data-URL). */
+  dataBase64: string;
+  /** Расширения для фильтра диалога (без точки), напр. `['png']`. */
+  extensions: string[];
+  /** Подписи нативного диалога ОС. */
+  labels: DialogLabels;
+}
+
+/**
+ * Результат сохранения бинарного файла (`system.saveBinaryFile`).
+ * Ошибка — кодом (`invalid_data` — не base64, `write_failed` — сбой записи),
+ * текст — в словаре рендерера.
+ */
+export type SaveBinaryFileResult =
+  | { status: 'saved'; saved_path: string }
+  | { status: 'cancelled' }
+  | { status: 'error'; code: SaveBinaryErrorCode };
+
+/**
  * Client application info for the «О программе» dialog (08-ui-spec.md §8.2).
  * All fields are read in the main process (`app.getVersion()` /
  * `process.versions`) — no server connection is involved.
@@ -532,8 +587,8 @@ export interface DeleteLogsResult {
   truncated: number;
 }
 
-/** Workspace view modes (08-ui-spec.md §15.1, задача f27809d0 «События»). */
-export type TabViewMode = 'map' | 'structures' | 'chronicle' | 'activity' | 'publications';
+/** Workspace view modes (08-ui-spec.md §15.1, задача f27809d0 «События»; задача f94af44b — «Таймлапс»). */
+export type TabViewMode = 'map' | 'structures' | 'chronicle' | 'timelapse' | 'publications' | 'activity';
 
 /**
  * Разобранная цель `etn://open`-deep-link (task R11; публикации — 0.11.1,
@@ -796,6 +851,19 @@ export interface EtnApi {
     deletePreference(id: string, key: string): Promise<void>;
     /** `GET /networks/{id}/statistics` — сводка по мыслесети (сумма по слоям). */
     statistics(id: string): Promise<NetworkStats>;
+    /**
+     * `GET /networks/{id}/timelapse-history` — метаданные истории таймлапса
+     * (0.18.1, задача 3ebe4827; контракт 31f2bcdc). `layerId` — слой сессии,
+     * в котором открыт вид: ключ условного кэша ETag/304 (задача 17938f0d).
+     */
+    timelapseHistory(id: string, layerId?: string): Promise<TimelapseHistory>;
+    /**
+     * `GET /networks/{id}/timelapse-diary` — подписи дневниковых записей
+     * таймлапса (0.18.1, волна 19, задача bf964f1d; требование b7227b2b).
+     * `layerId` — слой сессии, в котором открыт вид: ключ условного кэша
+     * ETag/304, как у `timelapseHistory`.
+     */
+    timelapseDiary(id: string, layerId?: string): Promise<TimelapseDiaryLabel[]>;
   };
   thoughts: {
     /** `atLayerId` (опционально) — открыть мысль в конкретном слое, не переключая сессию. */
@@ -1030,6 +1098,21 @@ export interface EtnApi {
       filterId: string,
       input: { name?: string; definition?: FilterAst },
     ): Promise<ActivitySavedFilter>;
+    remove(networkId: string, filterId: string): Promise<void>;
+  };
+  /** Личные именованные отборы мыслей таймлапса (`view=timelapse`, 0.18.1). */
+  timelapseFilters: {
+    /** `GET /saved-filters?view=timelapse` — the user's timelapse filters. */
+    list(networkId: string): Promise<TimelapseSavedFilter[]>;
+    create(
+      networkId: string,
+      input: { name: string; definition: FilterAst },
+    ): Promise<TimelapseSavedFilter>;
+    update(
+      networkId: string,
+      filterId: string,
+      input: { name?: string; definition?: FilterAst },
+    ): Promise<TimelapseSavedFilter>;
     remove(networkId: string, filterId: string): Promise<void>;
   };
   pins: {
@@ -1439,6 +1522,8 @@ export interface EtnApi {
        * не может различить адрес записи.
        */
       side?: 'source' | 'target' | null,
+      /** Дата правки истории из таймлапса (ADR 5f1e4ad0), тело `edit_date`. */
+      editDate?: string | null,
     ): Promise<void>;
     remove(
       networkId: string,
@@ -1447,6 +1532,8 @@ export interface EtnApi {
       key: string,
       /** Сторона свойства-связи — см. {@link set}. */
       side?: 'source' | 'target' | null,
+      /** Дата правки истории из таймлапса (ADR 5f1e4ad0), query `edit_date`. */
+      editDate?: string | null,
     ): Promise<void>;
     /**
      * `PUT /thoughts/{id}/properties/order` — полный набор пер-мысленного
@@ -1531,7 +1618,13 @@ export interface EtnApi {
       input: Partial<CommentInput>,
       expectedVersion: number,
     ): Promise<Comment>;
-    remove(networkId: string, id: string, expectedVersion: number): Promise<void>;
+    remove(
+      networkId: string,
+      id: string,
+      expectedVersion: number,
+      /** Дата правки истории из таймлапса (ADR 5f1e4ad0), query `edit_date`. */
+      editDate?: string | null,
+    ): Promise<void>;
     /** `POST /networks/{nid}/comments/{id}/targets` — attach one more owner (L20). */
     addTarget(
       networkId: string,
@@ -2073,6 +2166,25 @@ export interface EtnApi {
      * живёт в main. Ничего в буфер не пишется; сбой чтения → оба поля `null`.
      */
     readClipboard(): Promise<ClipboardReadResult>;
+    /**
+     * Снимок страницы главного окна (задача de752e56, требование a67559cb):
+     * `webContents.capturePage()` — всё, что на экране (DOM-облачка, фон,
+     * текущее приближение), в разрешении экрана, PNG `data:`-URL.
+     */
+    capturePage(): Promise<CapturePageResult>;
+    /**
+     * Записать изображение в системный буфер обмена (задача de752e56,
+     * требование 81e1bff8): принимается PNG `data:`-URL (скриншот с логотипом
+     * ETN), main кладёт его нативным `clipboard.writeImage`. До этой задачи
+     * клиент умел буфер только читать.
+     */
+    writeClipboardImage(pngDataUrl: string): Promise<ClipboardImageWriteResult>;
+    /**
+     * Сохранить бинарный файл экспорта через диалог ОС `showSaveDialog`
+     * (задача de752e56, требование 81e1bff8): байты base64, подписи диалога —
+     * из рендерера, отказы — кодами. Сервер не участвует.
+     */
+    saveBinaryFile(request: SaveBinaryFileRequest): Promise<SaveBinaryFileResult>;
     health(): Promise<HealthResponse>;
     version(): Promise<VersionResponse>;
     /**

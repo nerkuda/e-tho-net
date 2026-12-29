@@ -32,6 +32,7 @@ import { EtnError, USER_FILE_KIND, USER_FILE_MAX_BYTES } from '@etn/shared';
 import { RestUserWallpaperQuery, RestUserWallpaperUpload, parseRest } from '../contracts.js';
 import { buildErrorBody, isPayloadTooLargeError, sendNormalisedError } from '../http/errors.js';
 import { buildContentDisposition } from '../http/content-disposition.js';
+import { matchesEtag } from '../http/etag.js';
 import { sendSuccess } from '../http/responses.js';
 import {
   deleteUserFile,
@@ -156,15 +157,6 @@ function buildJsonUpload(input: {
   };
 }
 
-/** `If-None-Match` совпал с ETag ресурса (в т. ч. `*`)? */
-function matchesEtag(ifNoneMatch: string | undefined, etag: string): boolean {
-  if (ifNoneMatch === undefined) return false;
-  return ifNoneMatch
-    .split(',')
-    .map((part) => part.trim())
-    .some((part) => part === '*' || part === etag || part === `W/${etag}`);
-}
-
 /**
  * `network_id` из query + проверка участия (ревизия операции 31ef478a
  * 2026-11-13). Сеть проверяется до любой работы с файлами: чужой файл не
@@ -240,9 +232,13 @@ export function createUserFilesRoutes(deps: RouteDeps): FastifyPluginAsync {
       },
     );
 
+    // `compress: false` (ADR `3d8f580c`): байты картинки отдаются с сильным
+    // `ETag` по хешу содержимого — у сжатого представления были бы другие
+    // байты при том же `ETag`, что ломает валидатор; к тому же изображения
+    // обычно уже сжаты.
     app.get(
       '/users/me/wallpaper/raw',
-      { preHandler: [app.authPreHandler] },
+      { preHandler: [app.authPreHandler], compress: false },
       async (req: FastifyRequest, reply) => {
         const networkId = wallpaperNetworkId(app, req);
         const file = readUserFile(app.systemDb, req.auth!.user.id, networkId, kind);

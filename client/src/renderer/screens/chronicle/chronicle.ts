@@ -81,7 +81,10 @@ import { confirmDialog } from '../../lib/dialog.js';
 import { isValidLocalDay, localDayOfInstant } from '../../lib/dates.js';
 import { div, el, errText, span } from '../../lib/dom.js';
 import { etn } from '../../lib/etn.js';
-import { mountFilterPanelFrame } from '../../lib/filter-panel-frame.js';
+import {
+  mountFilterPanelFrame,
+  type FilterPanelFrameHandle,
+} from '../../lib/filter-panel-frame.js';
 import { markCommentPreview, markThoughtCommentPreview } from '../../lib/hover-preview.js';
 import { svgIcon } from '../../lib/ui/icon.js';
 import { cachedHomeId, getHomeId, resetHomeCache } from '../../lib/home.js';
@@ -167,6 +170,7 @@ import { recordDisplayTitle, recordTitleFromBody } from '../../lib/record-title.
 import {
   addThoughtToFilter,
   chronicleDefinition,
+  chronicleFilterHasCriteria,
   chroniclePeriod,
   chronicleQueryDefinition,
   clearFilter,
@@ -240,6 +244,17 @@ const CHRONICLE_FILTER_MAX_W = 480;
 let host: HTMLElement | null = null;
 /** Composite cache key of the last init: `${networkId}:${tabId}`. */
 let networkIdSeen: string | null = null;
+/** Рукоятка общего каркаса панели отбора (волна 24, требование 7bc5c36d). */
+let filterFrame: FilterPanelFrameHandle | null = null;
+/** Применённые условия ленты отличаются от стартового дефолта «$today–$today». */
+let appliedFilterHasCriteria = false;
+
+/** Индикатор кнопки панели отборов: применён отбор, панель скрыта. */
+function syncChronicleFilterIndicator(): void {
+  const frame = filterFrame;
+  if (frame === null) return;
+  frame.setIndicator(appliedFilterHasCriteria && frame.isHidden());
+}
 /**
  * Пара «сеть + вкладка», для которой инициализирован ТЕКУЩИЙ модульный отбор.
  * Снимок отбора и пара снимаются вместе (ошибка 58c55bb9): в окне `openNetwork`
@@ -742,6 +757,8 @@ async function initialiseChronicle(networkId: string, tabId: string | null): Pro
   // поэтому её отбор сбрасывается ДО чтения нового снимка (ошибка 58c55bb9).
   pendingFilterSnapshot = null;
   resetFilterState();
+  appliedFilterHasCriteria = false;
+  syncChronicleFilterIndicator();
   // Пара этого запуска: любой await ниже может пережить смену сети/вкладки.
   const pair: ScreenPair = { networkId, tabId };
   // Сброшенный (и далее прочитанный из снимка) отбор принадлежит ЭТОЙ паре:
@@ -886,7 +903,10 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
   const frameHost = div('chron-frame');
   hostEl.append(searchArea, frameHost);
   frameHost.append(filterArea, splitter, main);
-  const filterFrame = mountFilterPanelFrame({
+  // Волна 24 (требование 7bc5c36d): та же кнопка панели отборов общего каркаса
+  // получает индикатор заданного отбора — условия отличаются от стартового
+  // дефолта «$today–$today» и панель скрыта.
+  filterFrame = mountFilterPanelFrame({
     container: frameHost,
     panel: filterArea,
     splitter,
@@ -900,7 +920,11 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
     // Высота полотна — фактическая: на низком полотне резерв упирается в
     // минимальную рабочую высоту отбора и не выдавливает его содержимое.
     resultsMinSize: () => filterPanelReserve(frameHost.clientHeight, addBarHeight()),
+    onHiddenChange: () => {
+      syncChronicleFilterIndicator();
+    },
   });
+  syncChronicleFilterIndicator();
   // Панель отборов — частично глобальная экранная панель (af1b8485 п. 6,
   // задача 49c66a95). Скрытие каркасом (`fp-hidden`) убирает панель с экрана
   // целиком, оставляя кнопку разворачивания; скрытая выпадает из обхода, иначе
@@ -917,7 +941,7 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
   const releaseFiltersControl = registerFilterPanelsControl({
     isAvailable: () => store.state.activeView === 'chronicle',
     show: () => {
-      filterFrame.setHidden(false);
+      filterFrame?.setHidden(false);
       return true;
     },
     panelId: () => 'screen.chronicle.filters',
@@ -1135,7 +1159,7 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
   // Пересчёт каркаса после вставки в DOM: до неё высота панели добавления была
   // 0, и резерв результатов оказался заниженным (замечание Н1 репроверки
   // 4b755c93). `apply()` мерит узел заново и обновляет `--fp-results-min`.
-  filterFrame.apply();
+  filterFrame?.apply();
   void refreshCalendarMarkers(calendarMarkersSnapshot());
 
   // Лента — запрос слоя: подписка на инвалидации ключа `chronicle-feed` (G3).
@@ -1237,6 +1261,8 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
     // Календарь снимает каретку сетки дней и её регистрацию (fd6aa128).
     calendar?.destroy();
     calendar = null;
+    filterFrame = null;
+    appliedFilterHasCriteria = false;
     host = null;
   };
 }
@@ -1321,6 +1347,10 @@ async function reload(preserveDepth = false): Promise<void> {
   // Отбор запроса — только от ЭТОЙ пары: в окне `openNetwork` сеть уже новая,
   // а отбор ещё прежней, и запрос с чужим типом получал 422 (ошибка 58c55bb9).
   if (!chronicleFilterIsCurrent(pair)) return;
+  // Волна 24 (требование 7bc5c36d): применённые условия ленты задают индикатор
+  // кнопки панели отборов (дефолт «$today–$today» и пустое дерево не считаются).
+  appliedFilterHasCriteria = chronicleFilterHasCriteria();
+  syncChronicleFilterIndicator();
   // Отбор — часть ключа запроса слоя: смена критериев/периода переносит снимок
   // на новый ключ (инвалидации роутера адресуют актуальный ключ).
   retargetChronicleFeed();

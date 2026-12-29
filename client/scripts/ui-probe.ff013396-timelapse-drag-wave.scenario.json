@@ -1,0 +1,132 @@
+{
+  "name": "ff013396-timelapse-drag-wave",
+  "description": "GUI-сценарий задачи ff013396 (ревизия 5, 24.12.2026, ошибка 24bd993c): вес облачков виден по ширине и высоте (Москва 10 связей ≈ 180×90 против Аптеки Ригла 3 связи ≈ 82×41, пропорция высот ≥ 1.8×) и волновая физика драга штатной симуляцией d3-force без lerp-хака. Сид: Москва и 10 соседей 1-й степени (Аптека Ригла + Сосед 1..9), у Аптеки 2 ребёнка (2-й уровень). Граф остывает до стабильной раскладки, затем Москва тащится на 150 CSS px от Аптеки к остальным соседям (точное направление от Аптеки повёрнуто на 8° по раскладке стенда, чтобы вектор шёл между листьями); замер — в конце жеста драга (до отпускания, смещение Москвы ≈ 150 px) и после отпускания до стабильности (Москва стягивается обратно): на конце жеста и после отпускания соседи 1-й степени сместились ≥ 40 % смещения Москвы (на конце — от драга, после — от итогового смещения Москвы), разошлись (минимальное попарное экранное расстояние ≥ высоты облачка, пересечений нет), соседи 2-й степени сместились > 0, среднее и максимум смещений 2-го уровня меньше, чем у 1-го; буст пружин активен во время драга и снят после, зум стабилен, клик не открыт. Шаги драга отсчитываются кадрами анимации (2 кадра на шаг, 14 шагов = 28 тиков физики), а не настенным временем: d3-force тикает раз на кадр, поэтому длительность шага в мс зависит от частоты rAF (скрытый стенд ~250 Гц против 60 Гц на экране), а кадры делают волну детерминированной. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ff013396-timelapse-drag-wave.scenario.json --out .tmp/ff013396/gui-drag-wave.",
+  "timeout": 180000,
+  "stand": {
+    "stubMain": true,
+    "scenarioSeed": "ui-probe.ff013396-drag-wave-seed.mjs"
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.view-switch') !== null"
+    },
+    {
+      "name": "switch-to-timelapse",
+      "key": "6",
+      "modifiers": [
+        "alt",
+        "shift"
+      ]
+    },
+    {
+      "name": "timelapse-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.timelapse-view[data-timelapse-history-state=\"ready\"]') !== null"
+    },
+    {
+      "name": "engine-initial-frame",
+      "timeout": 30000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const c = document.querySelector('.timelapse-canvas'); return c !== null && c.dataset.timelapseEngine === 'force-graph' && Number(c.dataset.timelapseOpenMs || '0') > 0 && view.dataset.timelapseFrameThoughts === '1' && view.dataset.timelapseFrameLinks === '0'; })()"
+    },
+    {
+      "name": "install-play-observer",
+      "eval": "(() => { const view = document.querySelector('.timelapse-view'); const skip = document.querySelector('.timestrip-skip'); window.__tlPlay = { positions: [Number(view.dataset.timelapsePosition)], skips: 0, seenPlaying: view.dataset.timelapsePlaying === 'true' }; const record = () => { const p = Number(view.dataset.timelapsePosition); if (!window.__tlPlay.positions.includes(p)) window.__tlPlay.positions.push(p); if (skip !== null && !skip.hidden) window.__tlPlay.skips += 1; }; const mo = new MutationObserver((records) => { for (const r of records) { if (r.attributeName === 'data-timelapse-playing' && (r.oldValue === 'true' || view.dataset.timelapsePlaying === 'true')) window.__tlPlay.seenPlaying = true; } record(); }); mo.observe(view, { attributes: true, attributeOldValue: true, attributeFilter: ['data-timelapse-position', 'data-timelapse-at-today', 'data-timelapse-playing'] }); if (skip !== null) mo.observe(skip, { attributes: true, attributeFilter: ['hidden'] }); window.__tlPlay.mo = mo; return 'ok'; })()"
+    },
+    {
+      "name": "start-playback",
+      "click": ".timestrip-play"
+    },
+    {
+      "name": "playback-reaches-today",
+      "timeout": 15000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); return view?.dataset.timelapsePlaying === 'false' && view.dataset.timelapseAtToday === 'true' && window.__tlPlay?.seenPlaying === true; })()"
+    },
+    {
+      "name": "playback-result",
+      "probe": "(async () => { const view = document.querySelector('.timelapse-view'); const history = await window.etn.networks.timelapseHistory('{{networkId}}'); const p = window.__tlPlay; p.mo?.disconnect(); const pos = Number(view.dataset.timelapsePosition); const rangeEnd = Number(view.dataset.timelapseRangeEnd); return { playbackStarted: p.seenPlaying === true, endedAtRangeEnd: pos === rangeEnd, atToday: view.dataset.timelapseAtToday === 'true', playingStopped: view.dataset.timelapsePlaying === 'false', playDisabledAtToday: view.dataset.timelapsePlayDisabled === 'true', finalFrameThoughtsAll: Number(view.dataset.timelapseFrameThoughts) === history.thoughts.length && history.thoughts.length >= 15, finalFrameLinksAll: Number(view.dataset.timelapseFrameLinks) === history.links.length && history.links.length >= 12 }; })()",
+      "expect": {
+        "playbackStarted": true,
+        "endedAtRangeEnd": true,
+        "atToday": true,
+        "playingStopped": true,
+        "playDisabledAtToday": true,
+        "finalFrameThoughtsAll": true,
+        "finalFrameLinksAll": true
+      }
+    },
+    {
+      "name": "budget-snapshot",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const c = document.querySelector('.timelapse-canvas'); const p = window.__etnTimelapseProbe?.() ?? null; return { openMs: Number(c?.dataset.timelapseOpenMs || 0), avgFps: c?.dataset.timelapseAvgFps ?? '', budgetBannerPresent: document.querySelector('.timelapse-budget-warning') !== null, cloudMode: view.dataset.timelapseCloudMode ?? '', nodeCount: p?.nodes?.length ?? 0 }; })()"
+    },
+    {
+      "name": "drag-moscow-exec",
+      "probe": "(async () => {\n  const canvasEl = document.querySelector('.timelapse-graph canvas');\n  if (canvasEl === null) throw new Error('no-canvas');\n  const getProbe = () => {\n    const p = window.__etnTimelapseProbe?.();\n    if (p === null || p === undefined) throw new Error('no-probe');\n    return p;\n  };\n  const screenPos = (p) => Object.fromEntries(p.nodes.map((n) => [n.id, { sx: n.screenX, sy: n.screenY }]));\n  const waitStable = async (limitMs) => {\n    const start = performance.now();\n    let prev = screenPos(getProbe());\n    let stable = 0;\n    while (performance.now() - start < limitMs) {\n      await new Promise((r) => setTimeout(r, 300));\n      const cur = screenPos(getProbe());\n      let maxMove = 0;\n      for (const [id, q] of Object.entries(cur)) {\n        const b = prev[id];\n        if (b) maxMove = Math.max(maxMove, Math.hypot(q.sx - b.sx, q.sy - b.sy));\n      }\n      prev = cur;\n      if (maxMove < 0.5) {\n        stable += 1;\n        if (stable >= 2) break;\n      } else {\n        stable = 0;\n      }\n    }\n    return Math.round(performance.now() - start);\n  };\n  const snap = (p) => Object.fromEntries(p.nodes.map((n) => [n.id, { x: n.x, y: n.y, screenX: n.screenX, screenY: n.screenY, width: n.width, height: n.height, degree: n.degree, title: n.title }]));\n  const settleBeforeMs = await waitStable(25000);\n  const p0 = getProbe();\n  const moscow = p0.nodes.find((n) => n.id === '{{moscowId}}');\n  const apteka = p0.nodes.find((n) => n.id === '{{aptekaId}}');\n  if (moscow === undefined || apteka === undefined) throw new Error('no-moscow-or-apteka');\n  const rect = canvasEl.getBoundingClientRect();\n  const x0 = rect.left + moscow.screenX;\n  const y0 = rect.top + moscow.screenY;\n  // Драг «Москвы» на 150 CSS px в сторону от «Аптеки Ригла» (к остальным\n  // соседям): ветка второго уровня остаётся позади и отстаёт по волне.\n  let ux = moscow.screenX - apteka.screenX;\n  let uy = moscow.screenY - apteka.screenY;\n  const ulen = Math.hypot(ux, uy) || 1;\n  ux /= ulen;\n  uy /= ulen;\n  const dirAngle = 8;\n  if (dirAngle !== 0) {\n    const ang = (dirAngle * Math.PI) / 180;\n    const c = Math.cos(ang);\n    const sn = Math.sin(ang);\n    const rx = ux * c - uy * sn;\n    const ry = ux * sn + uy * c;\n    ux = rx;\n    uy = ry;\n  }\n  const dragDistance = 150;\n  const steps = 14;\n  // Шаги драга — в кадрах анимации, не в миллисекундах: физика d3-force\n  // тикает раз на кадр (rAF), а его частота в скрытом стенде (~250 Гц) и на\n  // экране (60 Гц) разна — от wall-clock шагов число тиков «плавает».\n  const stepFrames = 2;\n  const dx = ux * dragDistance;\n  const dy = uy * dragDistance;\n  window.__tlWave = {\n    settleBeforeMs,\n    before: snap(p0),\n    zoom: p0.zoom,\n    playing: p0.playing,\n    start: { x: x0, y: y0 },\n    dir: { ux: Math.round(ux * 1000) / 1000, uy: Math.round(uy * 1000) / 1000 },\n    steps,\n    stepFrames,\n    dragDistance,\n    dx,\n    dy,\n    hovered: false,\n    dragBoostSamples: [],\n    drawnSamples: [],\n    mid: null,\n    midMoscowDelta: null,\n    end: null,\n    dragDelta: null,\n    grabbedMoscow: false,\n    settleAfterMs: null,\n    tabs: [...document.querySelectorAll('.editor-tab')].map((t) => t.classList.contains('active')),\n  };\n  const nextFrames = (count) => new Promise((resolve) => { let left = count; const step = () => { left -= 1; if (left <= 0) resolve(); else requestAnimationFrame(step); }; requestAnimationFrame(step); });\n  const mk = (x, y, buttons) => ({ bubbles: true, cancelable: true, clientX: x, clientY: y, view: window, button: 0, buttons, pointerId: 1, isPrimary: true, pointerType: 'mouse' });\n  canvasEl.dispatchEvent(new PointerEvent('pointermove', mk(x0, y0, 0)));\n  for (let w = 0; w < 6000 && !canvasEl.classList.contains('clickable'); w += 200) {\n    await new Promise((r) => setTimeout(r, 200));\n  }\n  window.__tlWave.hovered = canvasEl.classList.contains('clickable');\n  canvasEl.dispatchEvent(new PointerEvent('pointerdown', mk(x0, y0, 1)));\n  canvasEl.dispatchEvent(new MouseEvent('mousedown', mk(x0, y0, 1)));\n  for (let i = 1; i <= steps; i += 1) {\n    const x = x0 + (dx * i) / steps;\n    const y = y0 + (dy * i) / steps;\n    canvasEl.dispatchEvent(new PointerEvent('pointermove', mk(x, y, 1)));\n    window.dispatchEvent(new MouseEvent('mousemove', mk(x, y, 1)));\n    await nextFrames(stepFrames);\n    if (i === 3 || i === 7 || i === 10 || i === 14) {\n      const s = window.__etnTimelapseProbe?.() ?? null;\n      window.__tlWave.drawnSamples.push(s?.drawnNodes ?? -1);\n      window.__tlWave.dragBoostSamples.push(s?.dragBoost === true);\n    }\n    if (i === 7) {\n      const m = window.__etnTimelapseProbe?.() ?? null;\n      window.__tlWave.mid = m === null || m === undefined ? null : snap(m);\n      const mm = m?.nodes?.find((n) => n.id === '{{moscowId}}') ?? null;\n      window.__tlWave.midMoscowDelta = mm === null ? null : Math.hypot(mm.screenX - moscow.screenX, mm.screenY - moscow.screenY);\n    }\n    if (i === steps) {\n      const mEnd = getProbe();\n      const me = mEnd.nodes.find((n) => n.id === '{{moscowId}}') ?? null;\n      window.__tlWave.dragDelta = me === null ? null : Math.hypot(me.screenX - moscow.screenX, me.screenY - moscow.screenY);\n      window.__tlWave.end = snap(mEnd);\n    }\n  }\n  canvasEl.dispatchEvent(new PointerEvent('pointerup', mk(x0 + dx, y0 + dy, 0)));\n  window.dispatchEvent(new MouseEvent('mouseup', mk(x0 + dx, y0 + dy, 0)));\n  window.__tlWave.post = [];\n  const tRelease = performance.now();\n  for (let k = 0; k < 10; k += 1) {\n    await new Promise((r) => setTimeout(r, 300));\n    const pk = getProbe();\n    window.__tlWave.post.push({ t: Math.round(performance.now() - tRelease), snapshot: snap(pk) });\n  }\n  window.__tlWave.settleAfterMs = await waitStable(15000);\n  const p1 = getProbe();\n  window.__tlWave.after = snap(p1);\n  window.__tlWave.zoomAfter = p1.zoom;\n  window.__tlWave.playingAfter = p1.playing;\n  window.__tlWave.dragBoostAfter = p1.dragBoost;\n  window.__tlWave.tabsAfter = [...document.querySelectorAll('.editor-tab')].map((t) => t.classList.contains('active'));\n  return 'ok';\n})()",
+      "expect": "ok"
+    },
+    {
+      "name": "drag-moscow-result",
+      "probe": "(() => {\n  const d = window.__tlWave;\n  if (d === undefined || d === null) return { dragInstalled: false };\n  const firstIds = '{{firstIds}}'.split('|').filter(Boolean);\n  const secondIds = '{{secondIds}}'.split('|').filter(Boolean);\n  const thirdIds = [];\n  const round = (v, pow) => Math.round(v * pow) / pow;\n  const mBefore = d.before?.['{{moscowId}}'] ?? null;\n  const dragDelta = d.dragDelta ?? 0;\n  const statsAt = (snapshot, ref) => {\n    if (!snapshot) return null;\n    const m = snapshot['{{moscowId}}'];\n    const dM = m && mBefore ? Math.hypot(m.screenX - mBefore.screenX, m.screenY - mBefore.screenY) : 0;\n    const movedOf = (id) => {\n      const b = d.before?.[id]; const a = snapshot[id];\n      return b && a ? Math.hypot(a.screenX - b.screenX, a.screenY - b.screenY) : 0;\n    };\n    const rows = (ids) => ids.map((id) => {\n      const moved = movedOf(id);\n      return { id, moved, ratioDrag: ref > 0 ? moved / ref : 0, ratioMoscow: dM > 0 ? moved / dM : 0 };\n    });\n    const first = rows(firstIds);\n    const second = rows(secondIds);\n    const third = rows(thirdIds);\n    const avg = (arr, key) => arr.length > 0 ? arr.reduce((s, x) => s + x[key], 0) / arr.length : 0;\n    const minBy = (arr, key) => arr.length > 0 ? Math.min(...arr.map((x) => x[key])) : 0;\n    const maxBy = (arr, key) => arr.length > 0 ? Math.max(...arr.map((x) => x[key])) : 0;\n    const pairStats = (ids) => {\n      let minDist = Number.POSITIVE_INFINITY;\n      let minMargin = Number.POSITIVE_INFINITY;\n      let minLimit = Number.POSITIVE_INFINITY;\n      let overlaps = 0;\n      for (let i = 0; i < ids.length; i += 1) {\n        for (let j = i + 1; j < ids.length; j += 1) {\n          const a = snapshot[ids[i]]; const b = snapshot[ids[j]];\n          if (!a || !b) continue;\n          const dx = a.screenX - b.screenX; const dy = a.screenY - b.screenY;\n          const dist = Math.hypot(dx, dy);\n          const limit = Math.max(a.height, b.height);\n          minDist = Math.min(minDist, dist);\n          minMargin = Math.min(minMargin, dist - limit);\n          minLimit = Math.min(minLimit, limit);\n          if (Math.abs(dx) < (a.width + b.width) / 2 && Math.abs(dy) < (a.height + b.height) / 2) overlaps += 1;\n        }\n      }\n      return {\n        minDist: Number.isFinite(minDist) ? minDist : 0,\n        minMargin: Number.isFinite(minMargin) ? minMargin : 0,\n        minLimit: Number.isFinite(minLimit) ? minLimit : 0,\n        overlaps,\n      };\n    };\n    const firstPairs = pairStats(firstIds);\n    const allIds = Object.keys(snapshot);\n    const allPairs = pairStats(allIds);\n    return {\n      dMoscow: round(dM, 100),\n      firstCount: first.length,\n      secondCount: second.length,\n      thirdCount: third.length,\n      firstMinMoved: round(minBy(first, 'moved'), 10),\n      firstAvgMoved: round(avg(first, 'moved'), 10),\n      firstMaxMoved: round(maxBy(first, 'moved'), 10),\n      firstMinRatioDrag: round(minBy(first, 'ratioDrag'), 1000),\n      firstAvgRatioDrag: round(avg(first, 'ratioDrag'), 1000),\n      firstMinRatioMoscow: round(minBy(first, 'ratioMoscow'), 1000),\n      firstAvgRatioMoscow: round(avg(first, 'ratioMoscow'), 1000),\n      firstMoved: first.map((x) => round(x.moved, 10)),\n      secondMinMoved: round(minBy(second, 'moved'), 10),\n      secondAvgMoved: round(avg(second, 'moved'), 10),\n      secondMaxMoved: round(maxBy(second, 'moved'), 10),\n      secondAvgRatioDrag: round(avg(second, 'ratioDrag'), 1000),\n      secondAvgRatioMoscow: round(avg(second, 'ratioMoscow'), 1000),\n      secondMoved: second.map((x) => round(x.moved, 10)),\n      thirdAvgRatioDrag: round(avg(third, 'ratioDrag'), 1000),\n      firstPairMinDist: round(firstPairs.minDist, 100),\n      firstPairMinMargin: round(firstPairs.minMargin, 100),\n      firstPairMinLimit: round(firstPairs.minLimit, 100),\n      firstOverlaps: firstPairs.overlaps,\n      allPairMinDist: round(allPairs.minDist, 100),\n      allPairMinMargin: round(allPairs.minMargin, 100),\n      allPairMinLimit: round(allPairs.minLimit, 100),\n      allOverlaps: allPairs.overlaps,\n    };\n  };\n  const beforeStats = statsAt(d.before ?? {}, dragDelta);\n  const midStats = statsAt(d.mid);\n  const endStats = statsAt(d.end, dragDelta);\n  const afterStats = statsAt(d.after, dragDelta);\n  const drawn = Array.isArray(d.drawnSamples) ? d.drawnSamples : [];\n  const boostSamples = Array.isArray(d.dragBoostSamples) ? d.dragBoostSamples : [];\n  const tabsSame = Array.isArray(d.tabs) && Array.isArray(d.tabsAfter) && d.tabs.length === d.tabsAfter.length && d.tabs.every((v, i) => v === d.tabsAfter[i]);\n  const m0 = d.before?.['{{moscowId}}'] ?? null;\n  const m1 = d.after?.['{{moscowId}}'] ?? null;\n  const a1 = d.after?.['{{aptekaId}}'] ?? null;\n  const heightRatio = a1 !== null && a1.height > 0 && m1 !== null ? m1.height / a1.height : 0;\n  const widthRatio = a1 !== null && a1.width > 0 && m1 !== null ? m1.width / a1.width : 0;\n  window.__tlWave.metrics = {\n    settleBeforeMs: d.settleBeforeMs,\n    settleAfterMs: d.settleAfterMs,\n    dir: d.dir,\n    steps: d.steps,\n    stepFrames: d.stepFrames,\n    dragDistance: d.dragDistance,\n    dragDelta: round(dragDelta, 100),\n    midMoscowDelta: d.midMoscowDelta === null || d.midMoscowDelta === undefined ? null : round(d.midMoscowDelta, 100),\n    moscow: m1,\n    apteka: a1,\n    heightRatio: round(heightRatio, 1000),\n    widthRatio: round(widthRatio, 1000),\n    before: beforeStats,\n    mid: midStats,\n    end: endStats,\n    after: afterStats,\n    post: Array.isArray(d.post) ? d.post.map((x) => ({ t: x.t, moscow: round(Math.hypot((x.snapshot['{{moscowId}}']?.screenX ?? 0) - (m0?.screenX ?? 0), (x.snapshot['{{moscowId}}']?.screenY ?? 0) - (m0?.screenY ?? 0)), 100) })) : [],\n    drawnNodesSamples: drawn,\n    dragBoostSamples: boostSamples,\n    dragBoostAfter: d.dragBoostAfter ?? null,\n    zoomStable: Math.abs((d.zoomAfter ?? 0) - (d.zoom ?? 0)) < 0.01,\n    playing: d.playingAfter,\n    playbackStarted: window.__tlPlay?.seenPlaying === true || (window.__tlPlay?.positions?.length ?? 0) >= 2,\n    positionsObserved: window.__tlPlay?.positions?.length ?? 0,\n    skipsObserved: window.__tlPlay?.skips ?? 0,\n  };\n  const end = endStats;\n  const after = afterStats;\n  return {\n    dragInstalled: true,\n    dragHovered: d.hovered === true,\n    dragOnPause: d.playing === false && d.playingAfter === false,\n    dragSteps: d.steps === 14,\n    dragGrabbedMoscow: dragDelta >= 130 && dragDelta <= 170 && d.midMoscowDelta >= 40,\n    degreesMatch: m1 !== null && a1 !== null && m1.degree === 10 && a1.degree === 3,\n    sizeRatioVisible: heightRatio >= 1.8 && widthRatio >= 1.8,\n    firstLevelFollowedEnd: end !== null && end.firstMinRatioDrag >= 0.4,\n    firstLevelSeparatedEnd: end !== null && end.firstPairMinMargin >= 0 && end.firstOverlaps === 0 && end.allOverlaps === 0,\n    secondLevelWaveEnd: end !== null && end.secondMinMoved > 0 && end.secondAvgMoved > 0 && end.secondAvgMoved < end.firstAvgMoved && end.secondMaxMoved < end.firstMaxMoved,\n    settledBefore: beforeStats !== null && d.settleBeforeMs < 25000 && beforeStats.allOverlaps === 0 && beforeStats.firstPairMinMargin >= 0,\n    afterSeparated: after !== null && after.allOverlaps === 0 && after.firstPairMinMargin >= 0,\n    afterFirstLevelFollowed: after !== null && after.firstMinRatioMoscow >= 0.4,\n    afterSecondLevelWave: after !== null && after.secondMinMoved > 0 && after.secondAvgMoved < after.firstAvgMoved && after.secondMaxMoved < after.firstMaxMoved,\n    drawnNodesConstant: drawn.length >= 3 && drawn.every((v) => v > 0 && v === drawn[0]),\n    dragBoostDuringSamples: boostSamples.length >= 3 && boostSamples.every((v) => v === true),\n    dragBoostRestored: d.dragBoostAfter === false,\n    zoomStable: Math.abs((d.zoomAfter ?? 0) - (d.zoom ?? 0)) < 0.01,\n    dragClickNotOpened: tabsSame,\n    playbackStarted: window.__tlPlay?.seenPlaying === true || (window.__tlPlay?.positions?.length ?? 0) >= 2,\n  };\n})()",
+      "expect": {
+        "dragInstalled": true,
+        "dragHovered": true,
+        "dragOnPause": true,
+        "dragSteps": true,
+        "dragGrabbedMoscow": true,
+        "degreesMatch": true,
+        "sizeRatioVisible": true,
+        "firstLevelFollowedEnd": true,
+        "firstLevelSeparatedEnd": true,
+        "secondLevelWaveEnd": true,
+        "settledBefore": true,
+        "afterSeparated": true,
+        "afterFirstLevelFollowed": true,
+        "afterSecondLevelWave": true,
+        "drawnNodesConstant": true,
+        "dragBoostDuringSamples": true,
+        "dragBoostRestored": true,
+        "zoomStable": true,
+        "dragClickNotOpened": true,
+        "playbackStarted": true
+      }
+    },
+    {
+      "name": "drag-moscow-metrics",
+      "probe": "window.__tlWave?.metrics ?? null"
+    }
+  ]
+}

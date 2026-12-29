@@ -1,0 +1,737 @@
+/* ---------------------------------------------------------------------------
+ * «Таймлапс» view (волна 3 ТП aa432b2b, задача 17938f0d): полоса времени
+ * (`.timestrip*`), строка над холстом и диалог настроек.
+ *
+ * Цвета и размеры — токенами темы (`styles/tokens.css`); своих hex нет.
+ * Классы `.timestrip-*` объявлены только здесь (сторож
+ * `guard-timelapse-time-strip.test.ts`). Скрытие плашки «Перемотка…» и
+ * подсветки — атрибутом `hidden`, поэтому у каждого класса есть правило
+ * `[hidden]` (иначе авторский `display` перебил бы user-agent, грабля
+ * d61b0cb9 / сторож `guard-hidden-attribute`).
+ * ------------------------------------------------------------------------- */
+
+.timelapse-view {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.timelapse-toolbar {
+  flex: 0 0 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.timelapse-search {
+  flex: 0 1 320px;
+  min-width: 0;
+  display: flex;
+}
+
+.timelapse-search-input {
+  width: 100%;
+}
+
+.timelapse-toolbar-spacer {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Переключатель панели условий отбора (волна 9, ошибка 24bd993c): плавающая
+   кнопка общего каркаса `.fp-toggle` в левом верхнем углу полотна — как на
+   «Структурах мыслей» и прочих столах; индикатор активного отбора при
+   скрытой панели — `.fp-toggle--indicator` из filter-panel.css. */
+
+/* Ревизия 6: верхняя кнопка «Запись» с текстом убрана — переключатель записи
+   с иконкой видеокамеры живёт у полосы времени (`.timestrip-record`). */
+
+/* Волна 24 (требования b7227b2b, 7bc5c36d): stage — единый `fp-host` (его
+   вешает каркас панели отбора), в котором лежат холст, лента дневниковых
+   записей и хост полосы времени. Панель отбора в overlay-режиме
+   (`.fp-host.fp-overlay` из filter-panel.css) лежит поверх всех трёх до
+   нижнего края вида, не сжимая ряд полосы. */
+.timelapse-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.timelapse-canvas-area {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  position: relative;
+}
+
+/* Маркер панели отбора для стенда; геометрию и слои задаёт overlay-каркас
+   (`filter-panel.css`). */
+.timelapse-filter-panel {
+  z-index: 20;
+}
+
+/* --- Полоса дневниковых записей (волна 19, задача bf964f1d) --------------- */
+
+/* Вариант A: прозрачный ряд в потоке `.timelapse-view` между областью холста
+   и хостом полосы времени. Высота зарезервирована всегда при включённой
+   опции (2 ряда × 24 + зазор 4 = 52 px), в том числе для периода без
+   записей. Классы `.diarystrip-*` объявлены только здесь (сторож
+   guard-timelapse-time-strip.test.ts); чипы — нейтральные `.chron-chip`
+   (стиль облачка не наследуется). */
+.diarystrip {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  height: 52px;
+  padding: 0 var(--space-3);
+  background: transparent;
+}
+
+.diarystrip[hidden] {
+  display: none;
+}
+
+/* Воспроизведение: полоса только показывается, клики и колесо не действуют. */
+.diarystrip--playing {
+  pointer-events: none;
+}
+
+.diarystrip-window {
+  position: relative;
+  width: 100%;
+  height: 52px;
+  overflow: hidden;
+}
+
+/* Лента: два ряда, чипы позиционируются по рассчитанным координатам
+   (волна 21: ширина чипа динамическая — естественная или с капом 550/220;
+   панорама сдвигает `.diarystrip-rows` через transform). */
+.diarystrip-rows {
+  position: relative;
+  width: 100%;
+  height: 52px;
+  will-change: transform;
+}
+
+.diarystrip-row {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 24px;
+}
+
+.diarystrip-chip {
+  position: absolute;
+  top: 0;
+  margin: 0;
+  height: 24px;
+  box-sizing: border-box;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+/* Чип — кнопка словаря (`uiButton`, роль ghost, плотность s) в виде чипа
+   (волна 23): узел несёт классы обоих словарей, поэтому геометрия и рамка
+   чипа заданы сочетанием классов (специфичность побеждает вид кнопки
+   независимо от порядка бандла, как у `.record-row-more.chron-chip`):
+   высота, отступы, рамка, фон и скругление — как у `.chron-chip`. */
+.diarystrip-chip.chron-chip {
+  margin: 0;
+  padding: 0 7px;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 12px;
+}
+
+.diarystrip-chip.chron-chip:hover:not(:disabled) {
+  background: var(--surface);
+  border-color: var(--accent);
+}
+
+.diarystrip-chip.chron-chip:active:not(:disabled) {
+  background: var(--surface);
+}
+
+.diarystrip-chip .diarystrip-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Влёт чипов при смене периода на воспроизведении (волна 21): ~200 мс
+   ease-out справа-налево; prefers-reduced-motion — без анимации. */
+.diarystrip--enter .diarystrip-chip {
+  animation: diary-chip-enter 200ms ease-out both;
+}
+
+@keyframes diary-chip-enter {
+  from {
+    opacity: 0;
+    transform: translateX(160px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .diarystrip--enter .diarystrip-chip {
+    animation: none;
+  }
+}
+
+/* Всплывашка наведения на чип (волна 21, `openPopover`): строка 1 — период
+   (шапка попапа), строка 2 — полное имя; курсор мыши всплывашку не ловит. */
+.ui-popover.diarystrip-tip {
+  pointer-events: none;
+}
+
+.diarystrip-tip-name {
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* --- Холст движка таймлапса (волна 4, задача ff013396) ------------------- */
+
+.timelapse-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+}
+
+.timelapse-graph {
+  position: absolute;
+  inset: 0;
+}
+
+/* Полотно Canvas 2D движка force-graph (ревизия 24.12.2026: облачка-силуэты,
+   имена и линии рисуются в canvas, DOM-слоя облачков нет; ошибка 24bd993c). */
+.timelapse-graph canvas {
+  display: block;
+  user-select: none;
+}
+
+/* Прозрачный якорь Ctrl-наведения на облачко (волна 10, ошибка 24bd993c):
+   DOM-триггер общего движка предпросмотра поверх canvas; ловит события
+   только при зажатом Ctrl (класс --active). */
+.timelapse-hover-anchor {
+  position: absolute;
+  z-index: 4;
+  background: transparent;
+  pointer-events: none;
+}
+
+.timelapse-hover-anchor--active {
+  pointer-events: auto;
+}
+
+/* Мишень иконки-вложения детального облачка (волна 24, cff7a443): прозрачная
+   картинка поверх нарисованной иконки; ловит Ctrl-наведение для лупы
+   (`image-zoom.ts`) по data-zoom-thought/data-zoom-attachment. */
+.timelapse-hover-anchor-icon {
+  position: absolute;
+  display: block;
+  opacity: 0;
+  pointer-events: auto;
+  user-select: none;
+}
+
+/* Подпись типа связи на паузе — DOM-слой поверх полотна (09eba8ab). */
+.timelapse-link-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  padding: var(--space-1) var(--space-2);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-hover);
+  color: var(--text);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Подпись подсвеченной наведением связи (волна 12): цвет верхнего слоя
+   карты — как у подписи на подсвеченной связи .link-line-active (--warn). */
+.timelapse-link-label--highlighted {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+/* Заглушка/подсказка волны 3 выше полотна, пока движок не показал кадр;
+   абсолютом на всю область — панель отбора её не сужает (решение 17 ТП). */
+.timelapse-view .canvas-empty {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}
+
+/* Единственное уведомление движка — не удалось запустить (ревизия 97be1611
+   по приёмке заказчика, ошибка 24bd993c; движок force-graph Canvas 2D,
+   предупреждений о медленности нет). */
+.timelapse-webgl-notice {
+  position: absolute;
+  top: var(--space-2);
+  left: 50%;
+  z-index: 3;
+  transform: translateX(-50%);
+  max-width: min(640px, calc(100% - var(--space-6)));
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-hover);
+  color: var(--text);
+  font-size: var(--font-size-s);
+}
+
+.timelapse-webgl-notice.hidden {
+  display: none;
+}
+
+.timelapse-webgl-notice-text {
+  min-width: 0;
+}
+
+/* Нижняя панель управления (решение 18 ТП; волна 8, ошибка 24bd993c):
+   укладывается в видимую ширину холста и не уходит под боковые панели.
+   Контейнер запроса — сама полоса: при нехватке ширины включается компактный
+   режим (`.timestrip` плотнее, поле даты сжимается). */
+.timelapse-strip-host {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  container-type: inline-size;
+  container-name: timelapse-strip;
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+
+/* --- Полоса времени ------------------------------------------------------ */
+
+/* Ревизия 24.12.2026 по приёмке заказчика (ошибка 24bd993c): полоса — ОДИН
+   ряд. Ось с делениями и перетаскиваемый ползунок на ней (нативный range
+   фасада uiSlider растянут по нижней части оси), рядом — поле точной даты.
+   Дублирующего нижнего ряда с ползунком нет. */
+
+.timestrip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.timestrip-axis {
+  position: relative;
+  flex: 1 1 140px;
+  min-width: 80px;
+  height: 44px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  user-select: none;
+}
+
+.timestrip-ticks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.timestrip-tick {
+  position: absolute;
+  top: var(--space-1);
+  bottom: auto;
+  height: var(--space-8);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  font-size: var(--font-size-2xs);
+  color: var(--text-dim);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Подсвеченный промежуток — ручка перетаскивания позиции (волна 30, ошибка
+   cf5f03ee): mousedown/move/up на подсветке двигают позицию по координате
+   мыши; границы промежутка остаются видимыми двумя засечками (border).
+   pointer-events: auto возвращает подсветке мышь (раньше она пропускала
+   события сквозь себя), курсор — вид захвата. */
+.timestrip-highlight {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  background: var(--accent-soft);
+  border-left: 2px solid var(--accent);
+  border-right: 2px solid var(--accent);
+  pointer-events: auto;
+  cursor: grab;
+}
+
+.timestrip-highlight[hidden] {
+  display: none;
+}
+
+.timestrip-highlight:active,
+.timestrip[data-timelapse-dragging='true'] .timestrip-axis .timestrip-highlight,
+.timestrip[data-timelapse-dragging='true'] .timestrip-axis {
+  cursor: grabbing;
+}
+
+.timestrip-skip {
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  z-index: 3;
+  transform: translateX(-50%);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: var(--font-size-s);
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: var(--shadow-hover);
+}
+
+.timestrip-skip[hidden] {
+  display: none;
+}
+
+/* Контейнер поля точной даты и кнопок справа от оси (волна 24, требование
+   44ab45ce): «в конец», поле даты, «Старт/Стоп», запись. Второго ряда с
+   ползунком здесь нет. При нехватке ширины сжимается (решение 18 ТП),
+   поле даты — первым. */
+.timestrip-controls {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: var(--space-2);
+}
+
+/* Кнопка «в начало» — слева от оси. */
+.timestrip-jump-start {
+  flex: 0 0 auto;
+}
+
+/* Кнопки справа от оси: «в конец», «Старт/Стоп» (иконки play/stop). */
+.timestrip-jump-end,
+.timestrip-play {
+  flex: 0 0 auto;
+}
+
+/* Поле точной даты — компонент `dateField` (волна 24, S4; волна 27, ошибка
+   4341a02a; волна 28, ошибка 581f5edb): сегментная маска yyyy-MM-dd и кнопка
+   календаря в одной строке; кнопки очистки в полосе нет (hideClear).
+   Минимальная ширина — под полный формат маски (yyyy-MM-dd целиком,
+   без обрезки «2026-1», замечание заказчика 28.12.2026); сжимается ось, а
+   поле держит минимум. */
+.timestrip-date {
+  display: flex;
+  align-items: center;
+  flex: 0 1 176px;
+  width: 176px;
+  min-width: 176px;
+}
+
+.timestrip-date .date-field-mask {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.timestrip-date .date-field-pick {
+  flex: 0 0 auto;
+}
+
+/* Переключатель записи ролика: иконка видеокамеры, нажатое состояние —
+   `aria-pressed='true'` (вид — вариант `glyph` фасада `toggleButton`). */
+.timestrip-record {
+  flex: 0 0 auto;
+}
+
+/* Компактный режим полосы (решение 18 ТП): при нехватке ширины холста
+   промежутки между иконками меньше, поле даты сжимается сильнее — панель
+   остаётся в видимой ширине, контролы не перекрываются. */
+@container timelapse-strip (max-width: 560px) {
+  .timestrip {
+    gap: var(--space-1);
+  }
+
+  .timestrip-controls {
+    gap: var(--space-1);
+  }
+
+  .timestrip-axis {
+    flex-basis: 120px;
+    min-width: 72px;
+  }
+
+  .timestrip-date {
+    flex: 0 1 176px;
+    width: 176px;
+    min-width: 176px;
+  }
+}
+
+/* Ползунок — тот же ряд, что ось: фасад uiSlider растянут по оси, но мышь
+   он не перехватывает (pointer-events: none): перетаскивание идёт за
+   подсвеченный промежуток, а range остаётся для клавиатуры (стрелки) и
+   фокуса F6-обхода. Видимый бегунок (thumb) скрыт стилями (волна 30, ошибка
+   cf5f03ee): прозрачный фон и opacity 0, без hover/active-подсветок. */
+.timestrip-axis .timestrip-slider {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: var(--space-1);
+  z-index: 2;
+  width: 100%;
+  height: calc(var(--space-8) + var(--space-4));
+  margin: 0;
+  padding: 0;
+  pointer-events: none;
+}
+
+.timestrip-axis .timestrip-slider::-webkit-slider-runnable-track {
+  height: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+}
+
+.timestrip-axis .timestrip-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: var(--space-8);
+  height: var(--space-8);
+  margin-top: calc(var(--space-2) * -1.5);
+  border-radius: 50%;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  opacity: 0;
+}
+
+.timestrip-axis .timestrip-slider::-moz-range-track {
+  height: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+}
+
+.timestrip-axis .timestrip-slider::-moz-range-thumb {
+  width: var(--space-8);
+  height: var(--space-8);
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+  opacity: 0;
+}
+
+.timestrip-axis .timestrip-slider:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: var(--space-1);
+}
+
+/* --- Диалог настроек ----------------------------------------------------- */
+
+.timelapse-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-7);
+  min-height: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Волна 15: две группы схемы; заголовок — штатный `.settings-section-title`,
+   содержимое группы — с отступом от края заголовка. */
+.timelapse-settings-group {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.timelapse-settings-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding-left: var(--space-6);
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Ревизия 9 (волна 9, ошибка 24bd993c): имя поля — в одной строке со
+   значением и тем же кеглем, что значение (`.ui-input` — `--font-size-s`). */
+.timelapse-settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.timelapse-settings-row--wrap {
+  flex-wrap: wrap;
+}
+
+.timelapse-settings-label {
+  flex: 0 1 160px;
+  min-width: 0;
+  font-size: var(--font-size-s);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* Скорость — числовое поле ввода с клавиатуры (ревизия 6). Волна 17: поле под
+   5 символов (60–64 px, здесь 64), «дней в секунду» — сразу после. */
+/* Селектор из двух классов перебивает `.ui-input { width: 100% }` из
+   `lib/ui/field.css` (волна 10: иначе поле вылезало за строку и давало
+   горизонтальный скролл диалога). */
+.timelapse-settings .timelapse-settings-speed-input,
+.timelapse-settings .timelapse-settings-px-input {
+  width: 64px;
+  max-width: 100%;
+  flex: 0 0 auto;
+}
+
+/* Подпись единицы скорости (волна 15): «дней в секунду» рядом с полем;
+   подпись «px» у полей группы «Параметры схемы» (волна 17). */
+.timelapse-settings-speed-unit,
+.timelapse-settings-px-unit {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: var(--font-size-s);
+  color: var(--text-dim);
+}
+
+/* Сегментные переключатели настроек (масштаб, качество): на узком окне
+   кнопки переносятся, горизонтальной прокрутки нет (волна 15). */
+.timelapse-settings .timelapse-settings-scale,
+.timelapse-settings .timelapse-settings-quality {
+  flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* Фильтр типов связей (волна 7; волна 15; волна 17): значение в колонке
+   значений — «все типы» / «n типов из N» и крестик сброса одной неразрывной
+   группой, кнопка «Выбрать» правее. */
+.timelapse-settings-link-filter {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: var(--space-3);
+}
+
+.timelapse-settings-link-filter-value {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.timelapse-settings-link-filter-summary {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+  font-size: var(--font-size-s);
+}
+
+.timelapse-settings-link-filter-select {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+/* Период истории (волна 8, задача 8c67e1ef; волна 9; волна 15): две строки
+   «Начало»/«Окончание», каждая — имя + штатный select режима + поле даты.
+   Поля дат всегда на месте; доступность переключает режим select. Волна 17:
+   строки границ — с отступом вложенности на шаг от «Отображаемый период»,
+   без сдвига на колонку подписи. */
+.timelapse-settings-period-bounds {
+  flex: 1 1 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+  padding-left: var(--space-6);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.timelapse-settings-period-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.timelapse-settings-period-group .timelapse-settings-label {
+  flex: 0 0 90px;
+  min-width: 0;
+}
+
+.timelapse-settings .timelapse-settings-period-mode {
+  flex: 0 0 auto;
+  width: 160px;
+  max-width: 100%;
+}
+
+/* Поле даты — как в редакторе мысли (волна 17): нативный `fieldInput` с
+   `type="date"` в обёртке `wrapClearable` (✕ очистки), ширина как у поля даты
+   полосы — 132 px. У недоступного поля (режимы «Без ограничений»/«Текущая
+   дата») крестик скрыт. */
+.timelapse-settings-period-date {
+  display: flex;
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.timelapse-settings-period-date .ui-clearable {
+  flex: 0 0 auto;
+  width: 132px;
+  max-width: 100%;
+}
+
+.timelapse-settings-period-date .ui-input:disabled + .ui-clearable-btn {
+  display: none;
+}

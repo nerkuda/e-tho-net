@@ -59,6 +59,20 @@ import { togglePinned } from '../pinned/pins.js';
 import { getRef } from '../canvas/canvas.js';
 import { getCanvasCaretThought } from '../canvas/kbd-nav.js';
 import { openThoughtInEditor } from '../editor/editor.js';
+import {
+  fitTimelapseNetwork,
+  jumpTimelapseToEdge,
+  openTimelapseSettings,
+  timelapseFitAvailable,
+  timelapseJumpAvailable,
+  timelapsePlaybackAvailable,
+  timelapseRecordAvailable,
+  timelapseSettingsAvailable,
+  toggleTimelapseHideInactive,
+  toggleTimelapsePlayback,
+  toggleTimelapseRecord,
+  toggleTimelapseShowDiary,
+} from '../screens/timelapse/timelapse.js';
 
 /** Подсказка недоступности команд мысли: нужна текущая мысль. */
 const NEEDS_THOUGHT_HINT = 'commandPalette.needsThought';
@@ -202,6 +216,8 @@ function panelScopeTitleKey(panel: ActionPanel): string {
       return 'action.scope.panelStructures';
     case 'chronicle':
       return 'action.scope.panelChronicle';
+    case 'timelapse':
+      return 'action.scope.panelTimelapse';
     case 'publications':
       return 'action.scope.panelPublications';
     case 'activity':
@@ -317,6 +333,74 @@ export const PANEL_COMMAND_DEFS: readonly ActionDef[] = Object.freeze([
     () => structuresThoughtId() !== null,
     NEEDS_THOUGHT_HINT,
   ),
+  // Таймлапс: кнопка «Старт»/«Стоп» (требование 44ab45ce). Движок — волна 4
+  // (ff013396): до его подключения команда в реестре и контексте панели есть, но
+  // недоступна — предикат спрашивает `timelapsePlaybackAvailable` (как
+  // `filter.apply` до монтажа панели отбора).
+  panelCommand(
+    'timelapse.play',
+    'action.timelapse.play',
+    'timelapse',
+    ['Ctrl+Alt+Space'],
+    () => currentNetworkId() !== null && timelapsePlaybackAvailable(),
+  ),
+  // Таймлапс: команды вида (волна 23, ошибка 909ebbf3, требование a78dabe1) —
+  // кнопки тулбара и полосы времени теми же телами; enabled — делегаты
+  // состояния экрана (история готова, движок активен и проч.).
+  panelCommand(
+    'timelapse.jumpStart',
+    'action.timelapse.jumpStart',
+    'timelapse',
+    ['Ctrl+Alt+Home'],
+    () => currentNetworkId() !== null && timelapseJumpAvailable(),
+  ),
+  panelCommand(
+    'timelapse.jumpEnd',
+    'action.timelapse.jumpEnd',
+    'timelapse',
+    ['Ctrl+Alt+End'],
+    () => currentNetworkId() !== null && timelapseJumpAvailable(),
+  ),
+  panelCommand(
+    'timelapse.recordToggle',
+    'action.timelapse.recordToggle',
+    'timelapse',
+    ['Ctrl+Alt+V'],
+    () => currentNetworkId() !== null && timelapseRecordAvailable(),
+  ),
+  // Волна 26: панельная команда `timelapse.screenshot` (Ctrl+Alt+P) удалена —
+  // снимок окна стал глобальной командой `app.screenshot` (Ctrl+F3, меню
+  // «Мыслесеть», палитра), решение заказчика c968a91b.
+  panelCommand(
+    'timelapse.settings',
+    'action.timelapse.settings',
+    'timelapse',
+    ['Ctrl+Alt+,'],
+    () => currentNetworkId() !== null && timelapseSettingsAvailable(),
+  ),
+  panelCommand(
+    'timelapse.fitNetwork',
+    'action.timelapse.fitNetwork',
+    'timelapse',
+    ['Ctrl+Alt+F'],
+    () => currentNetworkId() !== null && timelapseFitAvailable(),
+  ),
+  // Настраиваемые тогглы вида (волна 23): инверсия настройки тем же путём,
+  // что диалог настроек; переназначаются в группе «Таймлапс» редактора.
+  panelCommand(
+    'timelapse.toggleHideInactive',
+    'action.timelapse.toggleHideInactive',
+    'timelapse',
+    ['Ctrl+Alt+H'],
+    () => currentNetworkId() !== null,
+  ),
+  panelCommand(
+    'timelapse.toggleShowDiary',
+    'action.timelapse.toggleShowDiary',
+    'timelapse',
+    ['Ctrl+Alt+D'],
+    () => currentNetworkId() !== null,
+  ),
   // Публикации: кнопки тулбара «Публикация» и «Новая полка».
   panelCommand(
     'publication.create',
@@ -362,28 +446,28 @@ export const PANEL_COMMAND_DEFS: readonly ActionDef[] = Object.freeze([
   panelCommand(
     'filter.apply',
     'action.filter.apply',
-    ['structures', 'chronicle', 'activity'],
+    ['structures', 'chronicle', 'activity', 'timelapse'],
     ['Ctrl+Enter'],
     () => filterPanelCommandSet(store.state.activeView)?.apply !== undefined,
   ),
   panelCommand(
     'filter.clear',
     'action.filter.clear',
-    ['structures', 'chronicle', 'activity'],
+    ['structures', 'chronicle', 'activity', 'timelapse'],
     ['Ctrl+Alt+Backspace'],
     () => filterPanelCommandSet(store.state.activeView)?.clear !== undefined,
   ),
   panelCommand(
     'filter.save',
     'action.filter.save',
-    ['structures', 'chronicle', 'activity'],
+    ['structures', 'chronicle', 'activity', 'timelapse'],
     ['Ctrl+Alt+S'],
     () => filterPanelCommandSet(store.state.activeView)?.save !== undefined,
   ),
   panelCommand(
     'filter.saved',
     'action.filter.saved',
-    ['structures', 'chronicle', 'activity'],
+    ['structures', 'chronicle', 'activity', 'timelapse'],
     ['Ctrl+Alt+L'],
     () => filterPanelCommandSet(store.state.activeView)?.openSaved !== undefined,
   ),
@@ -490,6 +574,14 @@ const PANEL_COMMAND_HANDLERS: Readonly<Record<string, () => boolean>> = Object.f
     void import('../screens/activity/activity.js').then((m) => m.truncateActivityJournal());
     return true;
   },
+  'timelapse.play': () => toggleTimelapsePlayback(),
+  'timelapse.jumpStart': () => jumpTimelapseToEdge('start'),
+  'timelapse.jumpEnd': () => jumpTimelapseToEdge('end'),
+  'timelapse.recordToggle': () => toggleTimelapseRecord(),
+  'timelapse.settings': () => openTimelapseSettings(),
+  'timelapse.fitNetwork': () => fitTimelapseNetwork(),
+  'timelapse.toggleHideInactive': () => toggleTimelapseHideInactive(),
+  'timelapse.toggleShowDiary': () => toggleTimelapseShowDiary(),
   'filter.apply': () => runFilterPanelAction('apply'),
   'filter.clear': () => runFilterPanelAction('clear'),
   'filter.save': () => runFilterPanelAction('save'),

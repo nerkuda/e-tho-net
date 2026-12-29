@@ -127,6 +127,15 @@ export const THIRD_PARTY_COMPONENTS: readonly ThirdPartyComponent[] = [
     url: 'https://mermaid.js.org/',
     packages: ['mermaid'],
   },
+  // Движок укладки и отрисовки таймлапса (0.18.1, задача ff013396, ADR 7167fbe6;
+  // ревизия 24.12.2026 — Canvas 2D + d3-force/d3-zoom/d3-drag).
+  {
+    title: 'force-graph',
+    license: 'MIT',
+    copyright: 'Copyright (c) 2018 Vasco Asturiano',
+    url: 'https://github.com/vasturiano/force-graph',
+    packages: ['force-graph'],
+  },
   {
     title: 'D3',
     license: 'ISC',

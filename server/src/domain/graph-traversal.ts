@@ -342,6 +342,42 @@ export function collectHierarchySubtree(
 }
 
 /**
+ * Машиночитаемые `details` ошибки превышения бюджета обхода «в иерархии»
+ * (ошибка d7334ead): единый контракт всех исполнителей (`query-service`,
+ * `chronicle-service`, `attachment-service`) и клиента.
+ *
+ *   * `reason: 'hierarchy_budget'` — признак класса отказа;
+ *   * `cause` — исчерпанный ресурс: `'max_nodes'` (лимит узлов) или
+ *     `'timeout'` (время обхода);
+ *   * `collected` — сколько узлов успели собрать до остановки;
+ *   * `limit` — исчерпанный предел: для `max_nodes` —
+ *     {@link HIERARCHY_SUBTREE_MAX_NODES} узлов, для `timeout` —
+ *     {@link TRAVERSAL_DEFAULTS.QUERY_TIMEOUT_MS} миллисекунд.
+ *
+ * Клиент строит по этим полям дружелюбный текст с числами и не разбирает
+ * английский `message` (ADR daab6ac4).
+ */
+export function hierarchyBudgetDetails(
+  res: HierarchySubtreeResult,
+  field: string,
+): {
+  field: string;
+  reason: 'hierarchy_budget';
+  cause: 'max_nodes' | 'timeout';
+  collected: number;
+  limit: number;
+} {
+  const cause = res.reason === 'timeout' ? 'timeout' : 'max_nodes';
+  return {
+    field,
+    reason: 'hierarchy_budget',
+    cause,
+    collected: res.ids.length,
+    limit: cause === 'timeout' ? TRAVERSAL_DEFAULTS.QUERY_TIMEOUT_MS : HIERARCHY_SUBTREE_MAX_NODES,
+  };
+}
+
+/**
  * Extract a radius-bounded subgraph around `seedIds` as `{nodes, edges}`.
  * Nodes are thoughts reachable within `radius` edges (both directions by
  * default — the MCP subgraph semantics, 05-mcp-server.md §4.1); edges are the

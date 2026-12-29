@@ -90,6 +90,12 @@ export interface CommentInput {
   valid_to?: string | null;
   /** Флаг «учитывать время»; по умолчанию выключен (0.10.1). */
   use_time?: boolean;
+  /**
+   * Дата правки истории (0.18.1, задача a9928f79): у новой хронологической
+   * записи задаёт valid_from; у постоянного комментария датирует
+   * content_changed_at владельца.
+   */
+  edit_date?: string;
 }
 
 /** Input accepted by `PATCH /comments/{id}` (03-server-api.md §10). */
@@ -99,6 +105,8 @@ export interface CommentUpdateInput {
   valid_from?: string;
   valid_to?: string | null;
   use_time?: boolean;
+  /** Дата правки истории из таймлапса (0.18.1, задача a9928f79). */
+  edit_date?: string;
 }
 
 /**

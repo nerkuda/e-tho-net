@@ -43,6 +43,13 @@ import {
   type PermanentCommentPreview,
 } from '@etn/shared';
 
+import {
+  activeEditDate,
+  ownerHistoryMoment,
+  resolveEditDate,
+  withEditDate,
+} from './history-date.js';
+
 import { DEFAULT_MAX_LENGTH, renderMarkdown } from '@etn/markdown';
 
 import { applySectionOps, type EditOp } from './markdown-sections.js';
@@ -296,6 +303,10 @@ function ensureOwnerExists(ndb: NetworkDb, ownerType: CommentOwnerType, ownerId:
  *
  * Открывает теневую копию владельца в текущем слое (S4) и обновляет только
  * строку этого слоя — как остальные доменные записи.
+ *
+ * Поля истории таймлапса (`content_changed_at`/`actuality_changed_at`, ADR
+ * b1a6fe13) НЕ трогает: активность от хронологической записи — не правка
+ * содержимого и не смена актуальности.
  */
 function touchOwnerActivity(
   ndb: NetworkDb,
@@ -312,6 +323,30 @@ function touchOwnerActivity(
       `UPDATE ${table} SET updated_at = ?, updated_by = ?, updated_at_ms = ? WHERE id = ? AND layer_id = ?`,
     )
     .run(now, actorUserId, nowMs, ownerId, ndb.layerId);
+}
+
+/**
+ * Постоянный комментарий — содержимое владельца: создание/правка/удаление
+ * сдвигает `content_changed_at` вместе с активностью (ADR b1a6fe13, задача
+ * db54196a). Хронологические записи идут мимо — через `touchOwnerActivity`.
+ */
+function touchOwnerContent(
+  ndb: NetworkDb,
+  ownerType: CommentOwnerType,
+  ownerId: string,
+  actorUserId: string,
+): void {
+  const table = ownerType === 'thought' ? 'thoughts' : 'links';
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
+  const hist = ownerHistoryMoment(ndb, table, ownerId, { nowMs, now });
+  materializeShadow(ndb, table, ownerId);
+  ndb
+    .prepare(
+      `UPDATE ${table} SET updated_at = ?, updated_by = ?, updated_at_ms = ?, content_changed_at = ?
+       WHERE id = ? AND layer_id = ?`,
+    )
+    .run(now, actorUserId, nowMs, hist.now, ownerId, ndb.layerId);
 }
 
 /** Return a comment by id, or `null` when absent. */
@@ -813,7 +848,7 @@ export function createCommentWithTargets(
   assertBodyWithinRenderLimit(bodyMd, options.bodyField ?? 'body_md');
   const bodyHtml = renderMarkdown(bodyMd);
 
-  return ndb.transaction(() => {
+  const write = (): Comment => ndb.transaction(() => {
     for (const t of targets) {
       ensureOwnerExists(ndb, t.owner_type, t.owner_id);
     }
@@ -869,14 +904,28 @@ export function createCommentWithTargets(
     const now = new Date(nowMs).toISOString();
     const title = input.title === undefined ? null : input.title;
     // Permanent comments ignore the validity window (docs/02-data-model.md §3.8).
-    const validFrom =
-      kind === 'permanent' ? now : (normaliseInstant(input.valid_from, 'valid_from', 'start') ?? now);
-    // У хронологической записи `valid_to` обязателен: не задан (или пуст) —
-    // равен `valid_from` (0.10.1, ADR 994d076a); у постоянной всегда NULL.
-    const validTo =
-      kind === 'permanent'
-        ? null
-        : (normaliseInstant(input.valid_to, 'valid_to', 'end') ?? validFrom);
+    // Хронологическая запись с датой правки истории (ADR 5f1e4ad0): начало —
+    // дата позиции ползунка, явный конец сохраняется; точечная запись (явный
+    // valid_to равен явному valid_from) сдвигается целиком, дефолтный конец
+    // равен началу. Собственные created_at/updated_at записи — момент сервера.
+    const editDate = activeEditDate(ndb);
+    const explicitFrom = normaliseInstant(input.valid_from, 'valid_from', 'start');
+    const explicitTo = normaliseInstant(input.valid_to, 'valid_to', 'end');
+    let validFrom: string;
+    let validTo: string | null;
+    if (kind === 'permanent') {
+      validFrom = now;
+      validTo = null;
+    } else if (editDate !== undefined) {
+      validFrom = editDate;
+      validTo =
+        explicitTo !== null && explicitFrom !== null && explicitTo === explicitFrom
+          ? editDate
+          : (explicitTo ?? editDate);
+    } else {
+      validFrom = explicitFrom ?? now;
+      validTo = explicitTo ?? validFrom;
+    }
     // Флаг «учитывать время» — на формат дат не влияет; по умолчанию выключен.
     const useTime = input.use_time === true ? 1 : 0;
 
@@ -914,15 +963,19 @@ export function createCommentWithTargets(
       insertTarget.run(id, t.owner_type, t.owner_id, ndb.layerId);
     }
     // Комментарий появился у владельца — двигаем его «последнюю активность»
-    // (ошибка 228df7a4).
+    // (ошибка 228df7a4); постоянный комментарий — ещё и содержимое владельца
+    // (ADR b1a6fe13).
     for (const t of targets) {
-      touchOwnerActivity(ndb, t.owner_type, t.owner_id, actorUserId);
+      if (kind === 'permanent') touchOwnerContent(ndb, t.owner_type, t.owner_id, actorUserId);
+      else touchOwnerActivity(ndb, t.owner_type, t.owner_id, actorUserId);
     }
     // Проекция задач (0.16.1): тело нового комментария могло принести строки
     // `- [ ]`; пере-парс — после коммита обёртки записи.
     queueTaskReparse(ndb, id);
     return getCommentOrThrow(ndb, id);
   });
+  if (input.edit_date === undefined) return write();
+  return withEditDate(ndb, resolveEditDate(input.edit_date), write);
 }
 
 /** Вход общего upsert постоянного комментария владельца. */
@@ -1153,7 +1206,7 @@ export function updateComment(
   actorUserId: string,
   options: UpdateCommentOptions = {},
 ): Comment {
-  return ndb.transaction(() => {
+  const write = (): Comment => ndb.transaction(() => {
     const current = getCommentOrThrow(ndb, id);
     // Захват владельца запрещает правку его комментария (ошибка 68be6829;
     // требование 647fa34a/ADR fdb1a271 для записи блока трансклюзии в источник).
@@ -1300,13 +1353,16 @@ export function updateComment(
       for (const t of targetReplace) markTouchedOwner(t);
     }
     for (const t of touchedOwners.values()) {
-      touchOwnerActivity(ndb, t.owner_type, t.owner_id, actorUserId);
+      if (current.kind === 'permanent') touchOwnerContent(ndb, t.owner_type, t.owner_id, actorUserId);
+      else touchOwnerActivity(ndb, t.owner_type, t.owner_id, actorUserId);
     }
     // Проекция задач (0.16.1): строки `- [ ]` могли появиться, исчезнуть или
     // сменить состояние чекбокса.
     queueTaskReparse(ndb, id);
     return getCommentOrThrow(ndb, id);
   });
+  if (changes.edit_date === undefined) return write();
+  return withEditDate(ndb, resolveEditDate(changes.edit_date), write);
 }
 
 /** Результат {@link editComment}: новые секции, длина и свежая версия. */
@@ -1441,9 +1497,11 @@ export function deleteComment(
       ndb.prepare('DELETE FROM comment_targets WHERE comment_id = ?').run(id); // layers:physical-write — базовая ветка слоёного удаления
       ndb.prepare('DELETE FROM comments WHERE id = ?').run(id); // layers:physical-write — базовая ветка слоёного удаления
     }
-    // Удаление комментария — тоже активность владельцев (ошибка 228df7a4).
+    // Удаление комментария — тоже активность владельцев (ошибка 228df7a4);
+    // удаление постоянного комментария — ещё и правка содержимого (ADR b1a6fe13).
     for (const t of current.targets) {
-      touchOwnerActivity(ndb, t.owner_type, t.owner_id, actorUserId);
+      if (current.kind === 'permanent') touchOwnerContent(ndb, t.owner_type, t.owner_id, actorUserId);
+      else touchOwnerActivity(ndb, t.owner_type, t.owner_id, actorUserId);
     }
     // Проекция задач (0.16.1): удалённый комментарий в текущем слое невидим —
     // строки слоя убираются пере-парсом.

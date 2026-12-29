@@ -26,7 +26,10 @@ import DatabaseConstructor from 'better-sqlite3';
 import { createInMemoryNetworkDb } from '../src/db/network-db.js';
 import type { NetworkDb } from '../src/db/network-db.js';
 import { parseFilterAst } from '../src/domain/filter-ast.js';
-import { collectHierarchySubtree } from '../src/domain/graph-traversal.js';
+import {
+  collectHierarchySubtree,
+  hierarchyBudgetDetails,
+} from '../src/domain/graph-traversal.js';
 import {
   queryThoughts,
   type ThoughtQueryRequest as CanonicalQueryRequest,
@@ -338,20 +341,58 @@ describe('«в иерархии» — два режима и обход с visit
     assert.ok(!got.has('xc'), 'потомок по неактивному ребру не входит');
   });
 
-  it('ресурсный бюджет: превышение — явная ошибка, без молчаливого усечения', () => {
+  it('ресурсный бюджет: превышение — явная ошибка с details, без молчаливого усечения (d7334ead)', () => {
     const ndb = createInMemoryNetworkDb();
-    const root = seedThought(ndb, 'root');
-    for (let i = 0; i < 2001; i += 1) {
-      const child = seedThought(ndb, `c${i}`);
-      seedLink(ndb, root, child);
+    try {
+      const root = seedThought(ndb, 'root');
+      for (let i = 0; i < 2001; i += 1) {
+        const child = seedThought(ndb, `c${i}`);
+        seedLink(ndb, root, child);
+      }
+      assert.throws(
+        () => runAst(ndb, ast(leaf({ kind: 'parents' }, 'in_hierarchy', [root]))),
+        (e: unknown) => {
+          if (!(e instanceof EtnError) || e.code !== 'VALIDATION_ERROR') return false;
+          const details = e.details as Record<string, unknown>;
+          return (
+            details['reason'] === 'hierarchy_budget' &&
+            details['cause'] === 'max_nodes' &&
+            details['collected'] === 2000 &&
+            details['limit'] === 2000 &&
+            typeof details['field'] === 'string'
+          );
+        },
+      );
+    } finally {
+      ndb.close();
     }
-    assert.throws(
-      () => runAst(ndb, ast(leaf({ kind: 'parents' }, 'in_hierarchy', [root]))),
-      (e: unknown) =>
-        e instanceof EtnError &&
-        e.code === 'VALIDATION_ERROR' &&
-        (e.details as { reason?: string }).reason === 'hierarchy_budget',
+  });
+
+  it('details бюджета обхода: причина timeout → limit времени и collected (d7334ead)', () => {
+    // Обрыв по времени: limit в details — миллисекунды тайм-аута, cause
+    // отличает его от лимита узлов (клиент строит разный текст по cause).
+    const timeout = hierarchyBudgetDetails(
+      { ids: ['a', 'b', 'c'], truncated: true, reason: 'timeout' },
+      'targets',
     );
+    assert.deepEqual(timeout, {
+      field: 'targets',
+      reason: 'hierarchy_budget',
+      cause: 'timeout',
+      collected: 3,
+      limit: 5000,
+    });
+    const nodes = hierarchyBudgetDetails(
+      { ids: ['a', 'b'], truncated: true, reason: 'max_nodes' },
+      'owner',
+    );
+    assert.deepEqual(nodes, {
+      field: 'owner',
+      reason: 'hierarchy_budget',
+      cause: 'max_nodes',
+      collected: 2,
+      limit: 2000,
+    });
   });
 
   it('неподдерживаемые операнды дают unsupported, а не ложный результат', () => {

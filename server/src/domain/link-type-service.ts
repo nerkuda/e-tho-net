@@ -539,9 +539,9 @@ export function deleteLinkType(
       // keeps its `type_id` (the layer has not agreed to the detach).
       ndb
         .prepare(
-          'UPDATE links SET type_id = NULL, version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ? WHERE type_id = ? AND layer_id = ?',
+          'UPDATE links SET type_id = NULL, version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?, content_changed_at = ? WHERE type_id = ? AND layer_id = ?',
         )
-        .run(now, opts.actorUserId ?? 'system', nowMs, id, ndb.layerId);
+        .run(now, opts.actorUserId ?? 'system', nowMs, now, id, ndb.layerId);
     }
     // The type's property BINDINGS go with it (0.6.5: a binding is the
     // property's role in this type). Stored values are deliberately NOT
@@ -601,9 +601,9 @@ function tombstoneLinkTypeSubtree(ndb: NetworkDb, typeId: string): void {
     materializeLiveLinkShadow(ndb, linkId);
     ndb
       .prepare(
-        'UPDATE links SET type_id = NULL, version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ? WHERE id = ? AND layer_id = ?',
+        'UPDATE links SET type_id = NULL, version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?, content_changed_at = ? WHERE id = ? AND layer_id = ?',
       )
-      .run(now, 'system', nowMs, linkId, ndb.layerId);
+      .run(now, 'system', nowMs, now, linkId, ndb.layerId);
   }
   materializeTombstone(ndb, 'link_types', typeId);
 }

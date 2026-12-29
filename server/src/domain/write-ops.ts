@@ -73,6 +73,7 @@ import {
   normaliseCopyPropertyValue,
 } from './thought-copy-service.js';
 import { createThought, deleteThought, getThought, getThoughtOrThrow } from './thought-service.js';
+import { withInputEditDate } from './history-date.js';
 import { writeThoughts, type ThoughtWriteResult } from './thought-write-service.js';
 import {
   deletedAttachmentActivityEntries,
@@ -702,6 +703,13 @@ export interface ThoughtBatchOutcome {
  * попыткой (`runWriteWithBusyRetry`, ошибка 9e7bab27).
  */
 export function composeThoughtBatch(
+  ndb: NetworkDb,
+  payload: WriteThoughtBatchPayload,
+): WriteOutcome<ThoughtBatchResult> {
+  return withInputEditDate(ndb, payload.edit_date, () => composeThoughtBatchWrite(ndb, payload));
+}
+
+function composeThoughtBatchWrite(
   ndb: NetworkDb,
   payload: WriteThoughtBatchPayload,
 ): WriteOutcome<ThoughtBatchResult> {

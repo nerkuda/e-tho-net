@@ -122,10 +122,8 @@ export function tabStopOutside(
 ): HTMLElement | null {
   const closest = (root as { closest?: (selector: string) => Element | null }).closest;
   const doc = (root as { ownerDocument?: Document | null }).ownerDocument ?? null;
-  const scope =
-    (typeof closest === 'function' ? (closest.call(root, '.dialog-backdrop') ?? null) : null) ??
-    doc?.body ??
-    null;
+  const dialog = typeof closest === 'function' ? closest.call(root, '.dialog-backdrop') : null;
+  const scope = dialog ?? doc?.body ?? null;
   if (scope === null) return null;
   const candidates = collectFocusables(scope).filter(
     (node) => node !== root && !(root as { contains?: (other: Node) => boolean }).contains?.(node),

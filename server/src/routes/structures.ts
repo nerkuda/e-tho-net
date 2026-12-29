@@ -60,6 +60,7 @@ import {
   isFilterEmpty,
   listSavedFilters,
   parseActivitySavedFilterDefinition,
+  parseTimelapseSavedFilterDefinition,
   parseSavedFilterDefinition,
   parseStructureFilter,
   updateSavedFilter,
@@ -445,7 +446,8 @@ export function createStructuresRoutes(deps: RouteDeps): FastifyPluginAsync {
         const definitionRaw = input.definition;
         // Определение разбирает парсер ВИДА: «Дневник» — своя форма
         // `{ ast, order }`, «События» — AST профиля `events` без сортировки,
-        // «Структуры» — AST либо легаси-плоская форма.
+        // «Таймлапс» — AST профиля `thoughts` без сортировки, «Структуры» —
+        // AST либо легаси-плоская форма.
         const definition =
           view === 'chronicle'
             ? parseChronicleFilterDefinition(definitionRaw as Record<string, unknown>, req.id)
@@ -454,7 +456,12 @@ export function createStructuresRoutes(deps: RouteDeps): FastifyPluginAsync {
                   definitionRaw as Record<string, unknown>,
                   req.id,
                 )
-              : parseSavedFilterDefinition(definitionRaw as Record<string, unknown>, req.id);
+              : view === 'timelapse'
+                ? parseTimelapseSavedFilterDefinition(
+                    definitionRaw as Record<string, unknown>,
+                    req.id,
+                  )
+                : parseSavedFilterDefinition(definitionRaw as Record<string, unknown>, req.id);
         const ndb = openRouteNetworkDb(deps, req, networkId, app.appLogger);
         const filter = runWrite(ndb, restWriteFx(deps, req, networkId), () => {
           const created = createSavedFilter(ndb, req.auth!.user.id, view, name, definition);
@@ -496,7 +503,12 @@ export function createStructuresRoutes(deps: RouteDeps): FastifyPluginAsync {
                     definitionRaw as Record<string, unknown>,
                     req.id,
                   )
-                : parseSavedFilterDefinition(definitionRaw as Record<string, unknown>, req.id);
+                : view === 'timelapse'
+                  ? parseTimelapseSavedFilterDefinition(
+                      definitionRaw as Record<string, unknown>,
+                      req.id,
+                    )
+                  : parseSavedFilterDefinition(definitionRaw as Record<string, unknown>, req.id);
         }
         const filter = runWrite(ndb, restWriteFx(deps, req, networkId), () => {
           const updated = updateSavedFilter(ndb, req.auth!.user.id, fid, {

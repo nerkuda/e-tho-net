@@ -746,6 +746,10 @@ const DIALOG_FILES = new Set([
   'screens/settings.ts',
   'screens/tabs/picker.ts',
   'screens/thought-type/filter-dialog.ts',
+  // Настройки таймлапса (0.18.1, задача 17938f0d, волна 3 ТП aa432b2b): форма
+  // масштаба/скорости/качества и редактор отбора в общей оболочке
+  // `showDialog` с футером действий; не список-диалог.
+  'screens/timelapse/settings-dialog.ts',
   // Объединённый диалог каталога типов и свойств (задача 979761cd): оболочка
   // вкладочного диалога; списки-панели живут в type-manager/property-manager,
   // поэтому в LIST_DIALOG_FILES не входит — `.list-dialog-body` несут панели.
@@ -879,7 +883,7 @@ describe('guard: ревизия всех диалогов и панелей (76c
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '3bddd134128151e0';
+const SELF_SOURCE_SKELETON_HASH = 'a01b40d02bf109a5';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'R1: поиск — первая строка диалога, плейсхолдер из словаря', hash: '48535628affe9b02' },
   { name: 'R2: строка управления под поиском; кнопки текущей строки гаснут без неё', hash: 'c3831a3608e249d4' },

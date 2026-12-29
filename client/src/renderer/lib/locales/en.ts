@@ -104,6 +104,8 @@ export const en = {
   'action.scope.panelStructures': 'Structures',
   /** "Diary" panel. */
   'action.scope.panelChronicle': 'Diary',
+  /** "Timelapse" panel (task f94af44b). */
+  'action.scope.panelTimelapse': 'Timelapse',
   /** "Publications" panel. */
   'action.scope.panelPublications': 'Publications',
   /** "Events" panel. */
@@ -125,6 +127,8 @@ export const en = {
   'action.app.shortcutEditor': 'Keyboard shortcuts editor',
   /** Action name "open the command palette" (Ctrl+F1, project 1f6dd64f). */
   'action.app.commandPalette': 'Command palette',
+  /** Action name "take a window screenshot" (Ctrl+F3, wave 26). */
+  'action.app.screenshot': 'Take screenshot',
   /** Action name "configure the shortcut of the current action" (F2). */
   'action.palette.configureShortcut': 'Configure shortcut',
   /** Action name "zoom the canvas in". */
@@ -143,10 +147,12 @@ export const en = {
   'action.panel.jump.plex': 'Go to the central area',
   /** Action name "jump to the record feed" (Ctrl+Shift+L). */
   'action.panel.jump.feed': 'Go to the record feed',
-  /** Action name "jump to the map search" (Ctrl+Shift+F). */
-  'action.panel.jump.search': 'Go to the map search',
+  /** Action name "jump to the search" (Ctrl+Shift+F; map and timelapse, wave 22). */
+  'action.panel.jump.search': 'Go to search',
   /** Action name "free typing on the map" — a printable key starts a query (task 06c04fd7). */
   'action.map.freeInput': 'Start search with the typed character',
+  /** Action name "free typing on the timelapse" — a printable key starts a query (wave 22, bug 9270fbc6). */
+  'action.timelapse.freeInput': 'Start search with the typed character',
   /** Action name "jump to the filters" (Ctrl+Shift+O). */
   'action.panel.jump.filters': 'Go to the filters',
   /** Action name "go to the comment" (Ctrl+Shift+M, task fd1ed139). */
@@ -159,6 +165,8 @@ export const en = {
   'action.screen.structures': 'Open thought structures',
   /** Action name "open the diary" (Alt+Shift+3, task ff5ce798). */
   'action.screen.chronicle': 'Open diary',
+  /** Action name "open the timelapse" (Alt+Shift+6, task f94af44b). */
+  'action.screen.timelapse': 'Open timelapse',
   /** Action name "open the publications" (Alt+Shift+4, task ff5ce798). */
   'action.screen.publications': 'Open publications',
   /** Action name "open the events" (Alt+Shift+5, task ff5ce798). */
@@ -271,6 +279,7 @@ export const en = {
   'action.scope.attachment-picker': 'Attachment picker',
   'action.scope.attachments': 'Attachments panel',
   'action.scope.chrono-title': 'Chronicle record title',
+  'action.scope.metadata-date': 'Metadata date',
   'action.scope.comment-search': 'Comment search',
   'action.scope.entity-chip': 'Entity chip',
   'action.scope.filter-form': 'Filter field',
@@ -326,6 +335,8 @@ export const en = {
   'action.attachment.rename.cancel': 'Cancel',
   'action.chronoTitle.enter': 'Confirm',
   'action.chronoTitle.cancel': 'Cancel',
+  'action.metadata.date.save': 'Save date',
+  'action.metadata.date.cancel': 'Cancel date edit',
   'action.comment.searchNext': 'Next match',
   'action.comment.searchPrevious': 'Previous match',
   'action.comment.searchClose': 'Close search',
@@ -1176,6 +1187,10 @@ export const en = {
   'shortcutEditor.group.chronicle': 'Diary',
   /** Events group (task d08bb4b0). */
   'shortcutEditor.group.activity': 'Events',
+  /** Timelapse group (wave 23, issue 909ebbf3). */
+  'shortcutEditor.group.timelapse': 'Timelapse',
+  /** Application group (wave 26, task 9ad1ea8d). */
+  'shortcutEditor.group.app': 'Application',
   /** Group «editor commands» (требование 1a4dbd86, задача d4286655). */
   'shortcutEditor.group.editor': 'Editor commands',
   /** Подписи строк вкладок: «Tab N»; реестр и палитра остаются на «контейнере». */
@@ -1304,6 +1319,22 @@ export const en = {
   'errors.serverUpdatingNoRetry': 'server is updating, try again later',
   /** Пользовательская отмена операции (не сетевой сбой). */
   'errors.actionCancelled': 'action canceled',
+  /**
+   * `in hierarchy` traversal budget exceeded by node count (defect d7334ead):
+   * `details.reason === 'hierarchy_budget'`, `cause = 'max_nodes'`.
+   * `%1` — `collected`, `%2` — `limit`.
+   */
+  'errors.hierarchyBudget':
+    'The filter is too large: %1 thoughts found (limit %2). Narrow it down — limit the link types or choose a smaller root',
+  /**
+   * `in hierarchy` traversal budget exceeded by time (`cause = 'timeout'`,
+   * defect d7334ead). `%1` — limit in seconds, `%2` — `collected`.
+   */
+  'errors.hierarchyBudgetTimeout':
+    'The filter is too large: the hierarchy traversal did not fit in %1 s (%2 thoughts collected). Narrow it down — limit the link types or choose a smaller root',
+  /** `hierarchy_budget` from a server without numbers (`collected`/`cause`). */
+  'errors.hierarchyBudgetGeneric':
+    'The filter is too large. Narrow it down — limit the link types or choose a smaller root',
   /**
    * Свойство-связь: имя адресует обе стороны, обе живые, а сторона не указана
    * (`details.reason === 'side-required'`, ошибка d9bc6012). Серверный текст
@@ -1448,6 +1479,7 @@ export const en = {
   'mainFailure.protocolUnsupportedNoScheme': 'unsupported protocol',
   'mainFailure.openFailed': 'the system could not open the item',
   'mainFailure.writeFailed': 'file write error',
+  'mainFailure.invalidData': 'invalid file data',
   'mainFailure.printFailed': 'PDF preparation error',
   'mainFailure.serverLogMissing': 'No server log files found.',
   'mainFailure.attachmentNotFound': 'file not found on this computer and no server is connected',
@@ -1459,6 +1491,10 @@ export const en = {
   'dialog.savePdf.filter': 'PDF',
   'dialog.saveServerLog.title': 'Save server log',
   'dialog.saveExport.title': 'Save export',
+  'dialog.saveScreenshot.title': 'Save screenshot',
+  'dialog.saveScreenshot.filter': 'PNG image',
+  'dialog.saveVideo.title': 'Save video',
+  'dialog.saveVideo.filter': 'Video file',
   'dialog.pickArchive.title': 'Select .etnx archive',
   'dialog.pickArchive.filter': 'ETN export (.etnx, .zip)',
   'dialog.imagePicker.title': 'Select image',
@@ -1928,6 +1964,8 @@ export const en = {
   'netMenu.showEditor': 'Show thought editor',
   /** Скрыть показанный редактор мысли. */
   'netMenu.hideEditor': 'Hide thought editor',
+  /** Take a window screenshot (wave 26, task 9ad1ea8d). */
+  'netMenu.screenshot': 'Take screenshot',
 
   // -- Пользовательское меню (screens/workspace-menus.ts) ------------------
   /** Админ-панель (только для админа). */
@@ -3102,6 +3140,7 @@ export const en = {
   'workspace.view.map': 'Thought map',
   'workspace.view.structures': 'Thought structures',
   'workspace.view.chronicle': 'Diary',
+  'workspace.view.timelapse': 'Timelapse',
   'workspace.view.activity': 'Events',
   'workspace.view.publications': 'Publications',
   'workspace.searchPlaceholder': 'Search the network',
@@ -3125,10 +3164,102 @@ export const en = {
   // Центральные области экранов (af1b8485 п. 8, задача d0b7f292).
   'panel.structures': 'Structures',
   'panel.chronicle': 'Diary',
+  'panel.timelapse': 'Timelapse',
   'panel.publications': 'Publications',
   'panel.publicationsReader': 'Publication reading',
   'panel.activity': 'Activity',
   'panel.filters': 'Filters',
+  // Timelapse view parts (wave 23, issue 909ebbf3).
+  'panel.timelapse.toolbar': 'Timelapse toolbar',
+  'panel.timelapse.diary': 'Diary entries strip',
+  'panel.timelapse.timeline': 'Time strip',
+  // «Timelapse» view (task f94af44b, wave 1 of techn. project aa432b2b; wave 3 —
+  // task 17938f0d: time strip, settings, search, Start/Stop).
+  'timelapse.stub.title': 'Network timelapse',
+  'timelapse.stub.hint':
+    'The network history graph will appear here. Press "Start" to begin playback from the start of the range.',
+  'timelapse.empty.title': 'Network history is empty',
+  'timelapse.empty.hint': 'There are no thoughts in the network yet — there is nothing to show in the timelapse.',
+  'timelapse.retry': 'Retry',
+  'timelapse.strip.slider': 'Position on the time strip',
+  'timelapse.strip.date': 'Date on the time strip',
+  'timelapse.strip.skipping': 'Skipping…',
+  'timelapse.strip.start': 'Go to start',
+  'timelapse.strip.end': 'Go to end',
+  'timelapse.month.1': 'Jan',
+  'timelapse.month.2': 'Feb',
+  'timelapse.month.3': 'Mar',
+  'timelapse.month.4': 'Apr',
+  'timelapse.month.5': 'May',
+  'timelapse.month.6': 'Jun',
+  'timelapse.month.7': 'Jul',
+  'timelapse.month.8': 'Aug',
+  'timelapse.month.9': 'Sep',
+  'timelapse.month.10': 'Oct',
+  'timelapse.month.11': 'Nov',
+  'timelapse.month.12': 'Dec',
+  'timelapse.search.placeholder': 'Find a thought…',
+  'timelapse.search.ariaLabel': 'Search for a thought in the timelapse',
+  'timelapse.search.header': 'Thoughts',
+  'timelapse.settings.button': 'Timelapse settings',
+  'timelapse.settings.title': 'Timelapse settings',
+  'timelapse.settings.groupScale': 'Scale and limits',
+  'timelapse.settings.groupGraph': 'Graph settings',
+  'timelapse.settings.groupPlayback': 'Playback settings',
+  'timelapse.settings.minNameWidth': 'Minimum thought size for text display',
+  'timelapse.settings.maxNameWidth': 'Maximum thought label width',
+  'timelapse.settings.px': 'px',
+  'timelapse.settings.scale': 'Timeline strip detail',
+  'timelapse.settings.speed': 'Speed',
+  'timelapse.settings.speedUnit': 'days per second',
+  'timelapse.settings.quality': 'Video quality',
+  'timelapse.settings.linkFilter': 'Show link types:',
+  'timelapse.settings.linkFilterAll': 'all types',
+  'timelapse.settings.linkFilterReset': 'Reset to all types',
+  'timelapse.settings.linkFilterDialogTitle': 'Timelapse link type filter',
+  'timelapse.settings.period': 'Displayed period',
+  'timelapse.settings.periodFrom': 'Start',
+  'timelapse.settings.periodTo': 'End',
+  'timelapse.settings.periodBoundUnbounded': 'No limit',
+  'timelapse.settings.periodBoundToday': 'Current date',
+  'timelapse.settings.periodBoundDate': 'Specified date',
+  'timelapse.settings.periodDateTitle': 'Period boundary date',
+  'timelapse.settings.hideInactive': 'Hide inactive thoughts',
+  'timelapse.settings.showDiary': 'Show diary entries',
+  'timelapse.settings.previewNew': 'Preview new thoughts',
+  'timelapse.filterPanel.toggle': 'Thought filter conditions',
+  'timelapse.filterPanel.setFilter': 'Set filter',
+  'timelapse.scale.day': 'Day',
+  'timelapse.scale.week': 'Week',
+  'timelapse.scale.month': 'Month',
+  'timelapse.quality.720p': '720p',
+  'timelapse.quality.1080p': 'Full HD',
+  'timelapse.quality.4k': '4K',
+  'timelapse.action.start': 'Start',
+  'timelapse.action.stop': 'Stop',
+  'timelapse.action.fitNetwork': 'Fit network',
+  'timelapse.filter.failed': 'Failed to load the thought filter: %1',
+  'timelapse.engine.unavailable': 'The timelapse engine failed to start.',
+  'timelapse.record.label': 'Record',
+  'timelapse.record.toggle': 'Record video during playback',
+  'timelapse.export.saveFailed': 'Could not save the file: %1',
+  'timelapse.export.saved': 'File saved: %1',
+  'timelapse.export.recordStartFailed': 'Could not start video recording',
+  'timelapse.export.recordFailed': 'Could not record the video',
+  'action.timelapse.play': 'Timelapse start/stop',
+  'action.timelapse.jumpStart': 'Jump to range start',
+  'action.timelapse.jumpEnd': 'Jump to range end',
+  'action.timelapse.recordToggle': 'Toggle video recording',
+  'action.timelapse.settings': 'Open timelapse settings',
+  'action.timelapse.fitNetwork': 'Fit network to canvas',
+  'action.timelapse.toggleHideInactive': 'Hide or show inactive thoughts',
+  'action.timelapse.toggleShowDiary': 'Show or hide diary entries',
+  // Window screenshot — global command `app.screenshot` (wave 26, task 9ad1ea8d).
+  'screenshot.copied': 'Screenshot copied to clipboard',
+  'screenshot.clipboardFailed': 'Could not copy the screenshot to clipboard',
+  'screenshot.captureFailed': 'Could not capture the window screenshot',
+  'screenshot.saveFailed': 'Could not save the file: %1',
+  'screenshot.saved': 'File saved: %1',
 
   // ------------------------------------------------------------------------
   // Литералы экранов, панелей и меню (задача 3c9f23dc)
@@ -4192,6 +4323,9 @@ export const en = {
   'metadata.copyIdBuferObmena': 'Copy ID to clipboard',
   'metadata.idSkopirovan': 'ID copied.',
   'metadata.edit': '(edited: %1)',
+  'metadata.dateEditHint': 'Double-click to edit the date',
+  'metadata.dateNotFuture': 'The date cannot be in the future.',
+  'metadata.dateEarlierThanCreated': 'The modification date cannot be earlier than the creation date.',
 
   // -- calendar ----------------------------------------------------------
   'calendar.pn': 'Mon',
@@ -5116,5 +5250,10 @@ export const enPlurals = {
   'plurals.reminderOccurrence': {
     one: '%1 occurrence',
     other: '%1 occurrences',
+  },
+  /** Timelapse link type filter indicator "n types of <total>" (wave 15). */
+  'plurals.timelapseLinkFilterCount': {
+    one: '%1 type of %2',
+    other: '%1 types of %2',
   },
 } satisfies PluralCatalog;

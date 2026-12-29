@@ -27,6 +27,7 @@ import type { Comment } from './comment.js';
 import type { Attachment } from './attachment.js';
 import type { ChronicleSavedFilter } from './chronicle.js';
 import type { ActivitySavedFilter } from './activity.js';
+import type { TimelapseSavedFilter } from './timelapse.js';
 import type { Thought, ThoughtUpdateInput } from './thought.js';
 import type {
   NetworkProperty,
@@ -221,6 +222,32 @@ export interface LinkUpdatedData {
 }
 export interface LinkDeletedData {
   id: string;
+}
+
+/**
+ * Штампы `created_at_ms`/`updated_at_ms` из ручных дат события обновления
+ * (волна 24б, ошибка a1b2ea26, требование 233d7c63).
+ *
+ * Сервер кладёт в `changes` события `thought.updated`/`link.updated` ISO-даты
+ * `created_at`/`updated_at`, но не их `_ms`-пару для `created_at`. Live-
+ * обработчики клиента (роутер, main-апплир, редактор) хранят DTO с `_ms`-
+ * полями и обязаны обновлять их вместе с ISO, иначе вкладка «Метаданные»
+ * покажет старую дату. Возвращаются только присутствующие валидные пары.
+ */
+export function dateChangeStamps(changes: {
+  created_at?: unknown;
+  updated_at?: unknown;
+}): { created_at_ms?: number; updated_at_ms?: number } {
+  const out: { created_at_ms?: number; updated_at_ms?: number } = {};
+  if (typeof changes.created_at === 'string') {
+    const ms = Date.parse(changes.created_at);
+    if (Number.isFinite(ms)) out.created_at_ms = ms;
+  }
+  if (typeof changes.updated_at === 'string') {
+    const ms = Date.parse(changes.updated_at);
+    if (Number.isFinite(ms)) out.updated_at_ms = ms;
+  }
+  return out;
 }
 
 // types
@@ -434,10 +461,10 @@ export interface ThoughtViewUpdatedData {
   last_viewed_at: string;
 }
 export interface SavedFilterCreatedData {
-  filter: SavedFilter | ChronicleSavedFilter | ActivitySavedFilter;
+  filter: SavedFilter | ChronicleSavedFilter | ActivitySavedFilter | TimelapseSavedFilter;
 }
 export interface SavedFilterUpdatedData {
-  filter: SavedFilter | ChronicleSavedFilter | ActivitySavedFilter;
+  filter: SavedFilter | ChronicleSavedFilter | ActivitySavedFilter | TimelapseSavedFilter;
 }
 export interface SavedFilterDeletedData {
   id: string;

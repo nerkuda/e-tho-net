@@ -18,6 +18,7 @@ import type {
   DialogLabels,
   EtnBridgeApi,
   IpcInvokePayload,
+  SaveBinaryFileRequest,
 } from '../main/ipc/contract.js';
 import { cleanIpcError } from './ipc-error.js';
 
@@ -89,6 +90,8 @@ function buildApi(): EtnBridgeApi {
       setPreference: (id, key, value) => invoke('networks.setPreference', id, key, value),
       deletePreference: (id, key) => invoke('networks.deletePreference', id, key),
       statistics: (id) => invoke('networks.statistics', id),
+      timelapseHistory: (id, layerId) => invoke('networks.timelapseHistory', id, layerId),
+      timelapseDiary: (id, layerId) => invoke('networks.timelapseDiary', id, layerId),
     },
     thoughts: {
       get: (networkId, id, atLayerId) => invoke('thoughts.get', networkId, id, atLayerId),
@@ -198,6 +201,13 @@ function buildApi(): EtnBridgeApi {
       update: (networkId, filterId, input) =>
         invoke('activityFilters.update', networkId, filterId, input),
       remove: (networkId, filterId) => invoke('activityFilters.remove', networkId, filterId),
+    },
+    timelapseFilters: {
+      list: (networkId) => invoke('timelapseFilters.list', networkId),
+      create: (networkId, input) => invoke('timelapseFilters.create', networkId, input),
+      update: (networkId, filterId, input) =>
+        invoke('timelapseFilters.update', networkId, filterId, input),
+      remove: (networkId, filterId) => invoke('timelapseFilters.remove', networkId, filterId),
     },
     pins: {
       list: (networkId) => invoke('pins.list', networkId),
@@ -332,10 +342,10 @@ function buildApi(): EtnBridgeApi {
       // Без его проброса main получал 5 аргументов, REST уходил без стороны,
       // и запись/удаление адресовали сторону по живым рёбрам/привязке —
       // у симметричного имени это чужая сторона (ошибка 45248206).
-      set: (networkId, ownerType, ownerId, key, value, side) =>
-        invoke('properties.set', networkId, ownerType, ownerId, key, value, side),
-      remove: (networkId, ownerType, ownerId, key, side) =>
-        invoke('properties.remove', networkId, ownerType, ownerId, key, side),
+      set: (networkId, ownerType, ownerId, key, value, side, editDate) =>
+        invoke('properties.set', networkId, ownerType, ownerId, key, value, side, editDate),
+      remove: (networkId, ownerType, ownerId, key, side, editDate) =>
+        invoke('properties.remove', networkId, ownerType, ownerId, key, side, editDate),
       // Полный набор пер-мысленного порядка внетиповых свойств (0.14.1,
       // контракт 27ed2b39): адресуется только мысль-владелец.
       reorder: (networkId, thoughtId, items) =>
@@ -362,8 +372,8 @@ function buildApi(): EtnBridgeApi {
       get: (networkId, id) => invoke('comments.get', networkId, id),
       update: (networkId, id, input, expectedVersion) =>
         invoke('comments.update', networkId, id, input, expectedVersion),
-      remove: (networkId, id, expectedVersion) =>
-        invoke('comments.remove', networkId, id, expectedVersion),
+      remove: (networkId, id, expectedVersion, editDate) =>
+        invoke('comments.remove', networkId, id, expectedVersion, editDate),
       addTarget: (networkId, id, ownerType, ownerId, expectedVersion) =>
         invoke('comments.addTarget', networkId, id, ownerType, ownerId, expectedVersion),
       removeTarget: (networkId, id, ownerType, ownerId, expectedVersion) =>
@@ -593,6 +603,13 @@ function buildApi(): EtnBridgeApi {
       // Язык системного окружения для первого запуска (задача e6374cd1).
       preferredLanguage: () => invoke('system.preferredLanguage'),
       readClipboard: () => invoke('system.readClipboard'),
+      // Экспорт таймлапса (задача de752e56): снимок страницы, запись
+      // изображения в буфер и сохранение файла через диалог ОС.
+      capturePage: () => invoke('system.capturePage'),
+      writeClipboardImage: (pngDataUrl: string) =>
+        invoke('system.writeClipboardImage', pngDataUrl),
+      saveBinaryFile: (request: SaveBinaryFileRequest) =>
+        invoke('system.saveBinaryFile', request),
       health: () => invoke('system.health'),
       version: () => invoke('system.version'),
       // Обновление сервера (задача ca26c59d): снимок кеша, проверка канала,

@@ -29,13 +29,13 @@ describe('сторож: side свойства-связи доходит до mai
     const src = read('preload', 'index.ts');
     assert.match(
       src,
-      /set: \(networkId, ownerType, ownerId, key, value, side\) =>\s*invoke\(\s*'properties\.set',\s*networkId,\s*ownerType,\s*ownerId,\s*key,\s*value,\s*side,?\s*\)/,
-      'properties.set должен пробрасывать side шестым аргументом',
+      /set: \(networkId, ownerType, ownerId, key, value, side, editDate\) =>\s*invoke\(\s*'properties\.set',\s*networkId,\s*ownerType,\s*ownerId,\s*key,\s*value,\s*side,\s*editDate,?\s*\)/,
+      'properties.set должен пробрасывать side шестым и editDate седьмым аргументом',
     );
     assert.match(
       src,
-      /remove: \(networkId, ownerType, ownerId, key, side\) =>\s*invoke\(\s*'properties\.remove',\s*networkId,\s*ownerType,\s*ownerId,\s*key,\s*side,?\s*\)/,
-      'properties.remove должен пробрасывать side пятым аргументом',
+      /remove: \(networkId, ownerType, ownerId, key, side, editDate\) =>\s*invoke\(\s*'properties\.remove',\s*networkId,\s*ownerType,\s*ownerId,\s*key,\s*side,\s*editDate,?\s*\)/,
+      'properties.remove должен пробрасывать side пятым и editDate шестым аргументом',
     );
   });
 
@@ -53,6 +53,11 @@ describe('сторож: side свойства-связи доходит до mai
         /side\?: 'source' \| 'target' \| null/,
         `контракт ${method} объявляет side`,
       );
+      assert.match(
+        chunk,
+        /editDate\?: string \| null/,
+        `контракт ${method} объявляет editDate`,
+      );
     }
   });
 });
@@ -66,8 +71,8 @@ describe('сторож: side свойства-связи доходит до mai
  */
 const SELF_SOURCE_SKELETON_HASH = '4cc439d1d95d7803';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
-  { name: 'preload передаёт side в invoke для set и remove', hash: '4fb37a2f9aa0e9aa' },
-  { name: 'контракт EtnApi объявляет side у set и remove', hash: 'c99c6147e71f5150' },
+  { name: 'preload передаёт side в invoke для set и remove', hash: '9e90c68c94379e67' },
+  { name: 'контракт EtnApi объявляет side у set и remove', hash: '080bc18e09f89c56' },
 ];
 /* self-source-anchors:end */
 selfSourceAnchorSuite(import.meta.url, 'guard-preload-property-side.test.ts', SELF_SOURCE_SKELETON_HASH, SELF_SOURCE_ANCHORS);

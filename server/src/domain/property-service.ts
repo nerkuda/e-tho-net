@@ -69,6 +69,8 @@ import {
   type TypeOwnerType,
 } from '@etn/shared';
 
+import { creationHistoryMoment, ownerHistoryMoment } from './history-date.js';
+
 // Формы usage-отчёта и счётчиков справочника переехали в общий модуль
 // `@etn/shared` (задача 120385ba): одна форма ответа на обе стороны.
 // Реэкспорт сохранён для существующих импортов из домена.
@@ -284,13 +286,16 @@ function touchOwner(
   const table = ownerType === 'thought' ? 'thoughts' : 'links';
   const nowMs = Date.now();
   const now = new Date(nowMs).toISOString();
+  const hist = ownerHistoryMoment(ndb, table, ownerId, { nowMs, now });
   materializeShadow(ndb, table, ownerId);
+  // Запись значения свойства — правка содержимого владельца: сдвигает
+  // `content_changed_at` (ADR b1a6fe13, задача db54196a).
   ndb
     .prepare(
-      `UPDATE ${table} SET updated_at = ?, updated_by = ?, updated_at_ms = ?
+      `UPDATE ${table} SET updated_at = ?, updated_by = ?, updated_at_ms = ?, content_changed_at = ?
        WHERE id = ? AND layer_id = ?`,
     )
-    .run(now, actorUserId, nowMs, ownerId, ndb.layerId);
+    .run(now, actorUserId, nowMs, hist.now, ownerId, ndb.layerId);
 }
 
 /** Display name of a type from its owner table (link types: «fwd / rev»). */
@@ -1222,13 +1227,30 @@ function insertLinkRow(
   const id = randomUUID();
   const nowMs = Date.now();
   const now = new Date(nowMs).toISOString();
+  const hist = creationHistoryMoment(ndb, { nowMs, now });
   ndb
     .prepare(
       `INSERT INTO links (id, layer_id, source_id, target_id, type_id, position, active, version,
-                          created_at, updated_at, created_by, updated_by, created_at_ms, updated_at_ms)
-       VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?, ?)`,
+                          created_at, updated_at, created_by, updated_by, created_at_ms, updated_at_ms,
+                          content_changed_at, actuality_changed_at)
+       VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(id, ndb.layerId, sourceId, targetId, linkTypeId, position, now, now, actorUserId, actorUserId, nowMs, nowMs);
+    .run(
+      id,
+      ndb.layerId,
+      sourceId,
+      targetId,
+      linkTypeId,
+      position,
+      hist.now,
+      now,
+      actorUserId,
+      actorUserId,
+      hist.nowMs,
+      nowMs,
+      hist.now,
+      hist.now,
+    );
   return { id, created: true, restored: false };
 }
 

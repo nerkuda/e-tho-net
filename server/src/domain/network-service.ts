@@ -153,10 +153,11 @@ export class NetworkServiceImpl implements NetworkService {
         .prepare(
           `INSERT INTO thoughts (id, title, title_norm, is_protected, is_root, active,
                                  version, created_at, created_by, updated_at, updated_by,
-                                 created_at_ms, updated_at_ms)
-           VALUES (?, 'HOME', 'home', 1, 1, 1, 1, ?, ?, ?, ?, ?, ?)`,
+                                 created_at_ms, updated_at_ms,
+                                 content_changed_at, actuality_changed_at)
+           VALUES (?, 'HOME', 'home', 1, 1, 1, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(homeId, now, ownerId, now, ownerId, nowMs, nowMs);
+        .run(homeId, now, ownerId, now, ownerId, nowMs, nowMs, now, now);
       ensureDefaultShelf(ndb, ownerId);
     });
 

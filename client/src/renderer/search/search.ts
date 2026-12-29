@@ -77,7 +77,8 @@ import { div, el, errText, renderHtml, span } from '../lib/dom.js';
 import { operationError } from '../lib/ui/messages.js';
 import { etn } from '../lib/etn.js';
 import { isInsideDialog } from '../lib/dialog.js';
-import { binding, defineKeyContext, onKeydownActivity, pushKeyContext } from '../lib/keymap.js';
+import { binding, defineKeyContext, pushKeyContext } from '../lib/keymap.js';
+import { writeFreeInput } from '../lib/free-input.js';
 import { isInsidePopover } from '../lib/ui/popover.js';
 import { onPanelEnter, onPanelLevelChange } from '../lib/ui/panel-nav.js';
 import { isInsideSuggestDropdown } from '../lib/suggest-dropdown.js';
@@ -262,51 +263,6 @@ export function attachSearchClear(input: HTMLInputElement): HTMLElement {
   return field;
 }
 
-/** Снятие одноразовой защиты от эха свободного ввода (`null` — не взведена). */
-let freeInputEcho: (() => void) | null = null;
-
-/** Снимает защиту от эха; повторный вызов — no-op. */
-function clearFreeInputEcho(): void {
-  const release = freeInputEcho;
-  if (release === null) return;
-  freeInputEcho = null;
-  release();
-}
-
-/**
- * Одноразовая защита от эха при свободном вводе (задача 06c04fd7, требование
- * b2ac6837). Диспетчер гасит нативное событие `keydown` (`preventDefault`), но
- * стенд `ui-probe` вслед за `keyDown` шлёт отдельный `char`, и тот вставляет
- * ВТОРОЙ символ в уже сфокусированное поле. Защита гасит ровно такую вставку:
- * `beforeinput` с тем же символом при неизменном значении поля. Настоящее
- * следующее нажатие приходит с `keydown` — диспетчер уведомляет о нём
- * (`onKeydownActivity`) и снимает защиту ДО вставки, поэтому второй такой же
- * символ, набранный человеком, не теряется. Локальных `keydown`/`keyup` здесь
- * нет — единственная точка перехвата клавиатуры остаётся в диспетчере
- * (ADR b420b08c, сторож `guard-keymap-single-point`).
- */
-function armFreeInputEcho(input: HTMLInputElement, text: string): void {
-  clearFreeInputEcho();
-  const onBeforeInput = (event: Event): void => {
-    const inputEvent = event as InputEvent;
-    // Эхо — только вставка того же символа в неизменённое поле; вставка из
-    // буфера и замена выделения проходят штатно.
-    if (inputEvent.inputType === 'insertText' && inputEvent.data === text && input.value === text) {
-      inputEvent.preventDefault();
-    }
-    clearFreeInputEcho();
-  };
-  const onBlur = (): void => clearFreeInputEcho();
-  const releaseKeydown = onKeydownActivity(() => clearFreeInputEcho());
-  input.addEventListener('beforeinput', onBeforeInput, { capture: true, once: true });
-  input.addEventListener('blur', onBlur);
-  freeInputEcho = () => {
-    input.removeEventListener('beforeinput', onBeforeInput, { capture: true });
-    input.removeEventListener('blur', onBlur);
-    releaseKeydown();
-  };
-}
-
 /**
  * Свободный ввод на карте (задача 06c04fd7, требование b2ac6837, ADR
  * eb39f13f): печатное нажатие вне полей ввода и открытых слоёв открывает
@@ -334,21 +290,6 @@ export function typeIntoSearch(text: string): boolean {
   host.classList.remove('hidden');
   input.focus();
   return true;
-}
-
-/**
- * Запись свободного ввода в поле: одноразовая защита от эха, значение, каретка
- * в конец и событие `input` — существующий путь поиска (debounce, подсказка,
- * панель). Отделено от {@link typeIntoSearch}, чтобы «ровно один символ» можно
- * было проверить на поле без монтажа всей панели (тест `free-input-search`).
- */
-function writeFreeInput(input: HTMLInputElement, text: string): void {
-  armFreeInputEcho(input, text);
-  input.value = text;
-  if (typeof input.setSelectionRange === 'function') {
-    input.setSelectionRange(text.length, text.length);
-  }
-  input.dispatchEvent(new Event('input'));
 }
 
 /**

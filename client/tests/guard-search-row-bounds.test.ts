@@ -606,8 +606,8 @@ describe('сторожа раскладки строки поиска карты
     const app = read('app.ts');
     assert.match(
       app,
-      /binding\('panel\.jump\.search', \(\) => jumpToPanel\('workspace\.search', 'tabFirst'\)\)/,
-      'прыжок Ctrl+Shift+F входит с начала обхода — фокус в поле, а не в запомненную воронку',
+      /binding\('panel\.jump\.search', \(\) => \{[\s\S]*?store\.state\.activeView === 'timelapse'[\s\S]*?resetPanelLevel\(\);[\s\S]*?return focusTimelapseSearch\(\);[\s\S]*?return jumpToPanel\('workspace\.search', 'tabFirst'\);/,
+      'прыжок Ctrl+Shift+F ветвится по виду: на таймлапсе — фокус строки поиска, на карте — вход с начала обхода (фокус в поле, а не в запомненную воронку; волна 22)',
     );
     const mountAt = ws.indexOf('onWorkspaceTeardown(mountCanvas(canvasHost));');
     const rowAt = ws.indexOf('canvasHost.prepend(searchRow);');
@@ -1638,7 +1638,7 @@ const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'поле — у левого края холста: ширина max(50ch, 30%), строка переносит воронку', hash: 'cb62d2354d7aeab4' },
   { name: 'панель результатов — по ширине холста (left/right 0), прежнего right: 10% нет', hash: 'e20c8f3b92c6bdd7' },
   { name: 'positionPanel ставит только top; isSearchPanelVisible экспортирован', hash: 'b2e109483fc5141b' },
-  { name: 'строка и панель монтируются детьми холста после mountCanvas', hash: 'e49d90542c65e9a8' },
+  { name: 'строка и панель монтируются детьми холста после mountCanvas', hash: '26be7f244c92e32d' },
   { name: 'воронка — фасад iconButton, в полосе отборов её нет; закрывающий клик — pointerup', hash: '842c80f7598aebe7' },
   { name: 'клавиатура холста не перехватывает mousedown/focusin/вход F6 в оснастке поиска', hash: '1d4a25397951794d' },
   { name: 'мутации правила панели: чистый контроль, right: 10% и каскадный дубль', hash: '3471a6809444c4cc' },

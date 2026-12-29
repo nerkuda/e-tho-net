@@ -1,0 +1,189 @@
+{
+  "name": "17938f0d-timelapse-hide-inactive",
+  "description": "Волна 13 (решение 20 ТП, задача 17938f0d): флажок «Скрывать неактуальные мысли» в диалоге настроек таймлапса. Сид ui-probe.17938f0d-timelapse-seed.mjs создаёт историю сети (Alpha, Beta, Closed — закрыта 2026-12-03, HOME-дневник 2026-08-15), поэтому на «сегодня» есть неактуальная мысль Closed с входящей связью HOME → Closed. Сценарий проверяет: на «сегодня» при выключенном флажке видны все мысли и связи (frameThoughts/frameLinks > 0), флажок в настройках есть и выключен; после включения и «Применить» data-timelapse-hide-inactive=true, число мыслей и связей кадра уменьшается (неактуальные скрыты), состояние сохраняется в timelapse_state.hideInactive; повторное открытие показывает флажок установленным; после выключения и «Применить» числа кадра возвращаются к исходным. Устойчивые обращения по классам и data-* (без номеров строк диалога). Только программные ассерты, без скриншотов. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.17938f0d-timelapse-hide-inactive.scenario.json --out .tmp/17938f0d/gui-hide-inactive.",
+  "timeout": 240000,
+  "stand": {
+    "stubMain": true,
+    "scenarioSeed": "ui-probe.17938f0d-timelapse-seed.mjs"
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.view-switch') !== null"
+    },
+    {
+      "name": "switch-to-timelapse",
+      "key": "6",
+      "modifiers": [
+        "alt",
+        "shift"
+      ]
+    },
+    {
+      "name": "timelapse-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.timelapse-view[data-timelapse-history-state=\"ready\"]') !== null"
+    },
+    {
+      "name": "engine-initial-frame",
+      "timeout": 30000,
+      "waitFor": "(() => { const c = document.querySelector('.timelapse-canvas'); return c !== null && c.dataset.timelapseEngine === 'force-graph' && Number(c.dataset.timelapseOpenMs || '0') > 0; })()"
+    },
+    {
+      "name": "jump-to-today",
+      "click": ".timestrip-jump-end"
+    },
+    {
+      "name": "today-ready",
+      "timeout": 30000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); return view !== null && view.dataset.timelapsePosition === view.dataset.timelapseRangeEnd && view.dataset.timelapseLiveEnd === 'true' && view.dataset.timelapseHideInactive === 'false' && Number(view.dataset.timelapseFrameThoughts || '0') > 0; })()"
+    },
+    {
+      "name": "before-numbers",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const before = { thoughts: Number(view.dataset.timelapseFrameThoughts || '0'), links: Number(view.dataset.timelapseFrameLinks || '0'), highlighted: Number(view.dataset.timelapseFrameHighlighted || '0'), hideInactive: view.dataset.timelapseHideInactive, liveEnd: view.dataset.timelapseLiveEnd, positionMs: Number(view.dataset.timelapsePosition || '0'), rangeEnd: Number(view.dataset.timelapseRangeEnd || '0') }; window.__tlHideInactive = { before }; return before; })()"
+    },
+    {
+      "name": "before-ok",
+      "probe": "(() => { const b = window.__tlHideInactive?.before; const view = document.querySelector('.timelapse-view'); return b !== undefined && b.thoughts > 0 && b.links > 0 && b.hideInactive === 'false' && b.liveEnd === 'true' && view.dataset.timelapsePosition === view.dataset.timelapseRangeEnd && view.dataset.timelapseAtToday === 'true'; })()",
+      "expect": true
+    },
+    {
+      "name": "open-settings",
+      "click": ".timelapse-toolbar .ui-btn--icon"
+    },
+    {
+      "name": "settings-ready",
+      "timeout": 30000,
+      "waitFor": "(() => { const s = document.querySelector('.timelapse-settings .timelapse-settings-speed-input'); return s !== null && s.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "settings-structure",
+      "probe": "(() => { const root = document.querySelector('.timelapse-settings'); if (root === null) return { reason: 'no-settings' }; const box = root.querySelector('.timelapse-settings-hide-inactive input[type=checkbox]'); const speed = root.querySelector('.timelapse-settings-speed-input'); const period = root.querySelector('.timelapse-settings-period-bounds'); const linkFilter = root.querySelector('.timelapse-settings-link-filter'); const trios = [...root.querySelectorAll('.ui-segmented')].filter((seg) => seg.querySelectorAll('.ui-btn').length === 3); return { hidePresent: box !== null, hideUnchecked: box?.checked === false, speedPresent: speed !== null, periodPresent: period !== null, linkFilterPresent: linkFilter !== null, segmentedTrios: trios.length }; })()",
+      "expect": {
+        "hidePresent": true,
+        "hideUnchecked": true,
+        "speedPresent": true,
+        "periodPresent": true,
+        "linkFilterPresent": true,
+        "segmentedTrios": 2
+      }
+    },
+    {
+      "name": "toggle-hide-inactive-on",
+      "click": ".timelapse-settings-hide-inactive"
+    },
+    {
+      "name": "hide-inactive-checked",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.timelapse-settings-hide-inactive input[type=checkbox]')?.checked === true"
+    },
+    {
+      "name": "settings-apply",
+      "probe": "(() => { const d = [...document.querySelectorAll('.dialog-backdrop')].pop(); const b = d?.querySelector('.dialog-footer .ui-btn--primary'); if (b === null || b === undefined) return 'no-apply'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "after-ready",
+      "timeout": 30000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const b = window.__tlHideInactive?.before; if (view === null || b === undefined) return false; const thoughts = Number(view.dataset.timelapseFrameThoughts || '0'); const links = Number(view.dataset.timelapseFrameLinks || '0'); return document.querySelector('.timelapse-settings') === null && view.dataset.timelapseHideInactive === 'true' && view.dataset.timelapsePosition === view.dataset.timelapseRangeEnd && thoughts > 0 && thoughts < b.thoughts && links < b.links; })()"
+    },
+    {
+      "name": "after-numbers",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const b = window.__tlHideInactive?.before ?? { thoughts: 0, links: 0, highlighted: 0 }; const after = { thoughts: Number(view.dataset.timelapseFrameThoughts || '0'), links: Number(view.dataset.timelapseFrameLinks || '0'), highlighted: Number(view.dataset.timelapseFrameHighlighted || '0'), hideInactive: view.dataset.timelapseHideInactive }; window.__tlHideInactive.after = after; return { before: b, after, deltaThoughts: b.thoughts - after.thoughts, deltaLinks: b.links - after.links }; })()"
+    },
+    {
+      "name": "after-ok",
+      "probe": "(() => { const b = window.__tlHideInactive?.before; const a = window.__tlHideInactive?.after; return b !== undefined && a !== undefined && a.hideInactive === 'true' && a.thoughts > 0 && a.thoughts < b.thoughts && a.links < b.links; })()",
+      "expect": true
+    },
+    {
+      "name": "saved-state-ready",
+      "timeout": 15000,
+      "waitFor": "(async () => { const raw = await window.etn.ui.getState('{{networkId}}', 'timelapse_state'); const s = typeof raw === 'string' ? JSON.parse(raw) : raw; return s !== null && s !== undefined && s.hideInactive === true; })()"
+    },
+    {
+      "name": "saved-state",
+      "probe": "(async () => { const raw = await window.etn.ui.getState('{{networkId}}', 'timelapse_state'); const s = typeof raw === 'string' ? JSON.parse(raw) : raw; return { hasField: s !== null && s !== undefined && Object.prototype.hasOwnProperty.call(s, 'hideInactive'), hideInactive: s?.hideInactive ?? null }; })()",
+      "expect": {
+        "hasField": true,
+        "hideInactive": true
+      }
+    },
+    {
+      "name": "open-settings-again",
+      "click": ".timelapse-toolbar .ui-btn--icon"
+    },
+    {
+      "name": "settings-ready-again",
+      "timeout": 30000,
+      "waitFor": "(() => { const s = document.querySelector('.timelapse-settings .timelapse-settings-speed-input'); return s !== null && s.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "settings-checked-from-state",
+      "probe": "document.querySelector('.timelapse-settings-hide-inactive input[type=checkbox]')?.checked === true",
+      "expect": true
+    },
+    {
+      "name": "toggle-hide-inactive-off",
+      "click": ".timelapse-settings-hide-inactive"
+    },
+    {
+      "name": "hide-inactive-unchecked",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.timelapse-settings-hide-inactive input[type=checkbox]')?.checked === false"
+    },
+    {
+      "name": "settings-apply-off",
+      "probe": "(() => { const d = [...document.querySelectorAll('.dialog-backdrop')].pop(); const b = d?.querySelector('.dialog-footer .ui-btn--primary'); if (b === null || b === undefined) return 'no-apply'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "restored-ready",
+      "timeout": 30000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const b = window.__tlHideInactive?.before; if (view === null || b === undefined) return false; return document.querySelector('.timelapse-settings') === null && view.dataset.timelapseHideInactive === 'false' && Number(view.dataset.timelapseFrameThoughts || '0') === b.thoughts && Number(view.dataset.timelapseFrameLinks || '0') === b.links; })()"
+    },
+    {
+      "name": "restored-numbers",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const b = window.__tlHideInactive?.before ?? { thoughts: 0, links: 0 }; const restored = { thoughts: Number(view.dataset.timelapseFrameThoughts || '0'), links: Number(view.dataset.timelapseFrameLinks || '0'), hideInactive: view.dataset.timelapseHideInactive }; window.__tlHideInactive.restored = restored; return { before: b, restored, restoredEqualsBefore: restored.thoughts === b.thoughts && restored.links === b.links }; })()"
+    },
+    {
+      "name": "restored-ok",
+      "probe": "(() => { const b = window.__tlHideInactive?.before; const r = window.__tlHideInactive?.restored; return b !== undefined && r !== undefined && r.hideInactive === 'false' && r.thoughts === b.thoughts && r.links === b.links; })()",
+      "expect": true
+    }
+  ]
+}

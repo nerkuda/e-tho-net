@@ -215,6 +215,13 @@ export interface WireSuggestOptions {
    * элемент 21955e84). Одиночный режим — без чекбоксов, список закрывается.
    */
   multiSelect?: boolean;
+  /**
+   * Значение строки, которую нужно подсветить при открытии/перерисовке списка,
+   * если курсора у списка ещё нет (`null` — нет выделения). Строка поиска
+   * таймлапса (волна 22, ошибка 9270fbc6) после выбора и возврата к строке
+   * так подсвечивает последнее выбранное — аналог `refreshOnActivation` карты.
+   */
+  selectedValue?: () => string | null;
   /** Выбрана строка (клик или Enter). В одиночном режиме список уже закрыт. */
   onPick(entry: SuggestEntry): void;
 }
@@ -683,6 +690,17 @@ export function wireSuggest(input: HTMLInputElement, opts: WireSuggestOptions): 
       const kept = rowEntries.findIndex((entry) => entry.value === pendingCursorValue);
       if (kept >= 0) cursor = kept;
       pendingCursorValue = null;
+    }
+    // Волна 22: без курсора — подсветка последнего выбранного значения
+    // (только если строка есть в новом списке и выбираема).
+    if (cursor === null && opts.selectedValue !== undefined) {
+      const preferred = opts.selectedValue();
+      if (preferred !== null) {
+        const kept = rowEntries.findIndex(
+          (entry) => entry.value === preferred && entry.disabled !== true,
+        );
+        if (kept >= 0) cursor = kept;
+      }
     }
     paint();
   }

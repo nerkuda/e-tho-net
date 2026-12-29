@@ -26,7 +26,7 @@
  * response via the internal `requestEnvelope` — never from a field shared
  * between concurrent calls.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import {
   EtnError,
@@ -70,6 +70,8 @@ import {
   type SystemUpdateProgress,
   type SystemUpdateStatus,
   type ThoughtTypeViewsResult,
+  type TimelapseDiaryLabel,
+  type TimelapseHistory,
   type TypeOwnerType,
   type UpdateJob,
   type ClientVersionErrorDetails,
@@ -106,6 +108,41 @@ const RESPONSE_TIMEOUT_MS = 30_000;
  * прогресс (`GET /system/update/progress`), а не как отказ.
  */
 export const UPDATE_APPLY_TIMEOUT_MS = 11 * 60 * 1000;
+
+/**
+ * Предел числа снимков истории таймлапса в условном кэше ETag/304 (0.18.1,
+ * задача 17938f0d): удержание прошлых открытий вида ограничено, чтобы кэш
+ * не рос вместе с числом слоёв и сетей.
+ */
+const TIMELAPSE_HISTORY_CACHE_LIMIT = 4;
+
+/** Запись условного кэша снимка истории таймлапса: ETag ответа и сам снимок. */
+interface TimelapseHistoryCacheEntry {
+  etag: string;
+  snapshot: TimelapseHistory;
+}
+
+/**
+ * Предел числа наборов дневниковых подписей таймлапса в условном кэше
+ * ETag/304 (0.18.1, волна 19, задача bf964f1d) — тот же принцип, что у снимка
+ * истории: кэш не растёт вместе с числом слоёв и сетей.
+ */
+const TIMELAPSE_DIARY_CACHE_LIMIT = 4;
+
+/** Запись условного кэша подписей: ETag ответа и список подписей. */
+interface TimelapseDiaryCacheEntry {
+  etag: string;
+  labels: TimelapseDiaryLabel[];
+}
+
+/**
+ * Отпечаток API-ключа для ключа условного кэша: сам ключ не живёт в памяти
+ * клиента (он резолвится лениво и не хранится в долгоживущем поле), а смена
+ * ключа должна отделять записи кэша друг от друга.
+ */
+function apiKeyFingerprint(apiKey: string): string {
+  return createHash('sha256').update(apiKey).digest('hex');
+}
 
 /**
  * Network id embedded in an API path (`/networks/<uuid>/...`). Link-down
@@ -281,6 +318,12 @@ export interface RequestOptions {
   clientRequestId?: string;
   /** Entity version; sent as `If-Match` for optimistic concurrency (§1). */
   expectedVersion?: number;
+  /**
+   * Условный GET: `If-None-Match`. Сервер отвечает 304 без тела, если ETag
+   * не изменился (контракт 31f2bcdc). Ответ 304 не ошибка — вызывающий читает
+   * `ResponseEnvelope.notModified` и использует уже загруженные данные.
+   */
+  ifNoneMatch?: string;
   /** Optional abort signal; combined with the internal response timeout. */
   signal?: AbortSignal;
   /**
@@ -316,6 +359,10 @@ type QueryRecord = Record<string, QueryValue | QueryValue[]>;
 interface ResponseEnvelope<T> {
   data: T;
   meta: ApiSuccess<unknown>['meta'] | undefined;
+  /** ETag ответа (`ETag`), если сервер его прислал; иначе `undefined`. */
+  etag?: string | null;
+  /** `true` — ответ 304 на условный GET (`If-None-Match`), тела нет. */
+  notModified?: boolean;
 }
 
 /**
@@ -398,6 +445,24 @@ export class RestClient {
    * issued after it (тот же класс, что и GET, ошибка da7bbb53).
    */
   private readonly inflightIdempotentPosts = new Map<string, InflightRead>();
+
+  /**
+   * Условный кэш снимков истории таймлапса (0.18.1, задача 17938f0d): ключ —
+   * (отпечаток API-ключа, сеть, слой), значение — ETag ответа и снимок.
+   * Повторное открытие вида шлёт `If-None-Match`; совпавший ETag даёт 304 без
+   * тела, и клиент отдаёт уже загруженный снимок вместо повторной передачи
+   * тяжёлой выдачи (контракт 31f2bcdc). Записи ограничены по числу; сервер
+   * сам включает слой и поколение данных в ETag, поэтому устаревший тег даёт
+   * 200 с новым снимком, а не ложный 304.
+   */
+  private readonly timelapseHistoryCache = new Map<string, TimelapseHistoryCacheEntry>();
+
+  /**
+   * Условный кэш дневниковых подписей таймлапса (0.18.1, волна 19, задача
+   * bf964f1d): ETag ответа `GET /networks/{id}/timelapse-diary` и список
+   * подписей. Ключ — отпечаток API-ключа, сеть и слой (как у истории).
+   */
+  private readonly timelapseDiaryCache = new Map<string, TimelapseDiaryCacheEntry>();
 
   /**
    * Сервер не знает полей `count`/`cursor` запроса выборки (старше этапа 4,
@@ -717,6 +782,9 @@ export class RestClient {
       if (ro.expectedVersion !== undefined) {
         headers['If-Match'] = String(ro.expectedVersion);
       }
+      if (ro.ifNoneMatch !== undefined) {
+        headers['If-None-Match'] = ro.ifNoneMatch;
+      }
 
       // Compose the abort signal: internal response timeout, merged with any
       // caller-supplied signal. AbortController that triggers on whichever fires.
@@ -901,6 +969,9 @@ export class RestClient {
   ): Promise<ResponseEnvelope<T>> {
     const text = bodyText ?? (await readResponseBody(() => res.text(), callerSignal));
     const empty = text.length === 0;
+    // Заголовки есть у настоящего Response; минимальные макеты в тестах могут
+    // их не нести — отсутствие ETag тогда просто `null`.
+    const etag = res.headers?.get('etag') ?? null;
     let payload: unknown = undefined;
     if (!empty) {
       try {
@@ -913,7 +984,14 @@ export class RestClient {
 
     if (res.status === 204) {
       // 204 No Content (e.g. DELETE) — no body to return.
-      return { data: undefined as T, meta: undefined };
+      return { data: undefined as T, meta: undefined, etag };
+    }
+
+    if (res.status === 304) {
+      // 304 Not Modified (условный GET по `If-None-Match`): тела нет, это не
+      // ошибка. Вызывающий сам решает, какими уже загруженными данными
+      // ответить (см. `timelapseHistory`).
+      return { data: undefined as T, meta: undefined, etag, notModified: true };
     }
 
     if (!res.ok) {
@@ -939,18 +1017,18 @@ export class RestClient {
 
     if (empty) {
       // 2xx без тела — данные отсутствуют (декремент счётчика, DELETE 200…).
-      return { data: undefined as T, meta: undefined };
+      return { data: undefined as T, meta: undefined, etag };
     }
 
     // Success envelope: either `{ data, meta }` (single) or `{ data: [...], meta }`
     // (list). Both expose `data`; `meta` stays bound to this response.
     const env = payload as ApiSuccess<T> | ApiList<unknown> | undefined;
     if (env && typeof env === 'object' && 'data' in env) {
-      return { data: (env as ApiSuccess<T>).data, meta: (env as ApiSuccess<T>).meta };
+      return { data: (env as ApiSuccess<T>).data, meta: (env as ApiSuccess<T>).meta, etag };
     }
 
     // Unexpected success shape (e.g. plain primitive) — return as-is.
-    return { data: payload as T, meta: undefined };
+    return { data: payload as T, meta: undefined, etag };
   }
 
   /**
@@ -1489,6 +1567,141 @@ export class RestClient {
    */
   public async networkStatistics(id: string): Promise<import('@etn/shared').NetworkStats> {
     return this.request('GET', `/networks/${encodeURIComponent(id)}/statistics`);
+  }
+
+  /**
+   * `GET /networks/{id}/timelapse-history` — снимок метаданных истории
+   * таймлапса (0.18.1, задача 3ebe4827; контракт 31f2bcdc, ADR b1a6fe13).
+   * Ответ — компактные кортежи мыслей, связей и дневниковых записей; сжатие
+   * gzip/br `fetch` декодирует прозрачно.
+   *
+   * ETag/304 (0.18.1, задача 17938f0d). Снимок запоминается вместе с ETag
+   * ответа в ключе (отпечаток API-ключа, сеть, слой). Повторное открытие вида
+   * шлёт `If-None-Match`; совпавший ETag даёт 304 без тела — возвращается уже
+   * загруженный снимок (11 МБ по сети не передаются повторно). 304 без записи
+   * кэша (запись вытеснена) повторяет запрос без условия. Смена слоя, ключа
+   * или поколения данных меняет ETag на сервере — приходит 200 с новым
+   * снимком, ложный 304 исключён. `layerId` — слой сессии, в котором открыт
+   * вид (ключ кэша; сам запрос слой берёт из сессии API-ключа на сервере).
+   */
+  public async timelapseHistory(id: string, layerId?: string): Promise<TimelapseHistory> {
+    const apiKey = await this.getApiKey();
+    const cacheKey = `${apiKeyFingerprint(apiKey)}\n${id}\n${layerId ?? ''}`;
+    const cached = this.timelapseHistoryCache.get(cacheKey);
+    const path = `/networks/${encodeURIComponent(id)}/timelapse-history`;
+    // requestOptions передаётся всегда: in-flight GET-дедуп ключуется только
+    // URL, а записи кэша различаются слоем и ключом — склеивать такие чтения
+    // нельзя (иначе снимок одного слоя попал бы под ключ другого).
+    const envelope = await this.requestEnvelope<TimelapseHistory>(
+      'GET',
+      path,
+      { requestOptions: cached === undefined ? {} : { ifNoneMatch: cached.etag } },
+    );
+    if (envelope.notModified === true) {
+      if (cached !== undefined) {
+        const etag = envelope.etag ?? cached.etag;
+        if (etag !== cached.etag) {
+          this.timelapseHistoryCache.set(cacheKey, { etag, snapshot: cached.snapshot });
+        }
+        return cached.snapshot;
+      }
+      // 304 без снимка в кэше (запись вытеснена между запросами) — условный
+      // запрос без тела бесполезен: получаем снимок обычным запросом.
+      const unconditional = await this.requestEnvelope<TimelapseHistory>(
+        'GET',
+        path,
+        { requestOptions: {} },
+      );
+      this.rememberTimelapseHistory(cacheKey, unconditional);
+      return unconditional.data;
+    }
+    this.rememberTimelapseHistory(cacheKey, envelope);
+    return envelope.data;
+  }
+
+  /** Запомнить снимок истории таймлапса и его ETag (только с ETag). */
+  private rememberTimelapseHistory(
+    cacheKey: string,
+    envelope: ResponseEnvelope<TimelapseHistory>,
+  ): void {
+    const etag = envelope.etag ?? null;
+    if (envelope.data === undefined || etag === null) {
+      this.timelapseHistoryCache.delete(cacheKey);
+      return;
+    }
+    this.timelapseHistoryCache.delete(cacheKey);
+    while (this.timelapseHistoryCache.size >= TIMELAPSE_HISTORY_CACHE_LIMIT) {
+      const oldest = this.timelapseHistoryCache.keys().next().value;
+      if (oldest === undefined) break;
+      this.timelapseHistoryCache.delete(oldest);
+    }
+    this.timelapseHistoryCache.set(cacheKey, { etag, snapshot: envelope.data });
+  }
+
+  /**
+   * `GET /networks/{id}/timelapse-diary` — подписи дневниковых записей
+   * таймлапса (0.18.1, волна 19, задача bf964f1d; требование b7227b2b,
+   * контракт `rest:timelapse-diary.get`). Ответ — массив `TimelapseDiaryLabel`
+   * (`id`, `displayTitle`, `title`, `valid_from`, `valid_to`, `use_time`).
+   *
+   * ETag/304 — тот же принцип, что у `timelapseHistory`: набор подписей
+   * запоминается вместе с ETag в ключе (отпечаток API-ключа, сеть, слой);
+   * повторное открытие вида при включённой опции шлёт `If-None-Match`, 304 без
+   * тела возвращает уже загруженный набор; 304 без записи кэша повторяет
+   * запрос без условия. Смена слоя, ключа или поколение данных сети меняют
+   * ETag на сервере — ложный 304 исключён. `layerId` — слой сессии, в котором
+   * открыт вид (ключ кэша; сам запрос слой берёт из сессии API-ключа).
+   */
+  public async timelapseDiary(id: string, layerId?: string): Promise<TimelapseDiaryLabel[]> {
+    const apiKey = await this.getApiKey();
+    const cacheKey = `${apiKeyFingerprint(apiKey)}\n${id}\n${layerId ?? ''}`;
+    const cached = this.timelapseDiaryCache.get(cacheKey);
+    const path = `/networks/${encodeURIComponent(id)}/timelapse-diary`;
+    // requestOptions передаётся всегда: in-flight GET-дедуп ключуется только
+    // URL, а записи кэша различаются слоем и ключом (как у истории).
+    const envelope = await this.requestEnvelope<TimelapseDiaryLabel[]>(
+      'GET',
+      path,
+      { requestOptions: cached === undefined ? {} : { ifNoneMatch: cached.etag } },
+    );
+    if (envelope.notModified === true) {
+      if (cached !== undefined) {
+        const etag = envelope.etag ?? cached.etag;
+        if (etag !== cached.etag) {
+          this.timelapseDiaryCache.set(cacheKey, { etag, labels: cached.labels });
+        }
+        return cached.labels;
+      }
+      // 304 без набора в кэше (запись вытеснена) — получаем набор обычным запросом.
+      const unconditional = await this.requestEnvelope<TimelapseDiaryLabel[]>(
+        'GET',
+        path,
+        { requestOptions: {} },
+      );
+      this.rememberTimelapseDiary(cacheKey, unconditional);
+      return unconditional.data;
+    }
+    this.rememberTimelapseDiary(cacheKey, envelope);
+    return envelope.data;
+  }
+
+  /** Запомнить набор дневниковых подписей и его ETag (только с ETag). */
+  private rememberTimelapseDiary(
+    cacheKey: string,
+    envelope: ResponseEnvelope<TimelapseDiaryLabel[]>,
+  ): void {
+    const etag = envelope.etag ?? null;
+    if (envelope.data === undefined || etag === null) {
+      this.timelapseDiaryCache.delete(cacheKey);
+      return;
+    }
+    this.timelapseDiaryCache.delete(cacheKey);
+    while (this.timelapseDiaryCache.size >= TIMELAPSE_DIARY_CACHE_LIMIT) {
+      const oldest = this.timelapseDiaryCache.keys().next().value;
+      if (oldest === undefined) break;
+      this.timelapseDiaryCache.delete(oldest);
+    }
+    this.timelapseDiaryCache.set(cacheKey, { etag, labels: envelope.data });
   }
 
   // -------------------------------------------------------------------------
@@ -2393,11 +2606,19 @@ export class RestClient {
     value: import('@etn/shared').PropertyValueValue,
     side?: 'source' | 'target' | null,
     opts?: RequestOptions,
+    editDate?: string | null,
   ): Promise<import('@etn/shared').PropertyValue> {
     return this.request(
       'PUT',
       `/networks/${encodeURIComponent(networkId)}/thoughts/${encodeURIComponent(thoughtId)}/properties/${encodeURIComponent(key)}`,
-      { body: side == null ? { value } : { value, side }, requestOptions: opts },
+      {
+        body: {
+          value,
+          ...(side == null ? {} : { side }),
+          ...(editDate == null || editDate === '' ? {} : { edit_date: editDate }),
+        },
+        requestOptions: opts,
+      },
     );
   }
 
@@ -2408,11 +2629,18 @@ export class RestClient {
     key: string,
     side?: 'source' | 'target' | null,
     opts?: RequestOptions,
+    editDate?: string | null,
   ): Promise<void> {
     await this.request(
       'DELETE',
       `/networks/${encodeURIComponent(networkId)}/thoughts/${encodeURIComponent(thoughtId)}/properties/${encodeURIComponent(key)}`,
-      { query: side == null ? undefined : { side }, requestOptions: opts },
+      {
+        query: {
+          ...(side == null ? {} : { side }),
+          ...(editDate == null || editDate === '' ? {} : { edit_date: editDate }),
+        },
+        requestOptions: opts,
+      },
     );
   }
 
@@ -2453,11 +2681,19 @@ export class RestClient {
     value: import('@etn/shared').PropertyValueValue,
     side?: 'source' | 'target' | null,
     opts?: RequestOptions,
+    editDate?: string | null,
   ): Promise<import('@etn/shared').PropertyValue> {
     return this.request(
       'PUT',
       `/networks/${encodeURIComponent(networkId)}/links/${encodeURIComponent(linkId)}/properties/${encodeURIComponent(key)}`,
-      { body: side == null ? { value } : { value, side }, requestOptions: opts },
+      {
+        body: {
+          value,
+          ...(side == null ? {} : { side }),
+          ...(editDate == null || editDate === '' ? {} : { edit_date: editDate }),
+        },
+        requestOptions: opts,
+      },
     );
   }
 
@@ -2468,11 +2704,18 @@ export class RestClient {
     key: string,
     side?: 'source' | 'target' | null,
     opts?: RequestOptions,
+    editDate?: string | null,
   ): Promise<void> {
     await this.request(
       'DELETE',
       `/networks/${encodeURIComponent(networkId)}/links/${encodeURIComponent(linkId)}/properties/${encodeURIComponent(key)}`,
-      { query: side == null ? undefined : { side }, requestOptions: opts },
+      {
+        query: {
+          ...(side == null ? {} : { side }),
+          ...(editDate == null || editDate === '' ? {} : { edit_date: editDate }),
+        },
+        requestOptions: opts,
+      },
     );
   }
 
@@ -2553,12 +2796,16 @@ export class RestClient {
     networkId: string,
     id: string,
     expectedVersion: number,
+    editDate?: string | null,
     opts?: RequestOptions,
   ): Promise<void> {
     await this.request(
       'DELETE',
       `/networks/${encodeURIComponent(networkId)}/comments/${encodeURIComponent(id)}`,
-      { requestOptions: { ...opts, expectedVersion } },
+      {
+        query: editDate == null || editDate === '' ? undefined : { edit_date: editDate },
+        requestOptions: { ...opts, expectedVersion },
+      },
     );
   }
 
@@ -3926,6 +4173,61 @@ export class RestClient {
 
   /** `DELETE /networks/{nid}/saved-filters/{fid}` — delete (idempotent). */
   public async deleteActivityFilter(
+    networkId: string,
+    filterId: string,
+    opts?: RequestOptions,
+  ): Promise<void> {
+    await this.request(
+      'DELETE',
+      `/networks/${encodeURIComponent(networkId)}/saved-filters/${encodeURIComponent(filterId)}`,
+      { requestOptions: opts },
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // «Таймлапс»: личные именованные отборы мыслей (0.18.1, задача 9a50e758)
+  // -------------------------------------------------------------------------
+
+  /** `GET /networks/{nid}/saved-filters?view=timelapse` — the user's timelapse filters. */
+  public async listTimelapseFilters(
+    networkId: string,
+  ): Promise<import('@etn/shared').TimelapseSavedFilter[]> {
+    return this.request('GET', `/networks/${encodeURIComponent(networkId)}/saved-filters`, {
+      query: { view: 'timelapse' },
+    });
+  }
+
+  /** `POST /networks/{nid}/saved-filters` — create a timelapse filter (idempotent). */
+  public async createTimelapseFilter(
+    networkId: string,
+    input: { name: string; definition: import('@etn/shared').FilterAst },
+    opts?: RequestOptions,
+  ): Promise<import('@etn/shared').TimelapseSavedFilter> {
+    return this.request('POST', `/networks/${encodeURIComponent(networkId)}/saved-filters`, {
+      body: { view: 'timelapse', ...input },
+      requestOptions: opts,
+    });
+  }
+
+  /** `PATCH /networks/{nid}/saved-filters/{fid}` — rename/redefine (idempotent). */
+  public async updateTimelapseFilter(
+    networkId: string,
+    filterId: string,
+    input: {
+      name?: string;
+      definition?: import('@etn/shared').FilterAst;
+    },
+    opts?: RequestOptions,
+  ): Promise<import('@etn/shared').TimelapseSavedFilter> {
+    return this.request(
+      'PATCH',
+      `/networks/${encodeURIComponent(networkId)}/saved-filters/${encodeURIComponent(filterId)}`,
+      { body: { view: 'timelapse', ...input }, requestOptions: opts },
+    );
+  }
+
+  /** `DELETE /networks/{nid}/saved-filters/{fid}` — delete (idempotent). */
+  public async deleteTimelapseFilter(
     networkId: string,
     filterId: string,
     opts?: RequestOptions,

@@ -54,6 +54,20 @@ describe('lib/ui/slider: ползунок', () => {
     assert.equal(slider.value(), 64, 'округление до целого');
   });
 
+  it('setValue клампит по текущим границам контроля после их смены (полоса времени)', () => {
+    const slider = uiSlider({ min: 0, max: 0, value: 0, ariaLabel: 'позиция' });
+    const root = slider.root as any;
+    root.max = '5';
+    slider.setValue(3);
+    assert.equal(slider.value(), 3, 'значение внутри новых границ сохраняется');
+    assert.equal(root.value, '3');
+    slider.setValue(9);
+    assert.equal(slider.value(), 5, 'значение выше нового максимума клампится');
+    root.max = '1';
+    slider.setValue(4);
+    assert.equal(slider.value(), 1);
+  });
+
   it('подсказка и aria-valuetext показывают отформатированное значение', () => {
     const slider = uiSlider({
       min: 50,

@@ -3251,6 +3251,8 @@ export const RestPropertyPut = defineContract(
     key: z.string().min(1),
     /** Адрес стороны свойства-связи (0.14.1, спека 906a29c9). */
     side: z.enum(LINK_PROPERTY_SIDES).optional(),
+    /** Дата правки истории (ADR 5f1e4ad0). */
+    edit_date: z.string().optional(),
   }),
   {
     network_id: { from: { kind: 'param', name: 'networkId' } },
@@ -3267,6 +3269,7 @@ export const RestPropertyPut = defineContract(
       msg: 'The value field is required.',
     },
     side: { from: { kind: 'body' } },
+    edit_date: { from: { kind: 'body' } },
   },
 );
 
@@ -3278,12 +3281,14 @@ export const RestPropertyDelete = defineContract(
     owner_id: z.string().min(1),
     key: z.string().min(1),
     side: z.enum(LINK_PROPERTY_SIDES).optional(),
+    edit_date: z.string().optional(),
   }),
   {
     network_id: { from: { kind: 'param', name: 'networkId' } },
     owner_id: { from: { kind: 'param', name: 'id' } },
     key: { from: { kind: 'param' } },
     side: { from: { kind: 'query' } },
+    edit_date: { from: { kind: 'query' } },
   },
 );
 
@@ -3414,6 +3419,7 @@ const commentFieldsRest = {
   valid_from: { from: { kind: 'body' } },
   valid_to: { from: { kind: 'body' } },
   use_time: { from: { kind: 'body' } },
+  edit_date: { from: { kind: 'body' } },
 } as const;
 
 /** GET …/comments — список комментариев владельца. */
@@ -3438,6 +3444,7 @@ export const RestCommentCreateOwner = defineContract(
     valid_from: z.string().optional(),
     valid_to: z.string().nullable().optional(),
     use_time: z.boolean().optional(),
+    edit_date: z.string().optional(),
   }),
   {
     network_id: { from: { kind: 'param', name: 'networkId' } },
@@ -3457,6 +3464,7 @@ export const RestCommentCreateTargets = defineContract(
     valid_from: z.string().optional(),
     valid_to: z.string().nullable().optional(),
     use_time: z.boolean().optional(),
+    edit_date: z.string().optional(),
   }),
   {
     network_id: { from: { kind: 'param', name: 'networkId' } },
@@ -3520,6 +3528,7 @@ export const RestCommentById = defineContract(
     network_id: NetworkId,
     comment_id: z.string().min(1),
     expected_version: z.number().int().min(1).optional(),
+    edit_date: z.string().optional(),
   }),
   {
     network_id: { from: { kind: 'param', name: 'networkId' } },
@@ -3528,6 +3537,7 @@ export const RestCommentById = defineContract(
       from: { kind: 'header', name: 'If-Match', int: true },
       msg: 'If-Match header must contain an integer version.',
     },
+    edit_date: { from: { kind: 'query' } },
   },
 );
 
@@ -3543,6 +3553,7 @@ export const RestCommentUpdate = defineContract(
     valid_from: z.string().optional(),
     valid_to: z.string().nullable().optional(),
     use_time: z.boolean().optional(),
+    edit_date: z.string().optional(),
   }),
   {
     network_id: { from: { kind: 'param', name: 'networkId' } },
@@ -3559,6 +3570,7 @@ export const RestCommentUpdate = defineContract(
     // `parseRest` его не вернёт, и PATCH молча терял бы флаг (ошибка f45fac74,
     // итерация приёмки №11 0.10.1). Создание (`commentFieldsRest`) флаг уже чтит.
     use_time: { from: { kind: 'body' } },
+    edit_date: { from: { kind: 'body' } },
   },
 );
 
@@ -4119,6 +4131,10 @@ export const RestLinkPatch = defineContract(
     network_id: NetworkId,
     link_id: z.string().min(1),
     expected_version: z.number().int().min(1).optional(),
+    edit_date: z.string().optional(),
+    // Ручные даты метаданных связи (волна 24б, a1b2ea26).
+    created_at: z.string().optional(),
+    updated_at: z.string().optional(),
   }),
   {
     network_id: { from: { kind: 'param', name: 'networkId' } },
@@ -4147,6 +4163,9 @@ export const RestLinkPatch = defineContract(
     width: { from: { kind: 'body' }, t: z.number().int().nullable().optional() },
     active: { from: { kind: 'body' }, t: z.boolean().optional() },
     marked_for_deletion: { from: { kind: 'body' }, t: z.boolean().optional() },
+    edit_date: { from: { kind: 'body' }, t: z.string().optional() },
+    created_at: { from: { kind: 'body' }, t: z.string().optional() },
+    updated_at: { from: { kind: 'body' }, t: z.string().optional() },
   },
 );
 
@@ -4625,6 +4644,8 @@ export const RestThoughtCreateBody = defineContract(
       // Родитель новой мысли (ошибка d9ba9e68, 0.15.4) — сокращённая запись
       // ребра `create_link { direction: "parent" }`.
       parent_id: z.string().min(1).optional(),
+      // Дата правки истории из таймлапса (ADR 5f1e4ad0).
+      edit_date: z.string().optional(),
     })
     // Вид иконки `icon`: имя обязано быть в каталоге Lucide (задача 610a440e).
     .refine(libraryIconValid, { message: LIBRARY_ICON_MESSAGE, path: ['icon'] })
@@ -4644,6 +4665,7 @@ export const RestThoughtCreateBody = defineContract(
     font_underline: { from: { kind: 'body' } },
     font_strike: { from: { kind: 'body' } },
     parent_id: { from: { kind: 'body' } },
+    edit_date: { from: { kind: 'body' } },
     create_link: {
       from: { kind: 'body' },
       parse: (raw: unknown, requestId: string) => {
@@ -4738,6 +4760,12 @@ export const RestThoughtUpdateBody = defineContract(
       // Перемещение в иерархии (ошибка d9ba9e68, 0.15.4): после правки у
       // мысли ровно один структурный родитель — этот.
       parent_id: z.string().min(1).optional(),
+      // Дата правки истории из таймлапса (ADR 5f1e4ad0).
+      edit_date: z.string().optional(),
+      // Ручные даты метаданных (волна 24б, a1b2ea26): переопределяют
+      // created_at/updated_at (формат и не-будущее — в домене).
+      created_at: z.string().optional(),
+      updated_at: z.string().optional(),
     })
     // Вид иконки `icon`: имя обязано быть в каталоге Lucide (задача 610a440e).
     .refine(libraryIconValid, { message: LIBRARY_ICON_MESSAGE, path: ['icon'] })
@@ -4759,6 +4787,9 @@ export const RestThoughtUpdateBody = defineContract(
     font_underline: { from: { kind: 'body' } },
     font_strike: { from: { kind: 'body' } },
     parent_id: { from: { kind: 'body' } },
+    edit_date: { from: { kind: 'body' } },
+    created_at: { from: { kind: 'body' } },
+    updated_at: { from: { kind: 'body' } },
   },
 );
 
@@ -5695,6 +5726,7 @@ export type ReaderOp =
   | 'comments.permanentPresented'
   | 'comments.previewBatch'
   | 'tasks.list'
+  | 'timelapse.history'
   | 'db.ping';
 
 /** Payload `thoughts.query` / `thoughts.queryIds`. */
@@ -5843,6 +5875,37 @@ export interface ReaderTasksListPayload {
   options: TaskListOptions;
 }
 
+/**
+ * Payload `timelapse.history` — пустой: снимок метаданных истории строится по
+ * всему соединению и контексту слоя задачи (операция 31f2bcdc, задача 3ebe4827).
+ */
+export type ReaderTimelapseHistoryPayload = Record<string, never>;
+
+/**
+ * Результат `timelapse.history` — готовая JSON-строка снимка (доменный
+ * `TimelapseHistory`). Сериализация идёт в рабочем потоке, чтобы не занимать
+ * главный event loop на десятках мегабайт снимка.
+ */
+export interface ReaderTimelapseHistoryResult {
+  json: string;
+}
+
+/**
+ * Payload `timelapse.diary` — пустой: дневниковые подписи таймлапса строятся
+ * по всему соединению и контексту слоя задачи (волна 19, задача bf964f1d;
+ * эндпоинт `GET /networks/:id/timelapse-diary`).
+ */
+export type ReaderTimelapseDiaryPayload = Record<string, never>;
+
+/**
+ * Результат `timelapse.diary` — готовая JSON-строка массива
+ * `TimelapseDiaryLabel[]`. Сериализация идёт в рабочем потоке, чтобы не
+ * занимать главный event loop на тысячах записей.
+ */
+export interface ReaderTimelapseDiaryResult {
+  json: string;
+}
+
 /** Одна задача reader-пула (op + payload, общий контекст). */
 export type ReaderTask =
   | ({ context: ReaderTaskContext } & (
@@ -5861,6 +5924,8 @@ export type ReaderTask =
       | { op: 'comments.permanentPresented'; payload: ReaderPermanentCommentPayload }
       | { op: 'comments.previewBatch'; payload: ReaderCommentsPreviewPayload }
       | { op: 'tasks.list'; payload: ReaderTasksListPayload }
+      | { op: 'timelapse.history'; payload: ReaderTimelapseHistoryPayload }
+      | { op: 'timelapse.diary'; payload: ReaderTimelapseDiaryPayload }
     ))
   | { context: ReaderDbPingContext; op: 'db.ping'; payload: ReaderDbPingPayload };
 
@@ -6058,6 +6123,8 @@ export interface WriteThoughtBatchPayload {
   bulk?: WriteThoughtBatchBulkArgs;
   /** Аргументы локальной операции связи с фокусом. */
   focus?: WriteThoughtBatchFocusArgs;
+  /** Дата правки истории (ADR 5f1e4ad0): датирует операции батча. */
+  edit_date?: string;
 }
 
 /**
@@ -7227,6 +7294,33 @@ export const RestTaskPatch = defineContract(
     filter: { from: { kind: 'body' } },
     days: { from: { kind: 'body' } },
     months: { from: { kind: 'body' } },
+  },
+);
+
+/**
+ * GET /networks/:networkId/timelapse-history — снимок метаданных истории
+ * таймлапса (операция 31f2bcdc, задача 3ebe4827): параметров, кроме сети, нет;
+ * слой берётся из контекста сессии запроса.
+ */
+export const RestTimelapseHistory = defineContract(
+  'rest:timelapse-history.get',
+  z.object({ network_id: NetworkId }),
+  {
+    network_id: { from: { kind: 'param', name: 'networkId' } },
+  },
+);
+
+/**
+ * GET /networks/:networkId/timelapse-diary — дневниковые подписи таймлапса
+ * (0.18.1, волна 19, задача bf964f1d; требование b7227b2b «Полоса
+ * дневниковых записей таймлапса»): параметров, кроме сети, нет; слой берётся
+ * из контекста сессии запроса.
+ */
+export const RestTimelapseDiary = defineContract(
+  'rest:timelapse-diary.get',
+  z.object({ network_id: NetworkId }),
+  {
+    network_id: { from: { kind: 'param', name: 'networkId' } },
   },
 );
 

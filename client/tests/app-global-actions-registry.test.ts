@@ -251,6 +251,9 @@ const EXPECTED = [
   // уступает нативному вводу; сочетаний нет, совпадение решает предикат
   // события (ADR eb39f13f); в палитру не входит.
   { id: 'map.freeInput', actionClass: 'text', chords: [] },
+  // Свободный ввод на таймлапсе (волна 22, ошибка 9270fbc6): отдельная запись
+  // той же формы — класс `text`, сочетаний нет, в палитру не входит.
+  { id: 'timelapse.freeInput', actionClass: 'text', chords: [] },
   { id: 'panel.jump.filters', actionClass: 'navigation', chords: ['Ctrl+Shift+O'] },
   // Переходы к комментарию/дневнику текущей мысли (задача fd1ed139): глобальные
   // навигационные действия, сочетания — решение заказчика 2026-12-06.
@@ -301,15 +304,21 @@ const EXPECTED = [
   { id: 'app.shortcutEditor', actionClass: 'navigation', chords: ['Ctrl+F2'] },
   // Переходы по экранам и настройки (задача 70d8105d): умолчания пакета
   // конвенций ad2229fd — виды рабочего стола Alt+Shift+1..5, настройки Ctrl+,.
+  // «Таймлапс» (задача f94af44b): новый вид — продолжение ряда Alt+Shift+6.
   { id: 'screen.map', actionClass: 'navigation', chords: ['Alt+Shift+1'] },
   { id: 'screen.structures', actionClass: 'navigation', chords: ['Alt+Shift+2'] },
   { id: 'screen.chronicle', actionClass: 'navigation', chords: ['Alt+Shift+3'] },
+  { id: 'screen.timelapse', actionClass: 'navigation', chords: ['Alt+Shift+6'] },
   { id: 'screen.publications', actionClass: 'navigation', chords: ['Alt+Shift+4'] },
   { id: 'screen.activity', actionClass: 'navigation', chords: ['Alt+Shift+5'] },
   { id: 'app.settings', actionClass: 'navigation', chords: ['Ctrl+,', 'Meta+,'] },
   // Палитра команд (ТП 1f6dd64f, задача b2425b36): Ctrl+F1 — глобальное
   // навигационное действие из пакета конвенций ad2229fd, работает и в поле ввода.
   { id: 'app.commandPalette', actionClass: 'navigation', chords: ['Ctrl+F1'] },
+  // Снимок окна (волна 26, задача 9ad1ea8d, решение заказчика 28.12.2026):
+  // Ctrl+F3 — глобальное навигационное действие, доступно на любом экране,
+  // кроме записи ролика таймлапса (предикат `screenshotCommandAvailable`).
+  { id: 'app.screenshot', actionClass: 'navigation', chords: ['Ctrl+F3'] },
 ] as const;
 
 /**
@@ -345,13 +354,13 @@ describe('глобальные команды app.ts — записи реест
     await installApp();
   });
 
-  it('тридцать семь глобальных действий с классом и наборами сочетаний', async () => {
+  it('сорок глобальных действий с классом и наборами сочетаний', async () => {
     const { registry } = await installApp();
     const globals = registry.actionsForScope(registry.GLOBAL_ACTION_SCOPE);
     assert.deepEqual(
       globals.map((action) => action.id).sort(),
       ALL_EXPECTED.map((item) => item.id).sort(),
-      'в реестре ровно тридцать семь глобальных действий',
+      'в реестре ровно сорок глобальных действий',
     );
     for (const expected of ALL_EXPECTED) {
       const action = registry.getAction(expected.id);
@@ -370,26 +379,69 @@ describe('глобальные команды app.ts — записи реест
       'chronicle',
       'activity',
     ]);
-    // Строка поиска живёт только на «Карте» (§15.1): переход к ней ограничен
-    // картой (решение оркестратора 2026-12-05, ошибка a2163636).
-    assert.deepEqual(registry.getAction('panel.jump.search')?.paletteScreens, ['map']);
+    // Строка поиска есть на «Карте» (§15.1) и на «Таймлапсе» (волна 22,
+    // ошибка 9270fbc6): переход к ней ограничен этими двумя видами.
+    assert.deepEqual(registry.getAction('panel.jump.search')?.paletteScreens, [
+      'map',
+      'timelapse',
+    ]);
   });
 
-  it('в палитре переход к строке поиска есть только на Карте (ошибка a2163636)', async () => {
+  it('в палитре переход к строке поиска есть на Карте и Таймлапсе (волна 22)', async () => {
     await installApp();
     const { buildPaletteEntries, capturePaletteState } = await import(
       '../src/renderer/lib/command-palette.js'
     );
     const { paletteSurfaceFor } = await import('../src/renderer/lib/palette-surface.js');
-    const idsOn = (view: 'map' | 'structures' | 'chronicle' | 'activity' | 'publications') =>
+    const idsOn = (
+      view: 'map' | 'structures' | 'chronicle' | 'timelapse' | 'activity' | 'publications',
+    ) =>
       buildPaletteEntries(
         '',
         capturePaletteState(paletteSurfaceFor('workspace.canvas', view, true)),
       ).map((entry) => entry.id);
     assert.ok(idsOn('map').includes('panel.jump.search'), 'на Карте переход к поиску есть');
+    assert.ok(
+      idsOn('timelapse').includes('panel.jump.search'),
+      'на Таймлапсе переход к поиску есть (волна 22)',
+    );
     for (const view of ['structures', 'chronicle', 'activity', 'publications'] as const) {
       assert.ok(!idsOn(view).includes('panel.jump.search'), `${view}: перехода к поиску нет`);
     }
+    for (const view of [
+      'map',
+      'structures',
+      'chronicle',
+      'timelapse',
+      'activity',
+      'publications',
+    ] as const) {
+      assert.ok(
+        !idsOn(view).includes('map.freeInput') && !idsOn(view).includes('timelapse.freeInput'),
+        `${view}: механизм свободного ввода в палитру не входит`,
+      );
+    }
+  });
+
+  it('свободный ввод и поиск разведены по видам: карта ↔ таймлапс (волна 22)', async () => {
+    const { store, registry } = await installApp();
+    await declareSearchPanel();
+    store.update(liveMapState('cursor-1') as any);
+    assert.equal(registry.isActionAvailable('map.freeInput'), true, 'карта: ввод карты');
+    assert.equal(registry.isActionAvailable('timelapse.freeInput'), false, 'карта: ввод таймлапса молчит');
+    assert.equal(registry.isActionAvailable('panel.jump.search'), true, 'карта: поиск доступен');
+    store.update({ ...liveMapState('cursor-1'), activeView: 'timelapse' } as any);
+    assert.equal(registry.isActionAvailable('map.freeInput'), false, 'таймлапс: ввод карты молчит');
+    assert.equal(
+      registry.isActionAvailable('timelapse.freeInput'),
+      true,
+      'таймлапс: свободный ввод доступен',
+    );
+    assert.equal(
+      registry.isActionAvailable('panel.jump.search'),
+      true,
+      'таймлапс: Ctrl+Shift+F доступен',
+    );
   });
 
   it('в привязках нет литеральных сочетаний — только id действий реестра', async () => {
@@ -477,6 +529,13 @@ describe('глобальные команды app.ts — записи реест
       ],
       ['screen.chronicle', 'action.screen.chronicle', 'Открыть дневник', 'Open diary', '打开日记'],
       [
+        'screen.timelapse',
+        'action.screen.timelapse',
+        'Открыть таймлапс',
+        'Open timelapse',
+        '打开时间轴',
+      ],
+      [
         'screen.publications',
         'action.screen.publications',
         'Открыть публикации',
@@ -502,6 +561,7 @@ describe('глобальные команды app.ts — записи реест
     assert.equal(ru['workspace.view.map' as keyof typeof ru], 'Карта мыслей');
     assert.equal(ru['workspace.view.structures' as keyof typeof ru], 'Структуры мыслей');
     assert.equal(ru['workspace.view.chronicle' as keyof typeof ru], 'Дневник');
+    assert.equal(ru['workspace.view.timelapse' as keyof typeof ru], 'Таймлапс');
     assert.equal(ru['workspace.view.publications' as keyof typeof ru], 'Публикации');
     assert.equal(ru['workspace.view.activity' as keyof typeof ru], 'События');
   });
@@ -574,7 +634,13 @@ describe('условия состояния — в enabled записей, а н
     assert.equal(store.state.canvasZoom, 1, 'масштаб не изменился');
     assert.equal(runAction('app.copyThought'), false, 'копирование на Дневнике недоступно');
     assert.equal(runAction('app.pasteThought'), false, 'вставка на Дневнике недоступна');
-    assert.equal(runAction('panel.jump.search'), false, 'поиск карты вне карты недоступен');
+    assert.equal(
+      runAction('panel.jump.search'),
+      false,
+      'поиск вне карты и таймлапса недоступен (волна 22)',
+    );
+    assert.equal(runAction('timelapse.freeInput'), false, 'свободный ввод таймлапса вне таймлапса недоступен');
+    assert.equal(registry.isActionAvailable('timelapse.freeInput'), false);
     assert.equal(
       registry.isActionAvailable('canvas.zoomIn'),
       false,

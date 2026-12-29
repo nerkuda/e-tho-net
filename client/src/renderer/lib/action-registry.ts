@@ -99,13 +99,20 @@ export type ActionClass = 'navigation' | 'text';
  * глобальные команды и команды ТОЛЬКО текущей панели. Значения совпадают с
  * видами рабочего стола (`WorkspaceView` в `state.ts`) — один словарь панелей.
  */
-export type ActionPanel = 'map' | 'structures' | 'chronicle' | 'activity' | 'publications';
+export type ActionPanel =
+  | 'map'
+  | 'structures'
+  | 'chronicle'
+  | 'timelapse'
+  | 'activity'
+  | 'publications';
 
 /** Все экранные панели: порядок — порядок закладок видов (проверяется тестом). */
 export const ACTION_PANELS: readonly ActionPanel[] = Object.freeze([
   'map',
   'structures',
   'chronicle',
+  'timelapse',
   'publications',
   'activity',
 ]);
@@ -1615,6 +1622,10 @@ const UI_KEYMAP_ACTIONS: ReadonlyArray<readonly [string, string, readonly string
     ['attachment.rename.cancel', 'attachments', ['Escape']],
     ['chronoTitle.enter', 'chrono-title', modifierChordVariants('Enter')],
     ['chronoTitle.cancel', 'chrono-title', ['Escape']],
+    // Правка даты метаданных (волна 24б, ошибка a1b2ea26): поле
+    // `datetime-local` в блоке «Метаданные» — Enter сохраняет, Escape отменяет.
+    ['metadata.date.save', 'metadata-date', modifierChordVariants('Enter')],
+    ['metadata.date.cancel', 'metadata-date', ['Escape']],
     ['comment.searchNext', 'comment-search', ['Enter']],
     ['comment.searchPrevious', 'comment-search', ['Shift+Enter']],
     ['comment.searchClose', 'comment-search', ['Escape']],

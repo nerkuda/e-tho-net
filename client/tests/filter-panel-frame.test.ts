@@ -16,6 +16,7 @@ import {
   DEFAULT_FILTER_PANEL_STATE,
   FILTER_PANEL_SIDE_MIN_WIDTH,
   clampFilterPanelSize,
+  clampOverlayPanelWidth,
   filterPanelPlacement,
   parseFilterPanelState,
   serializeFilterPanelState,
@@ -110,6 +111,7 @@ describe('скрываемость панели кнопкой (задача 2eb
       /STRUCTURES_FILTER_PANEL: 'structures_filter_panel'/,
       /CHRONICLE_FILTER_PANEL: 'chronicle_filter_panel'/,
       /ACTIVITY_FILTER_PANEL: 'activity_filter_panel'/,
+      /TIMELAPSE_FILTER_PANEL: 'timelapse_filter_panel'/,
     ]) {
       assert.match(constants, key, 'ключ L4-состояния панели объявлен в общих ключах клиента');
     }
@@ -200,6 +202,58 @@ describe('размер панели перетаскиванием границ�
     assert.match(css, /\.fp-host > \.fp-splitter\.fp-side \{\s*cursor: col-resize;/, 'слева граница тянется по горизонтали');
     assert.match(css, /\.fp-host > \.fp-splitter\.fp-top \{\s*cursor: row-resize;/, 'вверху граница тянется по вертикали');
   });
+
+  it('волна 24: overlay-режим — панель поверх содержимого до нижнего края вида', () => {
+    const frame = readText(FRAME_TS);
+    const css = readText(STYLES_CSS);
+    assert.match(frame, /overlay\?: boolean;/, 'у каркаса есть overlay-режим (требование b7227b2b)');
+    assert.match(
+      frame,
+      /if \(overlay\) container\.classList\.add\('fp-overlay'\);/,
+      'overlay-режим помечает контейнер классом fp-overlay',
+    );
+    assert.match(
+      frame,
+      /if \(overlay\) \{[\s\S]*?const width = clampOverlayPanelWidth\(size, container\.clientWidth\);[\s\S]*?container\.style\.setProperty\('--fp-panel-size', `\$\{width\}px`\);/,
+      'в overlay-режиме размер панели задаёт переменная --fp-panel-size контейнера (зажатая шириной вида)',
+    );
+    assert.match(
+      css,
+      /\.fp-host\.fp-overlay \{\s*flex-direction: column;/,
+      'overlay-контейнер остаётся колонкой (холст + лента + хост полосы)',
+    );
+    assert.match(
+      css,
+      /\.fp-host\.fp-overlay > \.fp-panel \{[^}]*position: absolute;[^}]*top: 0;[^}]*bottom: 0;[^}]*left: 0;[^}]*width: var\(--fp-panel-size, 300px\);/s,
+      'панель overlay лежит абсолютом от верха до низа вида и не сжимает содержимое',
+    );
+    assert.match(
+      css,
+      /\.fp-host\.fp-overlay > \.fp-splitter \{[^}]*position: absolute;[^}]*top: 0;[^}]*bottom: 0;[^}]*left: calc\(var\(--fp-panel-size, 300px\) - 2px\);/s,
+      'шов панели в overlay-режиме тянется по её краю до низа вида',
+    );
+    const timelapse = readText(resolve(RENDERER, 'screens', 'timelapse', 'timelapse.ts'));
+    assert.match(timelapse, /overlay: true,/, 'таймлапс включает overlay-режим каркаса');
+  });
+
+  it('волна 24: в узком окне overlay-панель зажата шириной вида, шов остаётся доступен', () => {
+    assert.equal(clampOverlayPanelWidth(null, 1400), 300, 'широкое полотно — фолбэк CSS 300px');
+    assert.equal(clampOverlayPanelWidth(340, 1400), 340, 'сохранённая ширина на широком полотне сохраняется');
+    assert.equal(clampOverlayPanelWidth(null, 286), 286, 'узкий вид (окно 626px): 300px зажаты до ширины вида');
+    assert.equal(clampOverlayPanelWidth(340, 286), 286, 'сохранённая ширина тоже зажимается видом');
+    assert.equal(clampOverlayPanelWidth(null, 0), 300, 'неизмеренное полотно (0) не зажимает');
+    const frame = readText(FRAME_TS);
+    assert.match(
+      frame,
+      /const width = clampOverlayPanelWidth\(size, container\.clientWidth\);/,
+      'каркас зажимает ширину overlay-панели фактической шириной контейнера на каждом apply()',
+    );
+    const narrowWidth = clampOverlayPanelWidth(null, 286);
+    assert.ok(
+      narrowWidth <= 286 && narrowWidth - 2 < 286 && narrowWidth > 2,
+      'шов (left = ширина − 2px) остаётся внутри вида — ресайз доступен',
+    );
+  });
 });
 
 describe('свёртываемость групп как в эталоне «Структур» (задача 2ebe4206)', () => {
@@ -242,6 +296,10 @@ describe('однообразие: три экрана на одном карка
       [STRUCTURES_TS, /stateKey: UI_STATE_KEY\.STRUCTURES_FILTER_PANEL/],
       [CHRONICLE_TS, /stateKey: UI_STATE_KEY\.CHRONICLE_FILTER_PANEL/],
       [ACTIVITY_TS, /stateKey: UI_STATE_KEY\.ACTIVITY_FILTER_PANEL/],
+      [
+        resolve(RENDERER, 'screens', 'timelapse', 'timelapse.ts'),
+        /stateKey: UI_STATE_KEY\.TIMELAPSE_FILTER_PANEL/,
+      ],
     ];
     for (const [path, anchor] of cases) {
       const src = readText(path);

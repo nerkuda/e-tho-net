@@ -354,7 +354,7 @@ for a long time yet. But it is already comfortable to use.
 
 For technical reasons I went back to Opencode.
 
-**0.17 — Command palette and keyboard shortcuts** *(since November 26)*
+**0.17 — Command palette and keyboard shortcuts** *(November 26 – December 22)*
 
 The idea: manage the knowledge base from the keyboard and have a command palette so
 that you do not have to remember where the needed command is. It seemed simple
@@ -363,24 +363,46 @@ forgot how to execute tech project tasks, stopped doing their preliminary analys
 and instead of fixing errors opened a task for fixing an error... In short, it
 dragged the development out several times over.
 
+Alongside debugging the commands and keyboard shortcuts, I fixed several minor
+issues and implemented a user request for coloring the background.
+
+**0.18 — The network timelapse** *(December 23)*
+
+The New Year is coming. I wanted to delight the users and myself with something
+bright and beautiful, so I decided to implement a network timelapse — a fashionable
+thing people love to show off in stories about their knowledge bases. But I could not
+resist adding functionality: in ETN's timelapse you can not only watch how your
+thought network grew and changed, but also edit that history. You can move events,
+add or modify thoughts and links in the moment. If you wish, you can show a stream of
+your diary entries at the bottom and work with them.
+
+The agents had to sweat hard, because my requirements for the timelapse layout kept
+changing. More than 20 waves of changes. Several reworks of what already seemed
+polished and accepted. The result is a convenient workspace that competes with the
+"Thought map" in clarity and functionality. I hope my users like it too.
+
+![Timelapse of ETN development (2 days per second)](images/ETN-%20таймлапс%202%20дня%20в%20секунду.gif)
+
 ---
 
 ## Where things stand now
 
-ETN's development is far from complete. It is only in full swing and,
-I would like to believe, still has many interesting and valuable achievements ahead.
+ETN's development continues. The product has already grown into a full-fledged
+workhorse, proven in practice, but there are still about a dozen interesting and
+ambitious features on the roadmap.
 
-But I think it is worth summing up the intermediate results. At least to understand
-where I am now, having traveled such a path. As of **November 2026**:
+Still, it is worth summing up the intermediate results. At least to understand
+where I am now, having traveled such a path. As of **December 2026**:
 
-- *have I implemented everything I wanted?* — No. About 80 percent of my functionality
-  needs are implemented. But keep in mind that when you implement new
-  capabilities, you begin to see and want new "killer features". And it seems
-  that this process is endless.
-  I hope the LLMs' needs are 95 percent implemented.
+- *have I implemented everything I wanted?* — No. After every new version I keep
+  estimating the coverage of my needs at about 80 percent. The reason is simple:
+  as soon as I implement new capabilities, another idea or two immediately
+  appears that I want to have right away. And it seems this process is endless.
+  Perhaps this ratio will stay the same: 80 done to 20 desired (does that
+  remind you of something?).
 - *how much money have I spent on it?* — I have different LLMs at different prices,
   they are used in several projects, so I find it hard to name an exact amount.
-  Probably around $400 I have already spent. For 80% of the needed functionality.
+  Approximately, I have already spent around $1200.
   I will surely spend even more while I am into this.
 - *how much of my time have I spent on it?* — Almost every evening and every
   weekend since August 2026. But I do not consider it an "expense". Today

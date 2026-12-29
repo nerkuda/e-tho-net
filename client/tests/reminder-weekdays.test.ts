@@ -150,8 +150,15 @@ describe('дни недели: видимые тумблеры-чекбоксы 
   });
 
   it('выбор дней попадает в расписание и фильтрует превью', () => {
+    // Опорный момент кейса фиксирован (вторник 17.11.2026). `emptyDraft()` в
+    // коде берёт РЕАЛЬНУЮ сегодняшнюю дату (`new Date()`), поэтому дату
+    // черновика подставляем тем же «сейчас», что и окно превью: иначе якорь
+    // уезжает за окно теста на системе в другом дне календаря (ошибка db3bfaad).
+    const draftDate = '2026-11-17';
+    const now = Date.parse(`${draftDate}T06:00:00.000Z`); // вторник
     let draft: ReminderDraft = {
       ...reminderEditorInternals.emptyDraft(),
+      date: draftDate,
       command: 'weekdays',
       days: [],
     };
@@ -170,7 +177,6 @@ describe('дни недели: видимые тумблеры-чекбоксы 
     const schedule = scheduleOf(draft);
     assert.deepEqual(schedule, { type: 'weekdays', days: [5], every_weeks: 1 });
 
-    const now = Date.parse('2026-11-17T06:00:00.000Z'); // вторник
     const normalized = normalizeAnchor(
       schedule,
       reminderEditorInternals.localInstant(draft.date, draft.time),

@@ -529,11 +529,22 @@ export function wireCloudGestures(
  * | `tree`   | строка дерева и списка — компактно, одна строка, без эллипсов |
  * | `chip`   | чип в поле ввода значения — с кнопкой удаления |
  * | `graph`  | узел мини-графа — минимальный, поверх SVG |
+ *
+ * Профиля таймлапса здесь нет: на таймлапсе мысль показывается эллипсом
+ * цвета фона облачка с именем над ним без иконки и текста внутри (ревизия
+ * 24.12.2026 по приёмке заказчика, ошибка 24bd993c; требование 7a6e7cdd) —
+ * это собственный DOM-слой движка (`lib/timelapse/engine.ts`), а не облачко
+ * фабрики.
  */
 export type CloudProfile = 'canvas' | 'tree' | 'chip' | 'graph';
 
 /** Закрытый перечень профилей (для проверок и переборов). */
-export const CLOUD_PROFILES: readonly CloudProfile[] = ['canvas', 'tree', 'chip', 'graph'];
+export const CLOUD_PROFILES: readonly CloudProfile[] = [
+  'canvas',
+  'tree',
+  'chip',
+  'graph',
+];
 
 /**
  * Откуда облачко берёт ширину — принцип «имя всегда обрезано»:
@@ -683,7 +694,11 @@ const PROFILE_DOM: Record<CloudProfile, { root: string; icon: string; title: str
 };
 
 /** Профили с одной строкой названия: обрезка раскладкой (nowrap + ellipsis). */
-const SINGLE_LINE_PROFILES: ReadonlySet<CloudProfile> = new Set(['tree', 'chip', 'graph']);
+const SINGLE_LINE_PROFILES: ReadonlySet<CloudProfile> = new Set([
+  'tree',
+  'chip',
+  'graph',
+]);
 
 /**
  * Название облачка. Полное имя — обязательной `title`-подсказкой; длина

@@ -39,6 +39,7 @@ import { notice } from '../lib/notice.js';
 // внутриредакторных деталей; временный хук удалён задачей 23dc28a6, публичный
 // вход закреплён ADR ee42b3cf.
 import { openShortcutEditor } from '../lib/shortcut-editor.js';
+import { screenshotCommandAvailable, takeWindowScreenshot } from '../lib/screenshot.js';
 import { MENU_SEPARATOR, menuAction, showMenuAt, type MenuItem } from '../lib/menu.js';
 import { store } from '../state.js';
 import { toggleEditorVisibility } from '../editor/editor.js';
@@ -136,6 +137,17 @@ export function buildNetMenuItems(counts: NetMenuCounts): MenuItem[] {
     menuAction(
       editorHidden ? t('netMenu.showEditor') : t('netMenu.hideEditor'),
       () => void toggleEditorVisibility(),
+    ),
+    MENU_SEPARATOR,
+    // Волна 26 (задача 9ad1ea8d): снимок окна — пункт в конце меню «Мыслесеть»;
+    // сочетание (Ctrl+F3 или пользовательское) показывает общий `menu.ts` по
+    // `actionId`, доступность — предикат действия (`screenshotCommandAvailable`).
+    menuAction(
+      t('netMenu.screenshot'),
+      () => {
+        void takeWindowScreenshot();
+      },
+      { actionId: 'app.screenshot', disabled: !screenshotCommandAvailable() },
     ),
   ];
 }

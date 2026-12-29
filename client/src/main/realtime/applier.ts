@@ -22,7 +22,7 @@
  * renderer remains the sole owner of what is displayed.
  */
 
-import type { AnyRealtimeEvent, Link, RealtimeEventType, Thought } from '@etn/shared';
+import { dateChangeStamps, type AnyRealtimeEvent, type Link, type RealtimeEventType, type Thought } from '@etn/shared';
 
 /**
  * Event families that do NOT change persistent network data: `presence.*` is
@@ -137,6 +137,7 @@ export function applyRealtimeEvent(
       if (current) {
         state.setThought({
           ...current,
+          ...dateChangeStamps(event.data.changes),
           ...event.data.changes,
           ...updatedAuthorshipOf(event.data),
           version: event.data.version,
@@ -160,6 +161,7 @@ export function applyRealtimeEvent(
       if (current) {
         state.setLink({
           ...current,
+          ...dateChangeStamps(event.data.changes),
           ...event.data.changes,
           ...updatedAuthorshipOf(event.data),
           version: event.data.version,

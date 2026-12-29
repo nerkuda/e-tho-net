@@ -12,10 +12,12 @@
 
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { constants as zlibConstants } from 'node:zlib';
 
 import { BASE_LAYER_ID, type HealthDbStatus } from '@etn/shared';
 
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import compressPlugin from '@fastify/compress';
 import corsPlugin from '@fastify/cors';
 import websocketPlugin from '@fastify/websocket';
 
@@ -57,6 +59,8 @@ import { createChronicleRoutes } from '../routes/chronicle.js';
 import { createPinsRoutes } from '../routes/pins.js';
 import { createRemindersRoutes } from '../routes/reminders.js';
 import { createTasksRoutes } from '../routes/tasks.js';
+import { createTimelapseHistoryRoutes } from '../routes/timelapse-history.js';
+import { createTimelapseDiaryRoutes } from '../routes/timelapse-diary.js';
 import { createTypesRoutes } from '../routes/types.js';
 import { createThoughtTypeViewsRoutes } from '../routes/thought-type-views.js';
 import { createThoughtCustomViewsRoutes } from '../routes/thought-custom-views.js';
@@ -129,6 +133,26 @@ export interface ServerDeps {
 export const REQUEST_ID_HEADER = 'x-request-id';
 
 /**
+ * Порог сжатия ответа в байтах (задача ad25a8b4, ADR `3d8f580c`): ответы
+ * короче порога не сжимаются — заголовок `content-encoding` и работа кодека
+ * дороже выигрыша.
+ */
+export const HTTP_COMPRESSION_THRESHOLD_BYTES = 1024;
+
+/**
+ * Уровень gzip для ответов (задача ad25a8b4): замер представительного снимка
+ * 30k/300k — уровень 5 даёт +1,3 % объёма к уровню 6 при ~40 % экономии
+ * времени сжатия.
+ */
+export const HTTP_GZIP_LEVEL = 5;
+
+/**
+ * Качество brotli для ответов (задача ad25a8b4): 4 — рекомендуемый компромисс
+ * (быстрее gzip-6 и на ~24 % меньше на представительном снимке).
+ */
+export const HTTP_BROTLI_QUALITY = 4;
+
+/**
  * Resolve the request id for correlation/logging. Prefers the client-supplied
  * `Client-Request-Id` (which also drives idempotency, task B11); falls back to
  * a freshly generated UUID so every request has a stable handle.
@@ -199,6 +223,27 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
     const requestId = resolveRequestId(req);
     req.id = requestId;
     reply.header(REQUEST_ID_HEADER, requestId);
+  });
+
+  // --- Защита от гонки wrapThenable при потоковом теле ответа ----------------
+  // Fastify v4 (`wrapThenable.js`) повторно зовёт `reply.send(undefined)`,
+  // если async-хендлер уже вызвал `reply.send()` и резолвился с `undefined`
+  // раньше, чем ответ закончен. Строковое тело `onSendEnd` записывает и
+  // закрывает синхронно, а потоковое (сжатие `@fastify/compress`, файловые
+  // отдачи) — нет: `reply.sent`/`raw.headersSent` ещё ложны, и второй send
+  // затирает тело (`content-length: 0`) — грабля 4f9ebe66. Обёртка гасит
+  // ровно хвостовой повторный `send(undefined)` после уже начатой отправки:
+  // первый `send(undefined)` (204/304) и возврат значения проходят как есть.
+  app.addHook('onRequest', async (_req: FastifyRequest, reply: FastifyReply) => {
+    const send = reply.send.bind(reply);
+    let dispatched = false;
+    reply.send = ((payload?: unknown) => {
+      if (dispatched && payload === undefined) {
+        return reply;
+      }
+      dispatched = true;
+      return send(payload);
+    }) as typeof reply.send;
   });
 
   // Structured access log. `req.id` is the correlation id assigned above.
@@ -282,6 +327,26 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
   // --- Plugins -------------------------------------------------------------
   await app.register(corsPlugin, {
     origin: true, // reflect request origin; credentials not used (bearer keys)
+  });
+
+  // --- Сжатие ответов (задача ad25a8b4, ADR `3d8f580c`) --------------------
+  // gzip/br по `Accept-Encoding` через `@fastify/compress`: плагин сам
+  // разбирает q-веса (`@fastify/accept-negotiator`), ставит `Vary:
+  // accept-encoding`, снимает `content-length` и сжимает потоком (zlib в
+  // libuv-пуле, событийный цикл не блокируется). Типы ответов — по
+  // умолчанию плагина: текст/JSON/XML сжимаются, `text/event-stream` и
+  // уже сжатые типы (zip, изображения, pdf — по `mime-db`) пропускаются;
+  // бинарные отдачи файлов отключают сжатие у себя (`compress: false`).
+  // Регистрация ДО маршрутов: плагин вешает `onSend` на каждый маршрут
+  // через собственный `onRoute`-хук. Глобальный `onSend`-хук эха слоя
+  // выполняется раньше маршрутного (Fastify склеивает хуки инстанса и
+  // маршрута в этом порядке), поэтому `meta.layer` попадает в тело до сжатия.
+  await app.register(compressPlugin, {
+    global: true,
+    encodings: ['br', 'gzip', 'identity'],
+    threshold: HTTP_COMPRESSION_THRESHOLD_BYTES,
+    zlibOptions: { level: HTTP_GZIP_LEVEL },
+    brotliOptions: { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: HTTP_BROTLI_QUALITY } },
   });
 
   // Гейт обслуживания — ПОСЛЕ CORS (замечание приёмки 2f599b67): 503 обязан
@@ -463,6 +528,16 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
   // Задачи (0.16.1, задача 632eca85; операции e6d65f51/de4cee18): выборка из
   // материализованной проекции и правка строк источников.
   await app.register(createTasksRoutes(routeDeps), { prefix: '/api/v1' });
+
+  // Метаданные истории таймлапса (0.18.1, задача 3ebe4827; операция 31f2bcdc):
+  // снимок всей истории сети в слое сессии, кэш view-result-cache + ETag/304,
+  // тяжёлое чтение через reader-пул, сжатие — глобальное.
+  await app.register(createTimelapseHistoryRoutes(routeDeps), { prefix: '/api/v1' });
+
+  // Дневниковые подписи таймлапса (0.18.1, волна 19, задача bf964f1d):
+  // коллекция подписей хронологических записей сети в слое сессии, кэш
+  // view-result-cache + ETag/304, тяжёлое чтение через reader-пул.
+  await app.register(createTimelapseDiaryRoutes(routeDeps), { prefix: '/api/v1' });
 
   // Type routes (task D3): thought/link types + type_properties (03-server-api.md §8).
   await app.register(createTypesRoutes(routeDeps), { prefix: '/api/v1' });

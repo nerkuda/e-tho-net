@@ -135,6 +135,46 @@ describe('панельная метрика: зазор краёв вместо 
     assert.equal(pick([top, middle], bottom, 0, -1), 'middle');
   });
 
+  it('регресс 326617e8: строка поиска внутри холста — из редактора ← ведёт в холст', () => {
+    // Раскладка «Основного» после ADR d5430278 (задача 4c1d1fa6): строка
+    // поиска физически вложена в контейнер холста и совпадает с ним правым
+    // краем, поэтому краевой и боковой зазоры у обоих кандидатов равны нулю.
+    const toolbar = box('workspace.toolbar', 0, 38, 1268, 46);
+    const search = box('workspace.search', 0, 84, 928, 43);
+    const canvas = box('workspace.canvas', 0, 84, 928, 650);
+    const editor = box('workspace.editor', 928, 84, 340, 650);
+    const panels = [toolbar, search, canvas, editor];
+
+    assert.equal(
+      pick(panels, editor, -1, 0),
+      'workspace.canvas',
+      '← из редактора ведёт в плекс: центр холста на одной линии с редактором, а строка у его края',
+    );
+    assert.equal(
+      pick(panels, toolbar, 0, 1),
+      'workspace.search',
+      '↓ из переключателей — строка поиска: центры равноудалены, решает порядок объявления',
+    );
+    assert.equal(pick(panels, canvas, 0, -1), 'workspace.toolbar');
+  });
+
+  it('регресс 326617e8 с панелью выделения: строка поиска сдвинута вправо, порядок стрелок прежний', () => {
+    // Плавающая панель выделения сдвигает содержимое холста (`--canvas-free-left`):
+    // строка поиска 210,84 718×43, холст по-прежнему 0,84 928×650. ↓ из
+    // переключателей обязан остаться на строке поиска (её центр на одной линии
+    // с переключателями), а ← из редактора — на холсте.
+    const toolbar = box('workspace.toolbar', 0, 38, 1268, 46);
+    const selection = box('workspace.selection', 0, 84, 210, 650);
+    const search = box('workspace.search', 210, 84, 718, 42.7);
+    const canvas = box('workspace.canvas', 0, 84, 928, 650);
+    const editor = box('workspace.editor', 928, 84, 340, 650);
+    const panels = [toolbar, search, selection, canvas, editor];
+
+    assert.equal(pick(panels, editor, -1, 0), 'workspace.canvas', '← из редактора — плекс');
+    assert.equal(pick(panels, toolbar, 0, 1), 'workspace.search', '↓ из переключателей — поиск');
+    assert.equal(pick(panels, canvas, 0, -1), 'workspace.toolbar', '↑ из холста — переключатели');
+  });
+
   it('пустое направление возвращает null (нажатие гасится)', () => {
     const only = box('only', 0, 0, 100, 100);
     assert.equal(pick([only], only, -1, 0), null);

@@ -2462,6 +2462,26 @@ li.task-list-item.is-overdue .wiki-link-date {
   margin-top: 2px;
 }
 
+/* Ctrl-наведение на чип полосы дневниковых записей таймлапса (волна 21,
+   ошибка d6c99732, требование b7227b2b — ревизия 27.12.2026): строка периода
+   над телом записи; тело — оболочка комментария (`commentShell`), прокрутку
+   длинного отдаём штатному телу панели (`min(420px, 60vh)`), поэтому
+   `.comment-view` внутри не второй скролл-контейнер. */
+.hp-diary-record {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hp-diary-period {
+  color: var(--text-dim);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.hp-diary-record .comment-view {
+  max-height: none;
+  overflow-y: visible;
+}
+
 .hp-attachments-list {
   display: flex;
   flex-direction: column;

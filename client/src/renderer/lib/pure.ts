@@ -1360,6 +1360,31 @@ export function clampFilterPanelSize(value: number, min: number, max: number): n
   return Math.min(max, Math.max(min, rounded));
 }
 
+/**
+ * Ширина overlay-панели отбора по умолчанию (px) — фолбэк CSS
+ * `--fp-panel-size` у `.fp-host.fp-overlay > .fp-panel` в `filter-panel.css`.
+ */
+export const OVERLAY_FILTER_PANEL_DEFAULT_WIDTH = 300;
+
+/**
+ * Ширина overlay-панели отбора в полотне вида (волна 24, замечание 2 приёмки
+ * a1b2ea26): панель не шире самого вида. В узком окне (окно 626px, вид 286px
+ * при открытом доке редактора) 300-пиксельная панель выходила за правый край
+ * вида на 14px, а шов (`left: calc(var(--fp-panel-size) - 2px)`) оказывался под
+ * соседней панелью редактора — ресайз был недоступен. `size = null` — свой
+ * размер ещё не задан: берётся фолбэк CSS 300px, но и он зажимается шириной
+ * вида. Неизмеренное полотно (0/NaN) не зажимает. Чистая функция.
+ */
+export function clampOverlayPanelWidth(size: number | null, containerWidth: number): number {
+  const requested =
+    size !== null && Number.isFinite(size) && size > 0
+      ? Math.round(size)
+      : OVERLAY_FILTER_PANEL_DEFAULT_WIDTH;
+  if (!Number.isFinite(containerWidth) || containerWidth <= 0) return requested;
+  const room = Math.floor(containerWidth);
+  return Math.max(1, Math.min(requested, room));
+}
+
 // ---------------------------------------------------------------------------
 // Сохранённые отборы: поиск по именам, копия, навигация (задача 2ebe4206)
 // ---------------------------------------------------------------------------

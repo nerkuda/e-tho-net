@@ -24,7 +24,9 @@
  *    «перевод» не может остаться заглушкой. Исключения — закрытый список
  *    имён собственных (`PROPER_NAME_KEYS`: названия наборов тем латиницей) и
  *    подписи клавиш/модификаторов (`keymap.mod.*`, `keymap.key.*`: на клавише
- *    напечатано международное имя). Оба исключения проверяются отдельно.
+ *    напечатано международное имя) и подписи единиц измерения латиницей
+ *    (`UNIT_SYMBOL_KEYS`: `timelapse.settings.px` — «px»). Все исключения
+ *    проверяются отдельно.
  * 4. **Ленивое вычисление текста (ошибка ebed42d3).** `t()`/`tp()` не
  *    вызываются на верхнем уровне модуля: такой текст фиксирует язык импорта
  *    и не следует живой смене языка. Текст вычисляется лениво — функцией или
@@ -122,6 +124,14 @@ const PROPER_NAME_KEYS = new Set([
   'settings.theme.retronotes',
   'settings.theme.wasp',
 ]);
+
+/**
+ * Подписи единиц измерения, которые в интерфейсе пишутся международным
+ * символом латиницей (волна 17): «px» у полей группы «Параметры схемы».
+ * Список закрытый и проверяется отдельным тестом: ключ обязан существовать, а
+ * значение — быть ровно `px`; переведённые подписи сюда не попадают.
+ */
+const UNIT_SYMBOL_KEYS = new Set(['timelapse.settings.px']);
 
 /**
  * Методы массива, которые вызывают колбэк синхронно, во время самого вызова.
@@ -948,7 +958,12 @@ describe('guard: локализация renderer', () => {
       .map(([key]) => key);
     assert.deepEqual(empty, [], `Пустые значения словаря ru: ${empty.join(', ')}`);
     const nonRussian = Object.entries(ru)
-      .filter(([key]) => !PROPER_NAME_KEYS.has(key) && !KEY_LABEL_KEY_RE.test(key))
+      .filter(
+        ([key]) =>
+          !PROPER_NAME_KEYS.has(key) &&
+          !KEY_LABEL_KEY_RE.test(key) &&
+          !UNIT_SYMBOL_KEYS.has(key),
+      )
       .filter(([, value]) => !/[А-Яа-яЁё]/.test(value))
       .map(([key]) => key);
     assert.deepEqual(nonRussian, [], `Ключи без русского текста: ${nonRussian.join(', ')}`);
@@ -966,6 +981,14 @@ describe('guard: локализация renderer', () => {
     // Исключение не должно расширяться на переведённые ключи: «Стандартная»
     // в него не входит.
     assert.equal(PROPER_NAME_KEYS.has('settings.theme.current'), false);
+  });
+
+  it('исключение единиц измерения не глотает переведённые ключи', () => {
+    for (const key of UNIT_SYMBOL_KEYS) {
+      const value = (ru as Record<string, string | undefined>)[key];
+      assert.equal(value, 'px', `${key} — международный символ единицы px`);
+    }
+    assert.equal(UNIT_SYMBOL_KEYS.has('timelapse.settings.speedUnit'), false);
   });
 
   it('исключение подписей клавиш не глотает переведённые ключи', () => {
@@ -1108,7 +1131,7 @@ describe('guard: локализация renderer', () => {
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '475b5f2c18034b39';
+const SELF_SOURCE_SKELETON_HASH = '1c060afeb3f08781';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'в renderer нет русских строковых литералов вне словаря', hash: '82d05f8db757f21e' },
   { name: 'в renderer нет многострочных литералов с кириллицей вне словаря', hash: 'ca08e66d80b3ad1b' },
@@ -1116,8 +1139,9 @@ const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'каждый ключ из tp(…) есть в каталоге форм ruPlurals', hash: '99b9acffdac16b43' },
   { name: 'сбор ключей видит многострочные вызовы t()/tp()', hash: '04200857ef83002f' },
   { name: 'сбор ключей видит алиасы, namespace и реэкспорт словаря', hash: '30eec69e24ab5cc7' },
-  { name: 'каждый ключ словаря ru имеет непустой русский текст', hash: '08f475c95e198698' },
+  { name: 'каждый ключ словаря ru имеет непустой русский текст', hash: '96905e3e674e0fbf' },
   { name: 'исключение для имён собственных не глохнет: ключи живые и действительно латинские', hash: '9a2619567350cd52' },
+  { name: 'исключение единиц измерения не глотает переведённые ключи', hash: '8f79ec9b798912b2' },
   { name: 'исключение подписей клавиш не глотает переведённые ключи', hash: '22be7ab26ca4a809' },
   { name: 'детектор модульных t()/tp() различает импорт и ленивое вычисление', hash: '14420bccc4c52c14' },
   { name: 'детектор производных модульных обёрток видит цепочку своего файла', hash: 'adfbdcbc846de00c' },

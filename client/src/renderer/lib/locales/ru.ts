@@ -104,6 +104,8 @@ export const ru = {
   'action.scope.panelStructures': 'Структуры',
   /** Панель «Дневник». */
   'action.scope.panelChronicle': 'Дневник',
+  /** Панель «Таймлапс» (задача f94af44b). */
+  'action.scope.panelTimelapse': 'Таймлапс',
   /** Панель «Публикации». */
   'action.scope.panelPublications': 'Публикации',
   /** Панель «События». */
@@ -131,6 +133,8 @@ export const ru = {
   'action.app.shortcutEditor': 'Редактор сочетаний клавиш',
   /** Название действия «открыть палитру команд» (Ctrl+F1, ТП 1f6dd64f). */
   'action.app.commandPalette': 'Палитра команд',
+  /** Название действия «сделать скриншот окна» (Ctrl+F3, волна 26). */
+  'action.app.screenshot': 'Сделать скриншот',
   /** Название действия палитры «настроить сочетание текущего действия» (F2). */
   'action.palette.configureShortcut': 'Настроить сочетание',
   /** Название действия «увеличить масштаб холста». */
@@ -149,10 +153,12 @@ export const ru = {
   'action.panel.jump.plex': 'Перейти в центральную область',
   /** Название действия «перейти в ленту записей» (Ctrl+Shift+L). */
   'action.panel.jump.feed': 'Перейти в ленту записей',
-  /** Название действия «перейти в поиск на карте» (Ctrl+Shift+F). */
-  'action.panel.jump.search': 'Перейти в поиск на карте',
+  /** Название действия «перейти в поиск» (Ctrl+Shift+F; карта и таймлапс, волна 22). */
+  'action.panel.jump.search': 'Перейти в поиск',
   /** Название действия «свободный ввод на карте» — печатное нажатие начинает запрос (задача 06c04fd7). */
   'action.map.freeInput': 'Начать поиск с введённого символа',
+  /** Название действия «свободный ввод на таймлапсе» — печатное нажатие начинает запрос (волна 22, ошибка 9270fbc6). */
+  'action.timelapse.freeInput': 'Начать поиск с введённого символа',
   /** Название действия «перейти в отборы» (Ctrl+Shift+O). */
   'action.panel.jump.filters': 'Перейти в отборы',
   /** Название действия «перейти в комментарий» (Ctrl+Shift+M, задача fd1ed139). */
@@ -165,6 +171,8 @@ export const ru = {
   'action.screen.structures': 'Открыть структуры мыслей',
   /** Название действия «открыть дневник» (Alt+Shift+3, задача ff5ce798). */
   'action.screen.chronicle': 'Открыть дневник',
+  /** Название действия «открыть таймлапс» (Alt+Shift+6, задача f94af44b). */
+  'action.screen.timelapse': 'Открыть таймлапс',
   /** Название действия «открыть публикации» (Alt+Shift+4, задача ff5ce798). */
   'action.screen.publications': 'Открыть публикации',
   /** Название действия «открыть события» (Alt+Shift+5, задача ff5ce798). */
@@ -279,6 +287,7 @@ export const ru = {
   'action.scope.attachment-picker': 'Выбор вложения',
   'action.scope.attachments': 'Панель вложений',
   'action.scope.chrono-title': 'Заголовок записи хроники',
+  'action.scope.metadata-date': 'Дата метаданных',
   'action.scope.comment-search': 'Поиск в комментарии',
   'action.scope.entity-chip': 'Чип сущности',
   'action.scope.filter-form': 'Поле отбора',
@@ -334,6 +343,8 @@ export const ru = {
   'action.attachment.rename.cancel': 'Отмена',
   'action.chronoTitle.enter': 'Подтвердить',
   'action.chronoTitle.cancel': 'Отмена',
+  'action.metadata.date.save': 'Сохранить дату',
+  'action.metadata.date.cancel': 'Отменить правку даты',
   'action.comment.searchNext': 'Следующее совпадение',
   'action.comment.searchPrevious': 'Предыдущее совпадение',
   'action.comment.searchClose': 'Закрыть поиск',
@@ -1186,6 +1197,10 @@ export const ru = {
   'shortcutEditor.group.chronicle': 'Дневник',
   /** Группа «События» (задача d08bb4b0). */
   'shortcutEditor.group.activity': 'События',
+  /** Группа «Таймлапс» (волна 23, ошибка 909ebbf3). */
+  'shortcutEditor.group.timelapse': 'Таймлапс',
+  /** Группа «Приложение» (волна 26, задача 9ad1ea8d). */
+  'shortcutEditor.group.app': 'Приложение',
   /** Группа команд редактора мысли (требование 1a4dbd86, задача d4286655). */
   'shortcutEditor.group.editor': 'Команды редактора',
   /** Подписи строк вкладок: «Вкладка N»; реестр и палитра остаются на «контейнере». */
@@ -1315,6 +1330,23 @@ export const ru = {
   'errors.serverUpdatingNoRetry': 'сервер обновляется, попробуйте позже',
   /** Пользовательская отмена операции (не сетевой сбой). */
   'errors.actionCancelled': 'действие отменено',
+  /**
+   * Превышение бюджета обхода «в иерархии» по числу узлов (ошибка d7334ead):
+   * `details.reason === 'hierarchy_budget'`, `cause = 'max_nodes'`.
+   * `%1` — `collected` (собрано мыслей), `%2` — `limit` (предел узлов).
+   */
+  'errors.hierarchyBudget':
+    'Отбор слишком велик: найдено %1 мыслей (предел %2). Сузьте условие — ограничьте типы связей или выберите корень поменьше',
+  /**
+   * Превышение бюджета обхода «в иерархии» по времени (`cause = 'timeout'`,
+   * ошибка d7334ead). `%1` — предел в секундах (`limit` — миллисекунды),
+   * `%2` — `collected`.
+   */
+  'errors.hierarchyBudgetTimeout':
+    'Отбор слишком велик: обход иерархии не уложился в %1 с (собрано %2 мыслей). Сузьте условие — ограничьте типы связей или выберите корень поменьше',
+  /** `hierarchy_budget` от сервера без чисел (`collected`/`cause` не пришли). */
+  'errors.hierarchyBudgetGeneric':
+    'Отбор слишком велик. Сузьте условие — ограничьте типы связей или выберите корень поменьше',
   /**
    * Свойство-связь: имя адресует обе стороны, обе живые, а сторона не указана
    * (`details.reason === 'side-required'`, ошибка d9bc6012). Серверный текст
@@ -1466,6 +1498,7 @@ export const ru = {
   'mainFailure.protocolUnsupportedNoScheme': 'протокол не поддерживается',
   'mainFailure.openFailed': 'система не смогла открыть объект',
   'mainFailure.writeFailed': 'ошибка записи файла',
+  'mainFailure.invalidData': 'некорректные данные файла',
   'mainFailure.printFailed': 'ошибка подготовки PDF',
   'mainFailure.serverLogMissing': 'Файлы журнала сервера не найдены.',
   'mainFailure.attachmentNotFound': 'файл не найден на этом компьютере, а сервер не подключён',
@@ -1477,6 +1510,10 @@ export const ru = {
   'dialog.savePdf.filter': 'Файлы PDF',
   'dialog.saveServerLog.title': 'Сохранить журнал сервера',
   'dialog.saveExport.title': 'Сохранить экспорт',
+  'dialog.saveScreenshot.title': 'Сохранить скриншот',
+  'dialog.saveScreenshot.filter': 'Изображение PNG',
+  'dialog.saveVideo.title': 'Сохранить ролик',
+  'dialog.saveVideo.filter': 'Видеофайл',
   'dialog.pickArchive.title': 'Выбрать .etnx архив',
   'dialog.pickArchive.filter': 'Экспорт ETN (.etnx, .zip)',
   'dialog.imagePicker.title': 'Выбрать изображение',
@@ -1952,6 +1989,8 @@ export const ru = {
   'netMenu.showEditor': 'Показать редактор мысли',
   /** Скрыть показанный редактор мысли. */
   'netMenu.hideEditor': 'Скрыть редактор мысли',
+  /** Сделать скриншот окна (волна 26, задача 9ad1ea8d). */
+  'netMenu.screenshot': 'Сделать скриншот',
 
   // -- Пользовательское меню (screens/workspace-menus.ts) ------------------
   /** Админ-панель (только для админа). */
@@ -3159,6 +3198,7 @@ export const ru = {
   'workspace.view.map': 'Карта мыслей',
   'workspace.view.structures': 'Структуры мыслей',
   'workspace.view.chronicle': 'Дневник',
+  'workspace.view.timelapse': 'Таймлапс',
   'workspace.view.activity': 'События',
   'workspace.view.publications': 'Публикации',
   'workspace.searchPlaceholder': 'Поиск по сети',
@@ -3184,10 +3224,103 @@ export const ru = {
   // объявление в своём экранном модуле.
   'panel.structures': 'Структуры',
   'panel.chronicle': 'Дневник',
+  'panel.timelapse': 'Таймлапс',
   'panel.publications': 'Публикации',
   'panel.publicationsReader': 'Чтение публикации',
   'panel.activity': 'Активность',
   'panel.filters': 'Отборы',
+  // Панели частей вида «Таймлапс» (волна 23, ошибка 909ebbf3).
+  'panel.timelapse.toolbar': 'Панель инструментов таймлапса',
+  'panel.timelapse.diary': 'Лента дневниковых записей',
+  'panel.timelapse.timeline': 'Полоса времени',
+  // Вид «Таймлапс» (задача f94af44b, волна 1 ТП aa432b2b; волна 3 — задача
+  // 17938f0d: полоса времени, настройки, поиск, «Старт»/«Стоп»).
+  'timelapse.stub.title': 'Таймлапс сети',
+  'timelapse.stub.hint':
+    'Здесь появится граф истории сети. Нажмите «Старт», чтобы запустить перемотку с начала диапазона.',
+  'timelapse.empty.title': 'История сети пуста',
+  'timelapse.empty.hint': 'В сети ещё нет мыслей — таймлапсу нечего показывать.',
+  'timelapse.retry': 'Повторить',
+  'timelapse.strip.slider': 'Позиция на полосе времени',
+  'timelapse.strip.date': 'Дата на полосе времени',
+  'timelapse.strip.skipping': 'Перемотка…',
+  'timelapse.strip.start': 'В начало',
+  'timelapse.strip.end': 'В конец',
+  'timelapse.month.1': 'янв.',
+  'timelapse.month.2': 'фев.',
+  'timelapse.month.3': 'мар.',
+  'timelapse.month.4': 'апр.',
+  'timelapse.month.5': 'май',
+  'timelapse.month.6': 'июн.',
+  'timelapse.month.7': 'июл.',
+  'timelapse.month.8': 'авг.',
+  'timelapse.month.9': 'сен.',
+  'timelapse.month.10': 'окт.',
+  'timelapse.month.11': 'ноя.',
+  'timelapse.month.12': 'дек.',
+  'timelapse.search.placeholder': 'Найти мысль…',
+  'timelapse.search.ariaLabel': 'Поиск мысли на таймлапсе',
+  'timelapse.search.header': 'Мысли',
+  'timelapse.settings.button': 'Настройки таймлапса',
+  'timelapse.settings.title': 'Настройки таймлапса',
+  'timelapse.settings.groupScale': 'Масштаб и ограничения',
+  'timelapse.settings.groupGraph': 'Параметры схемы',
+  'timelapse.settings.groupPlayback': 'Параметры воспроизведения',
+  'timelapse.settings.minNameWidth': 'Минимальный размер мысли для отображения текста',
+  'timelapse.settings.maxNameWidth': 'Максимальная ширина подписи мысли',
+  'timelapse.settings.px': 'px',
+  'timelapse.settings.scale': 'Детальность полосы хронологии',
+  'timelapse.settings.speed': 'Скорость',
+  'timelapse.settings.speedUnit': 'дней в секунду',
+  'timelapse.settings.quality': 'Качество ролика',
+  'timelapse.settings.linkFilter': 'Показывать типы связей:',
+  'timelapse.settings.linkFilterAll': 'все типы',
+  'timelapse.settings.linkFilterReset': 'Сбросить до всех типов',
+  'timelapse.settings.linkFilterDialogTitle': 'Фильтр типов связей таймлапса',
+  'timelapse.settings.period': 'Отображаемый период',
+  'timelapse.settings.periodFrom': 'Начало',
+  'timelapse.settings.periodTo': 'Окончание',
+  'timelapse.settings.periodBoundUnbounded': 'Без ограничений',
+  'timelapse.settings.periodBoundToday': 'Текущая дата',
+  'timelapse.settings.periodBoundDate': 'Указанная дата',
+  'timelapse.settings.periodDateTitle': 'Дата границы периода',
+  'timelapse.settings.hideInactive': 'Скрывать неактуальные мысли',
+  'timelapse.settings.showDiary': 'Показывать дневниковые записи',
+  'timelapse.settings.previewNew': 'Предварительный показ новых мыслей',
+  'timelapse.filterPanel.toggle': 'Условия отбора мыслей',
+  'timelapse.filterPanel.setFilter': 'Установить отбор',
+  'timelapse.scale.day': 'День',
+  'timelapse.scale.week': 'Неделя',
+  'timelapse.scale.month': 'Месяц',
+  'timelapse.quality.720p': '720p — экономное',
+  'timelapse.quality.1080p': 'Full HD — стандартное',
+  'timelapse.quality.4k': '4K — максимальное',
+  'timelapse.action.start': 'Старт',
+  'timelapse.action.stop': 'Стоп',
+  'timelapse.action.fitNetwork': 'Вписать сеть',
+  'timelapse.filter.failed': 'Не удалось получить отбор мыслей: %1',
+  'timelapse.engine.unavailable': 'Не удалось запустить движок таймлапса.',
+  'timelapse.record.label': 'Запись',
+  'timelapse.record.toggle': 'Записывать ролик при воспроизведении',
+  'timelapse.export.saveFailed': 'Не удалось сохранить файл: %1',
+  'timelapse.export.saved': 'Файл сохранён: %1',
+  'timelapse.export.recordStartFailed': 'Не удалось начать запись ролика',
+  'timelapse.export.recordFailed': 'Не удалось записать ролик',
+  'action.timelapse.play': 'Старт/Стоп таймлапса',
+  'action.timelapse.jumpStart': 'Перейти к началу диапазона',
+  'action.timelapse.jumpEnd': 'Перейти к концу диапазона',
+  'action.timelapse.recordToggle': 'Переключить запись ролика',
+  'action.timelapse.settings': 'Открыть настройки таймлапса',
+  'action.timelapse.fitNetwork': 'Вписать сеть в холст',
+  'action.timelapse.toggleHideInactive': 'Скрывать или показать неактуальные мысли',
+  'action.timelapse.toggleShowDiary': 'Показывать или скрыть дневниковые записи',
+  // Скриншот окна — глобальная команда `app.screenshot` (волна 26, задача
+  // 9ad1ea8d): тексты нейтральные, без слова «таймлапс».
+  'screenshot.copied': 'Скриншот скопирован в буфер обмена',
+  'screenshot.clipboardFailed': 'Не удалось скопировать скриншот в буфер обмена',
+  'screenshot.captureFailed': 'Не удалось снять скриншот окна',
+  'screenshot.saveFailed': 'Не удалось сохранить файл: %1',
+  'screenshot.saved': 'Файл сохранён: %1',
 
   // ------------------------------------------------------------------------
   // Литералы экранов, панелей и меню (задача 3c9f23dc)
@@ -4257,6 +4390,9 @@ export const ru = {
   'metadata.copyIdBuferObmena': 'Скопировать ID в буфер обмена',
   'metadata.idSkopirovan': 'ID скопирован.',
   'metadata.edit': '(правка: %1)',
+  'metadata.dateEditHint': 'Двойной клик — изменить дату',
+  'metadata.dateNotFuture': 'Дата не может быть в будущем.',
+  'metadata.dateEarlierThanCreated': 'Дата изменения не может быть раньше даты создания.',
 
   // -- calendar ----------------------------------------------------------
   'calendar.pn': 'Пн',
@@ -5204,5 +5340,16 @@ export const ruPlurals = {
     few: '%1 вхождения',
     many: '%1 вхождений',
     other: '%1 вхождения',
+  },
+  /**
+   * Фильтр типов связей таймлапса — индикатор «n типов из <всего>» (волна 15):
+   * `%1` — число выбранных типов, `%2` — всего (не-корневые типы связей
+   * плюс строка «Структура»).
+   */
+  'plurals.timelapseLinkFilterCount': {
+    one: '%1 тип из %2',
+    few: '%1 типа из %2',
+    many: '%1 типов из %2',
+    other: '%1 типа из %2',
   },
 } satisfies PluralCatalog;

@@ -63,6 +63,7 @@ const EXPECTED_MODULES = [
   'styles/layers.css',
   'styles/screens/events.css',
   'styles/screens/publications.css',
+  'styles/screens/timelapse.css',
   'styles/legacy.css',
 ];
 
@@ -256,7 +257,7 @@ describe('guard: модульный styles.css (de23c709)', () => {
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = 'd1fc02dd24a7a9db';
+const SELF_SOURCE_SKELETON_HASH = '4cab83ffa5064f2d';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'манифест не содержит правил — только комментарии и @import', hash: 'b22c2497ef047b49' },
   { name: 'порядок @import совпадает со снимком состава модулей', hash: '1f26045549d5e228' },

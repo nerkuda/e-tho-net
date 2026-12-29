@@ -259,6 +259,8 @@ export interface LinkCreateInput {
     title?: string | null;
     body_md: string;
   };
+  /** Дата правки истории (0.18.1, задача a9928f79): created_at новой связи. */
+  edit_date?: string;
 }
 
 /** Input accepted by `PATCH /links/{id}` (03-server-api.md §7.1). Also the
@@ -276,6 +278,20 @@ export interface LinkUpdateInput {
   active?: boolean;
   /** «Поместить в корзину» / «Вернуть из корзины» (03-server-api.md §7.1). */
   marked_for_deletion?: boolean;
+  /** Дата правки истории из таймлапса (0.18.1, задача a9928f79). */
+  edit_date?: string;
+  /**
+   * Ручная дата создания (волна 24б, ошибка a1b2ea26, требование 233d7c63):
+   * переопределяет `created_at`/`created_at_ms`; не в будущем. Явная ручная
+   * дата перекрывает автоподстановку `edit_date`.
+   */
+  created_at?: string;
+  /**
+   * Ручная дата изменения (волна 24б): `updated_at`/`updated_at_ms` и
+   * `actuality_changed_at` = выбранному значению; не в будущем и не раньше
+   * даты создания. Следующая обычная правка снова ставит `updated_at = now`.
+   */
+  updated_at?: string;
 }
 
 /** A typed group of links returned for the editor (03-server-api.md §7.2). */

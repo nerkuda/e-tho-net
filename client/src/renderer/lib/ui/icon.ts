@@ -27,6 +27,7 @@ import {
   BookOpen,
   Calendar,
   CalendarDays,
+  Camera,
   CheckCheck,
   ChevronDown,
   ChevronsDown,
@@ -57,6 +58,7 @@ import {
   ListTree,
   Loader,
   Menu,
+  Maximize,
   MessageSquareCode,
   Minus,
   Network,
@@ -64,6 +66,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
+  Play,
   Plus,
   Replace,
   RotateCcw,
@@ -71,7 +74,10 @@ import {
   Scissors,
   Search,
   Settings,
+  SkipBack,
+  SkipForward,
   Split,
+  Square,
   SquareCode,
   Strikethrough,
   Table,
@@ -83,6 +89,7 @@ import {
   Underline,
   Undo2,
   User,
+  Video,
   Waypoints,
   X,
 } from 'lucide';
@@ -185,7 +192,18 @@ export type IconName =
   | 'pencil'
   | 'external-link'
   | 'focus'
-  | 'hash';
+  | 'hash'
+  // Кнопки таймлапса (0.18.1, задача ff013396, ревизия 6): Play/Square —
+  // «Старт»/«Стоп», SkipBack/SkipForward — к началу/концу шкалы, Video —
+  // переключатель записи ролика, Maximize — «Вписать сеть», Camera — кнопка
+  // «Сделать скриншот» (волна 24, требование 44ab45ce).
+  | 'play'
+  | 'stop'
+  | 'skip-back'
+  | 'skip-forward'
+  | 'video'
+  | 'maximize'
+  | 'camera';
 
 /**
  * Значки обвязки: kebab-имя проекта → узел Lucide (`IconNode`). Именованные
@@ -266,6 +284,13 @@ const CHROME_ICONS: Record<IconName, IconNode> = {
   'external-link': ExternalLink,
   focus: Crosshair,
   hash: Hash,
+  play: Play,
+  stop: Square,
+  'skip-back': SkipBack,
+  'skip-forward': SkipForward,
+  video: Video,
+  maximize: Maximize,
+  camera: Camera,
 };
 
 /** Имена значков обвязки — каталог в порядке объявления. */
@@ -346,6 +371,40 @@ export function renderIcon(name: IconName, options: IconOptions = {}): SVGSVGEle
  */
 export function svgIcon(name: IconName, size = 16): SVGSVGElement {
   return renderIcon(name, { size });
+}
+
+/**
+ * Сериализует значок фасада в автономную SVG-разметку для растрового кэша
+ * (экспорт таймлапса, задача de752e56, ОВ10 вариант А): клон получает `xmlns`
+ * и размер 64×64, вычисленные цвета (включая `currentColor` и `var(...)`
+ * инлайн-стилей) переносятся явными атрибутами — в автономном изображении
+ * переменные страницы недоступны.
+ */
+export function serializeIconForRaster(svg: SVGSVGElement): string {
+  try {
+    const clone = svg.cloneNode(true) as SVGSVGElement;
+    clone.setAttribute('xmlns', SVG_NS);
+    clone.setAttribute('width', '64');
+    clone.setAttribute('height', '64');
+    const origNodes: Element[] = [svg, ...Array.from(svg.querySelectorAll('*'))];
+    const cloneNodes: Element[] = [clone, ...Array.from(clone.querySelectorAll('*'))];
+    for (let i = 0; i < origNodes.length; i += 1) {
+      const orig = origNodes[i];
+      const target = cloneNodes[i];
+      if (orig === undefined || target === undefined) continue;
+      const cs = getComputedStyle(orig);
+      const stroke = cs.stroke;
+      if (stroke !== '') target.setAttribute('stroke', stroke);
+      const fill = cs.fill;
+      if (fill !== '') target.setAttribute('fill', fill);
+      if (cs.color !== '') target.setAttribute('color', cs.color);
+      const inline = target.getAttribute('style');
+      if (inline !== null && inline.includes('var(')) target.removeAttribute('style');
+    }
+    return new XMLSerializer().serializeToString(clone);
+  } catch {
+    return '';
+  }
 }
 
 /** Проверка, что строка — имя значка обвязки. */

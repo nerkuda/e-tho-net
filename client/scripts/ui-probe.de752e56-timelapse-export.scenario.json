@@ -1,0 +1,266 @@
+{
+  "name": "de752e56-timelapse-export",
+  "description": "GUI-сценарий задачи de752e56 (волна 5 ТП aa432b2b, сценарий 01bd76fd «похвастаться сетью»): экспорт таймлапса. Волна 26 (задача 9ad1ea8d): кнопки «Скриншот» в панели таймлапса больше нет — снимок окна запускается глобальной командой `app.screenshot`: пункт «Сделать скриншот» в меню «Мыслесеть» (с показом сочетания Ctrl+F3), палитра Ctrl+F1 (`action:app.screenshot`) и сочетание Ctrl+F3 с любого экрана. Проверяет DOM-уровень без живой записи ролика (скрытое окно тормозит rAF — ролик пользователь проверяет на видимом клиенте): переключатель записи у полосы времени (ревизия 6), доступность по готовности истории; кнопки скриншота в тулбаре и атрибута стенда нет; меню — пункт «Сделать скриншот» с сочетанием Ctrl+F3 в конце меню и запуском снимка: первый вызов с отменённым диалогом показывает в статусной строке «Скриншот скопирован в буфер обмена» (одновременное чтение ОС-буфера в стенде недоступно — буфер не читается ни Electron, ни PowerShell этого окружения); палитра показывает `action:app.screenshot` доступным; Ctrl+F3 — второй снимок предлагает сохранение в {{workDir}}/etn-shot.png (стаб showSaveDialog, шаг fileLog сверяет два вызова с заголовком и фильтром PNG); сохранённый PNG проверяется после прогона (логотип ETN в левом нижнем углу). Затем переключатель записи включается и снимается без записи; на «сегодня» при включённой записи «Старт» ничего не делает (310a577c). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.de752e56-timelapse-export.scenario.json --work .tmp/de752e56/stand --out .tmp/de752e56/out.",
+  "timeout": 240000,
+  "stand": {
+    "stubMain": true,
+    "scenarioSeed": "ui-probe.17938f0d-timelapse-seed.mjs",
+    "dialogQueue": [
+      {
+        "canceled": true
+      },
+      {
+        "canceled": false,
+        "filePath": "{{workDir}}/etn-shot.png"
+      }
+    ]
+  },
+  "texts": {
+    "screenshot": { "ru": "Сделать скриншот", "en": "Take screenshot", "zh": "截图" },
+    "recordToggle": {
+      "ru": "Записывать ролик при воспроизведении",
+      "en": "Record video during playback",
+      "zh": "播放时录制视频"
+    },
+    "savedPrefix": {
+      "ru": "Файл сохранён: ",
+      "en": "File saved: ",
+      "zh": "文件已保存："
+    },
+    "copied": {
+      "ru": "Скриншот скопирован в буфер обмена",
+      "en": "Screenshot copied to clipboard",
+      "zh": "截图已复制到剪贴板"
+    },
+    "saveScreenshotTitle": {
+      "ru": "Сохранить скриншот",
+      "en": "Save screenshot",
+      "zh": "保存截图"
+    },
+    "saveScreenshotFilter": {
+      "ru": "Изображение PNG",
+      "en": "PNG image",
+      "zh": "PNG 图像"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.view-switch') !== null"
+    },
+    { "name": "switch-to-timelapse", "key": "6", "modifiers": ["alt", "shift"] },
+    {
+      "name": "timelapse-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.timelapse-view[data-timelapse-history-state=\"ready\"]') !== null"
+    },
+    {
+      "name": "engine-ready",
+      "timeout": 30000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const c = document.querySelector('.timelapse-canvas'); return c !== null && c.dataset.timelapseEngine === 'force-graph' && Number(c.dataset.timelapseOpenMs || '0') > 0 && view.dataset.timelapseExportBusy === 'false'; })()"
+    },
+    {
+      "name": "export-controls",
+      "probe": "(() => { const bar = document.querySelector('.timelapse-toolbar'); const rec = document.querySelector('.timestrip-record'); const view = document.querySelector('.timelapse-view'); return { toolbarPresent: bar !== null, screenshotNotInToolbar: bar?.querySelector('.timelapse-screenshot-btn') === null, recordInStrip: rec !== null && rec.closest('.timestrip-controls') !== null, recordNotInToolbar: bar?.querySelector('.timestrip-record') === null, fitInToolbar: bar?.querySelector('.timelapse-fit-btn') !== null, recordIcon: rec !== null && rec.querySelector('svg') !== null, recordTitle: rec?.getAttribute('aria-label') === '{{text:recordToggle}}', recordPressedFalse: rec?.getAttribute('aria-pressed') === 'false', recordEnabled: rec !== null && !rec.disabled, screenshotDisabledAttrGone: view?.dataset.timelapseScreenshotDisabled === undefined, recordDisabledAttr: view?.dataset.timelapseRecordDisabled === 'false', recordArmedFalse: view?.dataset.timelapseRecordArmed === 'false', notRecording: view?.dataset.timelapseRecording === 'false', exportIdle: view?.dataset.timelapseExportBusy === 'false', playEnabled: view?.dataset.timelapsePlayDisabled === 'false' }; })()",
+      "expect": {
+        "toolbarPresent": true,
+        "screenshotNotInToolbar": true,
+        "recordInStrip": true,
+        "recordNotInToolbar": true,
+        "fitInToolbar": true,
+        "recordIcon": true,
+        "recordTitle": true,
+        "recordPressedFalse": true,
+        "recordEnabled": true,
+        "screenshotDisabledAttrGone": true,
+        "recordDisabledAttr": true,
+        "recordArmedFalse": true,
+        "notRecording": true,
+        "exportIdle": true,
+        "playEnabled": true
+      }
+    },
+    {
+      "name": "open-net-menu",
+      "probe": "(() => { const list = [...document.querySelectorAll('.toolbar button[data-menu-trigger=\"1\"]')]; const btn = list[list.length - 1]; if (btn === undefined) return 'no-button'; btn.click(); return 'ok'; })()"
+    },
+    {
+      "name": "net-menu-open",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.menu .menu-item[data-action-id=\"app.screenshot\"]') !== null"
+    },
+    {
+      "name": "net-menu-screenshot-item",
+      "probe": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const row = rows.find((r) => r.getAttribute('data-action-id') === 'app.screenshot') ?? null; if (row === null) return { found: false }; const label = (row.querySelector('.menu-item-label')?.textContent || '').trim(); const chord = (row.querySelector('.menu-item-chord')?.textContent || '').trim(); return { found: true, label: label, chord: chord, disabled: row.classList.contains('menu-item-disabled'), lastItem: row === rows[rows.length - 1] }; })()",
+      "expect": {
+        "found": true,
+        "label": "{{text:screenshot}}",
+        "chord": "Ctrl+F3",
+        "disabled": false,
+        "lastItem": true
+      }
+    },
+    { "name": "take-screenshot-menu", "click": ".menu .menu-item[data-action-id=\"app.screenshot\"]" },
+    {
+      "name": "copied-status",
+      "timeout": 15000,
+      "waitFor": "(() => { const m = document.querySelector('.sb-message'); return (m?.title || '') === '{{text:copied}}'; })()"
+    },
+    {
+      "name": "clipboard-write-ok",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const m = document.querySelector('.sb-message'); const errors = [...document.querySelectorAll('.notice')].map((n) => (n.querySelector('.notice-text')?.textContent || '').trim()); return { statusIsCopied: (m?.title || '') === '{{text:copied}}', errorNotices: errors.length, menuClosed: document.querySelector('.menu') === null, exportIdle: view.dataset.timelapseExportBusy === 'false', notSavedYet: !(m?.title || '').includes('etn-shot.png') }; })()",
+      "expect": {
+        "statusIsCopied": true,
+        "errorNotices": 0,
+        "menuClosed": true,
+        "exportIdle": true,
+        "notSavedYet": true
+      }
+    },
+    { "name": "palette-open", "key": "F1", "modifiers": ["ctrl"] },
+    {
+      "name": "palette-visible",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "palette-screenshot-row",
+      "probe": "(() => { const n = document.querySelector('.command-palette-row[data-key=\"action:app.screenshot\"]'); return { present: n !== null, available: n?.dataset.available ?? '' }; })()",
+      "expect": { "present": true, "available": "true" }
+    },
+    { "name": "palette-close", "key": "Escape" },
+    {
+      "name": "palette-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    { "name": "take-screenshot-chord", "key": "F3", "modifiers": ["ctrl"] },
+    {
+      "name": "screenshot-saved-status",
+      "timeout": 30000,
+      "waitFor": "(() => { const m = document.querySelector('.sb-message'); const title = m?.title || ''; return title.startsWith('{{text:savedPrefix}}') && title.includes('etn-shot.png'); })()"
+    },
+    {
+      "name": "screenshot-result",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timestrip-record'); const title = document.querySelector('.sb-message')?.title || ''; const errors = [...document.querySelectorAll('.notice')].map((n) => (n.querySelector('.notice-text')?.textContent || '').trim()); return { savedInStatus: title.startsWith('{{text:savedPrefix}}') && title.includes('etn-shot.png'), errorNotices: errors.length, noScreenshotButton: document.querySelector('.timelapse-screenshot-btn') === null, exportIdle: view.dataset.timelapseExportBusy === 'false', recordingFalse: view.dataset.timelapseRecording === 'false', recordPressedFalse: rec?.getAttribute('aria-pressed') === 'false', armedFalse: view.dataset.timelapseRecordArmed === 'false' }; })()",
+      "expect": {
+        "savedInStatus": true,
+        "errorNotices": 0,
+        "noScreenshotButton": true,
+        "exportIdle": true,
+        "recordingFalse": true,
+        "recordPressedFalse": true,
+        "armedFalse": true
+      }
+    },
+    { "name": "arm-record", "click": ".timestrip-record" },
+    {
+      "name": "record-armed",
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timestrip-record'); return rec?.getAttribute('aria-pressed') === 'true' && view?.dataset.timelapseRecordArmed === 'true'; })()"
+    },
+    {
+      "name": "armed-state",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timestrip-record'); const play = document.querySelector('.timestrip-play'); return { pressedTrue: rec?.getAttribute('aria-pressed') === 'true', armedTrue: view.dataset.timelapseRecordArmed === 'true', notRecordingYet: view.dataset.timelapseRecording === 'false', recordEnabled: rec !== null && !rec.disabled, playEnabled: play !== null && !play.disabled && view.dataset.timelapsePlayDisabled === 'false', exportIdle: view.dataset.timelapseExportBusy === 'false' }; })()",
+      "expect": {
+        "pressedTrue": true,
+        "armedTrue": true,
+        "notRecordingYet": true,
+        "recordEnabled": true,
+        "playEnabled": true,
+        "exportIdle": true
+      }
+    },
+    { "name": "disarm-record", "click": ".timestrip-record" },
+    {
+      "name": "record-disarmed",
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timestrip-record'); return rec?.getAttribute('aria-pressed') === 'false' && view?.dataset.timelapseRecordArmed === 'false'; })()"
+    },
+    {
+      "name": "move-to-today",
+      "eval": "(() => { const d = new Date(); const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; const inp = document.querySelector('.timestrip-controls .timestrip-date input'); if (inp === null) throw new Error('no-date-input'); inp.value = iso; inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('blur', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "at-today",
+      "timeout": 30000,
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); return view?.dataset.timelapseAtToday === 'true'; })()"
+    },
+    {
+      "name": "today-controls",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timestrip-record'); const play = document.querySelector('.timestrip-play'); return { atToday: view.dataset.timelapseAtToday === 'true', playDisabled: play !== null && play.disabled === true && view.dataset.timelapsePlayDisabled === 'true', recordEnabledAtToday: rec !== null && !rec.disabled, recordingFalse: view.dataset.timelapseRecording === 'false', armedFalse: view.dataset.timelapseRecordArmed === 'false' }; })()",
+      "expect": {
+        "atToday": true,
+        "playDisabled": true,
+        "recordEnabledAtToday": true,
+        "recordingFalse": true,
+        "armedFalse": true
+      }
+    },
+    { "name": "today-arm-record", "click": ".timestrip-record" },
+    {
+      "name": "today-armed",
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timestrip-record'); return rec?.getAttribute('aria-pressed') === 'true' && view?.dataset.timelapseRecordArmed === 'true'; })()"
+    },
+    {
+      "name": "today-start-does-nothing",
+      "probe": "(async () => { const view = document.querySelector('.timelapse-view'); const play = document.querySelector('.timestrip-play'); const rec = document.querySelector('.timestrip-record'); const before = { playDisabled: play.disabled, playing: view.dataset.timelapsePlaying, recording: view.dataset.timelapseRecording, armed: view.dataset.timelapseRecordArmed, pressed: rec?.getAttribute('aria-pressed') }; play.click(); await new Promise((r) => setTimeout(r, 600)); return { playDisabled: before.playDisabled === true && play.disabled === true && view.dataset.timelapsePlayDisabled === 'true', playingStayedFalse: before.playing === 'false' && view.dataset.timelapsePlaying === 'false', recordingStayedFalse: before.recording === 'false' && view.dataset.timelapseRecording === 'false', armedStayed: before.armed === 'true' && view.dataset.timelapseRecordArmed === 'true', pressedStayed: before.pressed === 'true' && rec?.getAttribute('aria-pressed') === 'true', exportIdle: view.dataset.timelapseExportBusy === 'false' }; })()",
+      "expect": {
+        "playDisabled": true,
+        "playingStayedFalse": true,
+        "recordingStayedFalse": true,
+        "armedStayed": true,
+        "pressedStayed": true,
+        "exportIdle": true
+      }
+    },
+    { "name": "today-disarm-record", "click": ".timestrip-record" },
+    {
+      "name": "today-disarmed",
+      "waitFor": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timestrip-record'); return rec?.getAttribute('aria-pressed') === 'false' && view?.dataset.timelapseRecordArmed === 'false'; })()"
+    },
+    {
+      "name": "save-dialog-log",
+      "fileLog": {
+        "file": "{{dialogLog}}",
+        "expect": [
+          {
+            "kind": "showSaveDialog",
+            "title": "{{text:saveScreenshotTitle}}",
+            "filterNames": ["{{text:saveScreenshotFilter}}"]
+          },
+          {
+            "kind": "showSaveDialog",
+            "title": "{{text:saveScreenshotTitle}}",
+            "filterNames": ["{{text:saveScreenshotFilter}}"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "final-clean",
+      "probe": "(() => { const view = document.querySelector('.timelapse-view'); const rec = document.querySelector('.timestrip-record'); const errors = [...document.querySelectorAll('.notice')].map((n) => (n.querySelector('.notice-text')?.textContent || '').trim()); return { errorNotices: errors.length, armingCleared: view.dataset.timelapseRecordArmed === 'false' && rec?.getAttribute('aria-pressed') === 'false', notRecording: view.dataset.timelapseRecording === 'false', recordEnabled: rec !== null && !rec.disabled, exportIdle: view.dataset.timelapseExportBusy === 'false' }; })()",
+      "expect": {
+        "errorNotices": 0,
+        "armingCleared": true,
+        "notRecording": true,
+        "recordEnabled": true,
+        "exportIdle": true
+      }
+    }
+  ]
+}

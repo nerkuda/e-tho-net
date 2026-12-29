@@ -15,6 +15,8 @@ import type {
   ExportPdfResult,
   OpenErrorCode,
   OpenResult,
+  SaveBinaryErrorCode,
+  SaveBinaryFileResult,
   SaveFileErrorCode,
   SaveFileResult,
 } from '../../main/ipc/contract.js';
@@ -53,6 +55,18 @@ export function openErrorText(code: OpenErrorCode, scheme?: string): string {
 /** Текст отказа сохранения/печати файла по коду. */
 export function saveErrorText(code: SaveFileErrorCode): string {
   return t(SAVE_ERROR_KEYS[code]);
+}
+
+/** Код отказа сохранения бинарного экспорта (`system.saveBinaryFile`) → ключ словаря. */
+const SAVE_BINARY_ERROR_KEYS: Readonly<Record<SaveBinaryErrorCode, MessageKey>> = {
+  invalid_data: 'mainFailure.invalidData',
+  write_failed: 'mainFailure.writeFailed',
+};
+
+/** Текст отказа сохранения бинарного файла экспорта (таймлапс). */
+export function saveBinaryResultFailure(result: SaveBinaryFileResult): string | null {
+  if (result.status !== 'error') return null;
+  return t(SAVE_BINARY_ERROR_KEYS[result.code]);
 }
 
 /**
@@ -101,6 +115,22 @@ export function serverLogDialogLabels(): DialogLabels {
 /** Диалог сохранения файла экспорта (выгрузка и выбор пути заранее). */
 export function exportDialogLabels(): DialogLabels {
   return { title: t('dialog.saveExport.title') };
+}
+
+/** Диалог сохранения скриншота таймлапса (PNG с логотипом ETN). */
+export function screenshotDialogLabels(): DialogLabels {
+  return {
+    title: t('dialog.saveScreenshot.title'),
+    filterName: t('dialog.saveScreenshot.filter'),
+  };
+}
+
+/** Диалог сохранения ролика таймлапса (WebM или MP4 по сборке). */
+export function videoDialogLabels(): DialogLabels {
+  return {
+    title: t('dialog.saveVideo.title'),
+    filterName: t('dialog.saveVideo.filter'),
+  };
 }
 
 /** Диалог выбора архива `.etnx` для импорта. */

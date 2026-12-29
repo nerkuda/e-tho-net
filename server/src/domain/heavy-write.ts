@@ -233,6 +233,8 @@ export interface ThoughtsBatchInput {
   bulk?: WriteThoughtBatchBulkArgs;
   /** Аргументы локальной операции связи с фокусом. */
   focus?: WriteThoughtBatchFocusArgs;
+  /** Дата правки истории (ADR 5f1e4ad0), уже проверенная фасадом. */
+  edit_date?: string;
 }
 
 /**
@@ -261,6 +263,7 @@ export async function runThoughtsBatch(
     op: input.op,
     ...(input.bulk !== undefined ? { bulk: input.bulk } : {}),
     ...(input.focus !== undefined ? { focus: input.focus } : {}),
+    ...(input.edit_date !== undefined ? { edit_date: input.edit_date } : {}),
   };
   const ctx: WriteJournalContext = {
     networkId: fx.networkId,

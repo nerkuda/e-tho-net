@@ -31,6 +31,16 @@ import {
   type UntypedLinkItem,
 } from '@etn/shared';
 
+import {
+  activeEditDate,
+  assertMetadataDatesOrder,
+  creationHistoryMoment,
+  editHistoryMoment,
+  resolveEditDate,
+  resolveMetadataDates,
+  withEditDate,
+} from './history-date.js';
+
 import type { NetworkDb } from '../db/network-db.js';
 import { isBaseContext, materializeTombstone } from '../db/layer-write.js';
 import { listLinkChildHoldingLayers, listLinkHoldingLayers } from './holding-layers.js';
@@ -405,7 +415,7 @@ export function createLink(
   }
   const typeId = input.type_id ?? null;
 
-  return ndb.transaction(() => {
+  const write = (): Link => ndb.transaction(() => {
     // Both endpoints must exist.
     const src = ndb.prepare('SELECT 1 FROM thoughts_v WHERE id = ?').get(input.source_id);
     if (!src) {
@@ -443,6 +453,7 @@ export function createLink(
 
     const nowMs = Date.now();
     const now = new Date(nowMs).toISOString();
+    const hist = creationHistoryMoment(ndb, { nowMs, now });
     let id: string;
     if (twin !== null) {
       // Корзинное ребро той же тройки восстанавливается, а не дублируется
@@ -466,8 +477,9 @@ export function createLink(
         .prepare(
           `INSERT INTO links (id, layer_id, source_id, target_id, type_id, position, color, style, width, active, version,
                             created_at, updated_at, created_by, updated_by,
-                            created_at_ms, updated_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
+                            created_at_ms, updated_at_ms,
+                            content_changed_at, actuality_changed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -480,12 +492,14 @@ export function createLink(
           input.style ?? null,
           input.width ?? null,
           input.active === false ? 0 : 1,
-          now,
+          hist.now,
           now,
           actorUserId,
           actorUserId,
+          hist.nowMs,
           nowMs,
-          nowMs,
+          hist.now,
+          hist.now,
         );
     }
     // Task 053751b5 (0.7.2) — extend createLink to take `properties`/`comment`
@@ -510,6 +524,8 @@ export function createLink(
     }
     return getLinkOrThrow(ndb, id);
   });
+  if (input.edit_date === undefined) return write();
+  return withEditDate(ndb, resolveEditDate(input.edit_date), write);
 }
 
 // ---------------------------------------------------------------------------
@@ -554,7 +570,11 @@ export function updateLink(
   actorUserId: string,
   deletedAttachments?: DeletedAttachmentSnapshot[],
 ): Link {
-  return ndb.transaction(() => {
+  // Ручные даты метаданных (волна 24б, ошибка a1b2ea26, требование 233d7c63):
+  // формат и запрет будущего проверяются сразу, порядок — в транзакции по
+  // текущей/новой дате создания.
+  const metadataDates = resolveMetadataDates(changes);
+  const write = (): Link => ndb.transaction(() => {
     enforceLinkLock(ndb, id, actorUserId, [
       ...(changes.source_id === undefined ? [] : [changes.source_id]),
       ...(changes.target_id === undefined ? [] : [changes.target_id]),
@@ -582,6 +602,7 @@ export function updateLink(
         current: current.version,
       });
     }
+    assertMetadataDatesOrder(metadataDates, current.created_at);
 
     // Endpoint change (inversion): both ids must arrive together and both
     // thoughts must exist; a self-loop is rejected exactly as on create.
@@ -701,6 +722,13 @@ export function updateLink(
 
     const sets: string[] = [];
     const args: unknown[] = [];
+    // Поля дат истории (0.18.1, ADR b1a6fe13): содержимое связи — тип и концы
+    // (плюс свойства и постоянный комментарий — их пишут property-service и
+    // comment-service); актуальность — смена `active`/`marked_for_deletion`.
+    // Оформление (color/style/width) содержимым не считается.
+    let contentChanged = false;
+    let actualityChanged = false;
+    let visualChanged = false;
     if (changes.source_id !== undefined) {
       sets.push('source_id = ?');
       args.push(changes.source_id);
@@ -713,26 +741,34 @@ export function updateLink(
       sets.push('type_id = ?');
       args.push(changes.type_id);
     }
+    if (endpointsRepointed || newTypeId !== current.type_id) contentChanged = true;
     if (changes.color !== undefined) {
+      visualChanged = true;
       sets.push('color = ?');
       args.push(changes.color);
     }
     if (changes.style !== undefined) {
+      visualChanged = true;
       sets.push('style = ?');
       args.push(changes.style);
     }
     if (changes.width !== undefined) {
+      visualChanged = true;
       sets.push('width = ?');
       args.push(changes.width);
     }
     if (changes.active !== undefined) {
       sets.push('active = ?');
       args.push(changes.active ? 1 : 0);
+      if (changes.active !== current.active) actualityChanged = true;
     }
     // Mark-for-deletion (S13, 02-data-model.md §3.1.2): reversible flag + audit.
     if (changes.marked_for_deletion !== undefined) {
       const nowMs = Date.now();
       const now = new Date(nowMs).toISOString();
+      if (changes.marked_for_deletion !== current.marked_for_deletion) {
+        actualityChanged = true;
+      }
       if (changes.marked_for_deletion) {
         sets.push('marked_for_deletion = ?', 'marked_for_deletion_at = ?', 'marked_for_deletion_by = ?');
         args.push(1, now, actorUserId);
@@ -744,8 +780,44 @@ export function updateLink(
 
     const nowMs = Date.now();
     const now = new Date(nowMs).toISOString();
+    const hist = editHistoryMoment(ndb, metadataDates.createdAt ?? current.created_at, { nowMs, now });
+    if (metadataDates.createdAt !== undefined) {
+      // Ручная «Дата создания» → created_at/created_at_ms (волна 24б).
+      sets.push('created_at = ?', 'created_at_ms = ?');
+      args.push(metadataDates.createdAt, Date.parse(metadataDates.createdAt));
+    }
+    if (visualChanged && activeEditDate(ndb) !== undefined) contentChanged = true;
+    if (metadataDates.updatedAt !== undefined) {
+      // Ручная «Дата изменения» связи перекрывает edit_date: дата истории
+      // фактичности — выбранному значению; content_changed_at следует за ней,
+      // только если содержимое реально изменилось этим же PATCH.
+      sets.push('actuality_changed_at = ?');
+      args.push(metadataDates.updatedAt);
+      if (contentChanged) {
+        sets.push('content_changed_at = ?');
+        args.push(metadataDates.updatedAt);
+      }
+    } else {
+      if (contentChanged) {
+        sets.push('content_changed_at = ?');
+        args.push(hist.now);
+      }
+      if (actualityChanged) {
+        sets.push('actuality_changed_at = ?');
+        args.push(hist.now);
+      }
+    }
     sets.push('version = ?', 'updated_at = ?', 'updated_by = ?', 'updated_at_ms = ?');
-    args.push(current.version + 1, now, actorUserId, nowMs);
+    if (metadataDates.updatedAt !== undefined) {
+      args.push(
+        current.version + 1,
+        metadataDates.updatedAt,
+        actorUserId,
+        Date.parse(metadataDates.updatedAt),
+      );
+    } else {
+      args.push(current.version + 1, now, actorUserId, nowMs);
+    }
     // S4 (13-layers.md §5.1): first edit in a working layer materialises a
     // shadow copy; the UPDATE targets the connection's layer row only. A live
     // duplicate triple in the layer makes the shadow insert impossible — a clear
@@ -764,6 +836,8 @@ export function updateLink(
 
     return getLinkOrThrow(ndb, id);
   });
+  if (changes.edit_date === undefined) return write();
+  return withEditDate(ndb, resolveEditDate(changes.edit_date), write);
 }
 
 /**
@@ -823,14 +897,23 @@ function repointLinkInLayer(
   const markedChanged = changes.marked_for_deletion !== undefined;
   const nowMs = Date.now();
   const now = new Date(nowMs).toISOString();
+  const metadataDates = resolveMetadataDates(changes);
+  const hist = editHistoryMoment(ndb, metadataDates.createdAt ?? current.created_at, { nowMs, now });
+  // Ручные даты метаданных (волна 24б) переносятся на новую строку связи.
+  const createdAt = metadataDates.createdAt ?? hist.now;
+  const createdAtMs = metadataDates.createdAt !== undefined ? Date.parse(metadataDates.createdAt) : hist.nowMs;
+  const updatedAt = metadataDates.updatedAt ?? now;
+  const updatedAtMs = metadataDates.updatedAt !== undefined ? Date.parse(metadataDates.updatedAt) : nowMs;
+  const historyAt = metadataDates.updatedAt ?? hist.now;
   const newId = randomUUID();
   ndb
     .prepare(
       `INSERT INTO links (id, layer_id, source_id, target_id, type_id, position, color, style, width,
                           active, marked_for_deletion, marked_for_deletion_at, marked_for_deletion_by,
                           version, created_at, updated_at, created_by, updated_by,
-                          created_at_ms, updated_at_ms)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
+                          created_at_ms, updated_at_ms,
+                          content_changed_at, actuality_changed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       newId,
@@ -846,12 +929,14 @@ function repointLinkInLayer(
       marked ? 1 : 0,
       markedChanged ? (marked ? now : null) : current.marked_for_deletion_at,
       markedChanged ? (marked ? actorUserId : null) : current.marked_for_deletion_by,
-      now,
-      now,
+      createdAt,
+      updatedAt,
       actorUserId,
       actorUserId,
-      nowMs,
-      nowMs,
+      createdAtMs,
+      updatedAtMs,
+      historyAt,
+      historyAt,
     );
   // Dependants move with the knowledge, not with the dead identity: the same
   // rows (ids/`comment_id` preserved) change only their `owner_id`. Ancestor

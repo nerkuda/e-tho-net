@@ -5,7 +5,7 @@
  * заказчика от 2026-11-28 по составу списка.
  *
  * Проверяем закрытый контракт библиотечного модуля `lib/shortcut-editor.ts`:
- *   • в диалоге 56 переназначаемых действий в 12 группах; стандартные
+ *   • в диалоге 65 переназначаемых действий в 14 группах; стандартные
  *     сочетания (буфер, F6/панельный уровень, Ctrl+W/Tab сетей, конвенции
  *     полей, механизмы диалогов/меню/полос/подсказок) и жесты (`gesture`) в
  *     список не попадают — состав задаёт таблица групп, а не весь реестр;
@@ -113,15 +113,15 @@ const {
 const { formatChord, chordLabelInternals } = await import('../src/renderer/lib/chord-label.js');
 
 /**
- * Состав редактора — 56 переназначаемых действий: 52 прежних (38 из решения
- * заказчика 2026-11-28 плюс команды и переходы, перенесённые в реестр задачей
- * 70d8105d, переходы к мысли задачи fd1ed139 и «Вставить картинку…» ошибки
- * eb49417c) и четыре команды вставки остатка меню поля (ошибка d90a5e64).
- * Таблица повторяет `EDITOR_GROUP_DEFS`
- * модуля и служит
- * независимым ожиданием: id, ключи названий и наборы умолчаний совпадают с
- * продакшн-реестром (`app.ts`, `COMMENT_ACTION_DEFS`,
- * `PUBLICATION_DOCUMENT_ACTION_DEFS`).
+ * Состав редактора — 65 переназначаемых действий в 14 группах: 56 прежних
+ * (52 до волны 23 плюс четыре команды вставки меню поля, ошибка d90a5e64),
+ * восемь команд поверхности «Таймлапс» (волна 23, ошибка 909ebbf3; в волне 26
+ * `timelapse.screenshot` убрана — скриншот стал глобальной командой) и одна
+ * команда приложения «Сделать скриншот» (волна 26, задача 9ad1ea8d).
+ * Таблица повторяет `EDITOR_GROUP_DEFS` модуля и служит независимым ожиданием:
+ * id, ключи названий и наборы умолчаний совпадают с продакшн-реестром
+ * (`app.ts`, `COMMENT_ACTION_DEFS`, `PUBLICATION_DOCUMENT_ACTION_DEFS`,
+ * `PANEL_COMMAND_DEFS`).
  */
 interface FixtureAction {
   readonly id: string;
@@ -294,9 +294,31 @@ const EXPECTED_GROUPS: readonly FixtureGroup[] = [
       action('publicationDocument.back', 'action.publicationDocument.back', ['Ctrl+Backspace']),
     ],
   },
+  // Волна 23 (ошибка 909ebbf3, требование a78dabe1): команды поверхности и
+  // настраиваемые тогглы вида «Таймлапс» — переназначаются в редакторе.
+  {
+    id: 'timelapse-commands',
+    titleKey: 'shortcutEditor.group.timelapse',
+    actions: [
+      action('timelapse.play', 'action.timelapse.play', ['Ctrl+Alt+Space']),
+      action('timelapse.jumpStart', 'action.timelapse.jumpStart', ['Ctrl+Alt+Home']),
+      action('timelapse.jumpEnd', 'action.timelapse.jumpEnd', ['Ctrl+Alt+End']),
+      action('timelapse.recordToggle', 'action.timelapse.recordToggle', ['Ctrl+Alt+V']),
+      action('timelapse.settings', 'action.timelapse.settings', ['Ctrl+Alt+,']),
+      action('timelapse.fitNetwork', 'action.timelapse.fitNetwork', ['Ctrl+Alt+F']),
+      action('timelapse.toggleHideInactive', 'action.timelapse.toggleHideInactive', ['Ctrl+Alt+H']),
+      action('timelapse.toggleShowDiary', 'action.timelapse.toggleShowDiary', ['Ctrl+Alt+D']),
+    ],
+  },
+  // Волна 26 (задача 9ad1ea8d): группа приложения — снимок окна.
+  {
+    id: 'app-commands',
+    titleKey: 'shortcutEditor.group.app',
+    actions: [action('app.screenshot', 'action.app.screenshot', ['Ctrl+F3'])],
+  },
 ];
 
-/** Все 56 записей фикстуры — плоский список в порядке показа. */
+/** Все 65 записей фикстуры — плоский список в порядке показа. */
 const FIXTURE_ACTIONS: readonly FixtureAction[] = EXPECTED_GROUPS.flatMap((group) => group.actions);
 
 /**
@@ -398,7 +420,7 @@ const EXCLUDED_ACTIONS = [
   },
 ] as const;
 
-/** Регистрирует фикстуру: 56 действий редактора + исключённые записи. */
+/** Регистрирует фикстуру: 65 действий редактора + исключённые записи. */
 function registerFixtures(): void {
   defineActions([
     ...FIXTURE_ACTIONS.map((entry) => {
@@ -751,11 +773,11 @@ beforeEach(() => {
 });
 
 describe('shortcut-editor: состав и группы (решение 2026-11-28)', () => {
-  it('56 переназначаемых действий в 12 группах, стандартные и жесты исключены', () => {
+  it('65 переназначаемых действий в 14 группах, стандартные и жесты исключены', () => {
     openShortcutEditor();
     const backdrop = editorBackdrop();
     const rows = rowsOf(backdrop);
-    assert.equal(rows.length, 56, 'в списке ровно 56 переназначаемых действий');
+    assert.equal(rows.length, 65, 'в списке ровно 65 переназначаемых действий');
     const keys = rows.map((row) => row.getAttribute('data-key'));
     assert.equal(new Set(keys).size, keys.length, 'дублей строк нет');
     assert.deepEqual(
@@ -768,7 +790,7 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
     assert.deepEqual(
       groups.map((group) => group.getAttribute('data-key')),
       EXPECTED_GROUPS.map((group) => `group:${group.id}`),
-      '12 групп в порядке решения',
+      '14 групп в порядке решения',
     );
     assert.deepEqual(
       groups.map((group) => groupTitleOf(group)),
@@ -803,7 +825,7 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
 
     openShortcutEditor();
     const backdrop = editorBackdrop();
-    assert.equal(rowsOf(backdrop).length, 56, 'число строк не изменилось');
+    assert.equal(rowsOf(backdrop).length, 65, 'число строк не изменилось');
     assert.ok(
       listOf(backdrop).querySelector('[data-key="action:probe.chordless"]') === null,
       'строки действия без сочетания в редакторе нет',
@@ -1251,7 +1273,7 @@ describe('shortcut-editor: группы и поиск (c089b880, e3bfd7a2)', () 
     );
 
     typeQuery(input, '');
-    assert.equal(rowsOf(backdrop).length, 56, 'свёрнутость не пережила очистку запроса');
+    assert.equal(rowsOf(backdrop).length, 65, 'свёрнутость не пережила очистку запроса');
   });
 });
 
@@ -1429,7 +1451,7 @@ describe('shortcut-editor: клавиатура и фокус (54334971, реш�
       true,
       'все группы развёрнуты',
     );
-    assert.equal(rowsOf(backdrop).length, 56, 'строки вернулись');
+    assert.equal(rowsOf(backdrop).length, 65, 'строки вернулись');
     assert.ok(activeElement() === input, 'после «Развернуть все» фокус в поле поиска');
 
     typeQuery(input, t('comment.cmd.bold'));
@@ -2170,7 +2192,7 @@ describe('shortcut-editor: публичный вход с id действия (2
       'неизвестный id не ломает вход',
     );
     const backdrop = editorBackdrop();
-    assert.equal(rowsOf(backdrop).length, 56, 'список показан целиком');
+    assert.equal(rowsOf(backdrop).length, 65, 'список показан целиком');
     assert.ok(activeElement() === searchOf(backdrop), 'фокус в поиске, как при обычном входе');
   });
 

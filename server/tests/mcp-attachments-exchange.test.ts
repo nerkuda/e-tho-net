@@ -1020,7 +1020,15 @@ describe('обмен файлами вложений: готовые коман�
           }),
         );
         // Сервер путь не читает: команда собрана, файл — на машине агента.
-        assert.equal(card.command.includes(localFile), false, 'в команде — экранированный путь');
+        // Путь в форме экранирован (`\`→`\\`, `"`→`\"`) и заключён в
+        // одинарные кавычки POSIX; сверка точной формы платформонезависима
+        // (на Linux `escapedPath === localFile`, сырой путь в команде есть).
+        const escapedPath = localFile.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+        assert.equal(
+          card.command.includes(`-F 'file=@"${escapedPath}";type=text/plain'`),
+          true,
+          'в команде — экранированный путь',
+        );
         assert.equal(fs.existsSync(localFile), true);
 
         const multipart = multipartBody('заметка.txt', content, 'text/plain', {

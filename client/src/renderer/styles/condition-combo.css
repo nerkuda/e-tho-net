@@ -374,7 +374,9 @@
 
 /* Компонентное поле даты (0.10.1, итерация приёмки №8, п.4; `lib/date-field.ts`):
    редактируемый ввод «голой даты» + иконочные кнопки «календарь» и «очистка»
-   справа. Используется полями «Даты» панели периода. */
+   справа. Используется полями «Даты» панели периода. Волна 27 (ошибка
+   4341a02a): ввод показывает сегментную маску yyyy|MM|dd поверх ввода —
+   активный сегмент подсвечивается, фокус и значение остаются у ввода. */
 .date-field {
   display: flex;
   align-items: center;
@@ -383,9 +385,76 @@
   min-width: 0;
 }
 
+.date-field-mask {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .date-field-input {
   flex: 1 1 auto;
   min-width: 0;
+  width: 100%;
+}
+
+/* Текст и каретка ввода не видны — их рисует слой сегментов поверх; ввод
+   остаётся единственным фокусом и носителем значения/событий. */
+.date-field-mask .date-field-input {
+  color: transparent;
+  caret-color: transparent;
+}
+
+.date-field-mask .date-field-input::placeholder {
+  color: transparent;
+}
+
+.date-field-mask .date-field-input::selection {
+  color: transparent;
+}
+
+.date-field-segments {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  padding: 0 calc(var(--space-4) + 1px);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.date-field-segment {
+  display: inline-block;
+  min-width: 2ch;
+  padding: 0 var(--space-1);
+  text-align: center;
+  border-radius: var(--radius-sm);
+}
+
+.date-field-segment[data-segment='year'] {
+  min-width: 4ch;
+}
+
+.date-field-segment--empty {
+  color: var(--text-faint);
+}
+
+.date-field-mask:focus-within .date-field-segment--active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.date-field-sep {
+  color: var(--text-dim);
+  padding: 0 1px;
+}
+
+.date-field--disabled .date-field-segments {
+  opacity: var(--state-disabled-opacity);
 }
 
 .date-field-pick,

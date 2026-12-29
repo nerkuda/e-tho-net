@@ -1,0 +1,62 @@
+{
+  "name": "17938f0d-timelapse-saved",
+  "description": "GUI-сценарий задачи 17938f0d: восстановление сохранённой позиции ползунка из ui_state (03b5f7fc) и прижатие позиции вне диапазона (сценарий 5425158f). До первого входа в вид в ui_state записаны будущая позиция (далеко за концом диапазона), явный масштаб «день» (сеть старше 30 дней — по возрасту был бы «неделя», 2de6d77d), скорость 5 и качество 720p. После входа: позиция прижата к ближайшей границе (конец диапазона — «сегодня»), «Старт» недоступна, масштаб и настройки восстановлены и перезаписаны в ui_state, подсветка — дневной период. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.17938f0d-timelapse-saved.scenario.json --out .tmp/17938f0d/gui-saved.",
+  "timeout": 120000,
+  "stand": { "stubMain": true, "scenarioSeed": "ui-probe.17938f0d-timelapse-seed.mjs" },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.view-switch') !== null"
+    },
+    {
+      "name": "preset-saved-state",
+      "eval": "(async () => { await window.etn.ui.setState('{{networkId}}', 'timelapse_state', JSON.stringify({ positionMs: Date.now() + 100 * 365 * 86400000, scale: 'day', speedDaysPerSec: 5, quality: '720p', filter: null })); return 'ok'; })()"
+    },
+    { "name": "switch-to-timelapse", "key": "6", "modifiers": ["alt", "shift"] },
+    {
+      "name": "timelapse-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.timelapse-view[data-timelapse-history-state=\"ready\"]') !== null"
+    },
+    {
+      "name": "saved-clamped",
+      "probe": "(async () => { const view = document.querySelector('.timelapse-view'); const strip = document.querySelector('.timestrip'); const hl = document.querySelector('.timestrip-highlight'); const history = await window.etn.networks.timelapseHistory('{{networkId}}'); const rangeStart = Number(view.dataset.timelapseRangeStart); const rangeEnd = Number(view.dataset.timelapseRangeEnd); const position = Number(view.dataset.timelapsePosition); const d0 = new Date({{homeDiaryMs}}); const dayStart = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate()).getTime(); const periodStart = Number(hl?.getAttribute('data-period-start')); const periodEnd = Number(hl?.getAttribute('data-period-end')); const pad = (n) => (n < 10 ? '0' + n : String(n)); const pe = new Date(position); const dayStr = pe.getFullYear() + '-' + pad(pe.getMonth() + 1) + '-' + pad(pe.getDate()); const inp = document.querySelector('.timestrip-controls .timestrip-date input'); const slider = document.querySelector('.timestrip-slider'); const axis = document.querySelector('.timestrip-axis'); const controls = document.querySelector('.timestrip-controls'); return { savedScaleApplied: view.dataset.timelapseScale === 'day', positionClampedToEnd: position === rangeEnd, atToday: view.dataset.timelapseAtToday === 'true', playDisabledAtToday: view.dataset.timelapsePlayDisabled === 'true', rangeStartsAtDayStart: rangeStart === dayStart, highlightIsDay: hl !== null && !hl.hidden && periodEnd - periodStart === 86400000 && periodStart === position, noFilter: view.dataset.timelapseFilterActive === 'false' && Number(view.dataset.timelapseVisibleThoughts) === history.thoughts.length, dateFieldShowsPositionDay: inp.value === dayStr, stripEnabled: strip?.dataset.timelapseDisabled === 'false', singleRowStrip: slider !== null && slider.parentElement === axis && controls?.querySelector('.timestrip-slider') === null && controls?.children.length === 4, stripIsRow: getComputedStyle(strip).flexDirection === 'row', highlightGrabCursor: hl !== null && getComputedStyle(hl).cursor === 'grab', sliderPointerEventsNone: slider !== null && getComputedStyle(slider).pointerEvents === 'none' }; })()",
+      "expect": {
+        "savedScaleApplied": true,
+        "positionClampedToEnd": true,
+        "atToday": true,
+        "playDisabledAtToday": true,
+        "rangeStartsAtDayStart": true,
+        "highlightIsDay": true,
+        "noFilter": true,
+        "dateFieldShowsPositionDay": true,
+        "stripEnabled": true,
+        "singleRowStrip": true,
+        "stripIsRow": true,
+        "highlightGrabCursor": true,
+        "sliderPointerEventsNone": true
+      }
+    },
+    {
+      "name": "saved-writeback",
+      "timeout": 15000,
+      "waitFor": "(async () => { const raw = await window.etn.ui.getState('{{networkId}}', 'timelapse_state'); const s = typeof raw === 'string' ? JSON.parse(raw) : raw; const view = document.querySelector('.timelapse-view'); return s !== null && s !== undefined && s.scale === 'day' && s.speedDaysPerSec === 5 && s.quality === '720p' && s.positionMs === Number(view.dataset.timelapsePosition) && s.positionMs === Number(view.dataset.timelapseRangeEnd); })()"
+    }
+  ]
+}
