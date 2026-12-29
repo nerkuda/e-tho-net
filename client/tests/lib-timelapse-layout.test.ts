@@ -105,6 +105,7 @@ import {
   HIGHLIGHT_SIZE_SCALE,
   LINK_STRENGTH_MIN,
   linkArrowAlpha,
+  linkEndpointClearance,
   linkScreenWidthPx,
   linkStrengthFor,
   pointRadius,
@@ -1711,5 +1712,102 @@ describe('волна 16: раскладка имён над мини-облач�
       1030,
     );
     assert.notEqual(dragEnd, dragStart, 'конец драга пересчитывает сразу');
+  });
+});
+
+describe('linkEndpointClearance (контур пилюли облачка, волна 31, ошибка 132656d4)', () => {
+  const pill = (width: number, height: number) => ({
+    halfWidth: width / 2,
+    halfHeight: height / 2,
+    radius: 0,
+    cornerRadius: cloudCornerRadius(height),
+  });
+  const rect = (width: number, height: number) => ({
+    halfWidth: width / 2,
+    halfHeight: height / 2,
+    radius: 0,
+    cornerRadius: 0,
+  });
+  const point = (radius: number) => ({ halfWidth: 0, halfHeight: 0, radius, cornerRadius: 0 });
+
+  it('прямоугольник (cornerRadius = 0): прежняя отсечка по сторонам габарита', () => {
+    const shape = rect(120, 60);
+    assert.equal(linkEndpointClearance(shape, 1, 0), 60);
+    assert.equal(linkEndpointClearance(shape, 0, 1), 30);
+    assert.ok(Math.abs(linkEndpointClearance(shape, 1, 1) - 30 * Math.SQRT2) < 1e-9);
+    // Направление нормализуется: длина вектора (ux, uy) не влияет на отсечку.
+    assert.ok(
+      Math.abs(linkEndpointClearance(shape, 3, 4) - linkEndpointClearance(shape, 0.6, 0.8)) < 1e-9,
+    );
+  });
+
+  it('пилюля: по осям — полуширина/полувысота, вдоль стороны — сторона, на дуге — окружность торца', () => {
+    const shape = pill(120, 60); // полуширина 60, полувысота 30, скругление 30
+    assert.equal(linkEndpointClearance(shape, 1, 0), 60);
+    assert.equal(linkEndpointClearance(shape, 0, 1), 30);
+    // Круче 45° — прямой участок стороны габарита.
+    assert.ok(
+      Math.abs(linkEndpointClearance(shape, 1, 2) - (30 * Math.hypot(1, 2)) / 2) < 1e-9,
+    );
+    // Вдоль горизонтали с малым наклоном — дуга торца (прямоугольник дал бы 50).
+    const t = linkEndpointClearance(shape, 0.8, 0.6);
+    assert.ok(Math.abs(t - 48) < 1e-9, `t=${t}`);
+    assert.ok(t < 60 / 0.8 - 1e-9, 'пилюля ближе прямоугольника');
+  });
+
+  it('веер: точки входа связей лежат на контуре пилюли и расходятся по дуге', () => {
+    const shape = pill(120, 60);
+    const ax = shape.halfWidth - shape.cornerRadius;
+    const entries: Array<[number, number]> = [];
+    for (const angle of [-0.5, -0.25, 0, 0.25, 0.5]) {
+      const ux = Math.cos(angle);
+      const uy = Math.sin(angle);
+      const t = linkEndpointClearance(shape, ux, uy);
+      const x = ux * t;
+      const y = uy * t;
+      const onArc = Math.abs(Math.hypot(x - ax, y) - shape.cornerRadius) < 1e-9 && x >= ax - 1e-9;
+      const onFlat =
+        Math.abs(Math.abs(y) - shape.halfHeight) < 1e-9 && Math.abs(x) <= ax + 1e-9;
+      assert.ok(onArc || onFlat, `луч ${angle}: точка (${x}, ${y}) не на контуре`);
+      entries.push([x, y]);
+    }
+    assert.ok(entries[2]![0] === 60 && Math.abs(entries[2]![1]) < 1e-9, 'по оси X — правый край');
+    assert.ok(entries[0]![1] < 0 && entries[4]![1] > 0, 'веер покрывает дугу торца');
+    assert.ok(entries[4]![0] < entries[2]![0], 'на дуге точка входа ближе к центру, чем край');
+  });
+
+  it('точка (radius > 0) — радиус точки, cornerRadius не влияет', () => {
+    assert.equal(linkEndpointClearance(point(7), 1, 0), 7);
+    assert.equal(linkEndpointClearance(point(7), 0.6, 0.8), 7);
+  });
+
+  it('габариты облачка (cloudSize): контур пилюли не дальше прямоугольника', () => {
+    for (const degree of [1, 5, 10, 30]) {
+      const size = cloudSize(degree, false);
+      const shape = {
+        halfWidth: size.width / 2,
+        halfHeight: size.height / 2,
+        radius: 0,
+        cornerRadius: cloudCornerRadius(size.height),
+      };
+      const ux = 0.95;
+      const uy = Math.sqrt(1 - ux * ux);
+      const tPill = linkEndpointClearance(shape, ux, uy);
+      const tRect = Math.min(shape.halfWidth / ux, shape.halfHeight / uy);
+      assert.ok(tPill <= tRect + 1e-9, `степень ${degree}: пилюля ${tPill} > прямоугольника ${tRect}`);
+      assert.ok(ux * tPill <= shape.halfWidth + 1e-9 && uy * tPill <= shape.halfHeight + 1e-9);
+    }
+  });
+
+  it('вырожденные входы: нулевой размер/направление — 0, без NaN, скругление клампится', () => {
+    assert.equal(
+      linkEndpointClearance({ halfWidth: 0, halfHeight: 0, radius: 0, cornerRadius: 0 }, 1, 0),
+      0,
+    );
+    assert.equal(linkEndpointClearance(pill(40, 22), 0, 0), 0);
+    assert.equal(linkEndpointClearance(pill(40, 22), Number.NaN, 1), 0);
+    const big = { halfWidth: 20, halfHeight: 11, radius: 0, cornerRadius: 50 };
+    const t = linkEndpointClearance(big, 1, 0);
+    assert.ok(Number.isFinite(t) && t > 0 && t <= 20 + 1e-9);
   });
 });
