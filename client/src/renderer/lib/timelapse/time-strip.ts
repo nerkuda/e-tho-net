@@ -14,10 +14,15 @@
  * **Один ряд (ревизия 24.12.2026 по приёмке заказчика, ошибка 24bd993c).**
  * Полоса — единый ряд: ось с делениями/подписями, на ней же живёт ползунок
  * (нативный range фасада `uiSlider` растянут по оси), рядом — поле точной
- * даты. Перетаскивание ползунка — мышь (mousedown+move+up на нативном range),
- * вид захвата — grab-курсор и подсветка бегунка при hover и drag; клик по оси
- * переводит позицию к периоду под курсором. Дублирующего нижнего ряда с
- * ползунком нет.
+ * даты. Дублирующего нижнего ряда с ползунком нет.
+ *
+ * **Перетаскивание за подсвеченный промежуток (волна 30, ошибка cf5f03ee).**
+ * Видимый бегунок (thumb) нативного range скрыт стилями, а ручкой
+ * перетаскивания стал сам подсвеченный промежуток периода с двумя засечками
+ * границ: mousedown на подсветке + движение + mouseup двигают позицию по
+ * координате мыши (с ограничениями зума и диапазона), ползунок остаётся в
+ * оси для клавиатуры (стрелки/Home/End) и фокуса F6-обхода; клик по оси вне
+ * подсветки переводит позицию к периоду под курсором.
  *
  * **Границы.** Модуль не знает о сети, REST, экране и движке: на вход —
  * `TimelapseHistory` (DTO из `@etn/shared`), масштаб, первый день недели и
@@ -1004,9 +1009,9 @@ export interface TimeStripViewState {
 /** Дескриптор построенной полосы времени. */
 export interface TimeStripHandle {
   root: HTMLElement;
-  /** Ось с тиками, подсветкой периода, ползунком на ней и плашкой «Перемотка…». */
+  /** Ось с тиками, подсветкой периода (ручка перетаскивания), ползунком на ней и плашкой «Перемотка…». */
   axis: HTMLElement;
-  /** Ползунок на оси (нативный range фасада `lib/ui/slider`). */
+  /** Ползунок на оси (нативный range фасада `lib/ui/slider`; бегунок скрыт — волна 30). */
   slider: HTMLInputElement;
   /** Поле точной даты (`dateField` — yyyy-MM-dd, календарь; волна 24; без кнопки очистки — волна 28). */
   dateRoot: HTMLElement;
@@ -1038,8 +1043,9 @@ export interface TimeStripHandle {
  *
  * Зум оси — Ctrl+колесо над осью (2c7b1209); якорь — доля под курсором.
  * Ползунок идёт по периодам видимого отрезка, шаг — 1 период масштаба
- * (a9deae08); перетаскивается мышью нативно (mousedown+move+up), клик по оси
- * вне ползунка переводит позицию к периоду под курсором. Позиция вне
+ * (a9deae08); перетаскивание позиции — мышью за подсвеченный промежуток
+ * (mousedown+move+up на подсветке, волна 30, ошибка cf5f03ee), клик по оси
+ * вне подсветки переводит позицию к периоду под курсором. Позиция вне
  * диапазона прижимается (03b5f7fc).
  */
 export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
@@ -1165,6 +1171,20 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
     positionMs = clamped;
     syncPosition();
     opts.onPositionChange?.(clamped);
+  }
+
+  /**
+   * Позиция по координате мыши над осью в видимом окне: общая для клика по
+   * оси и драга за подсвеченный промежуток (волна 30, ошибка cf5f03ee).
+   * Ограничения зума и диапазона — те же, что у `commitPosition`.
+   */
+  function commitPositionFromClientX(clientX: number): void {
+    if (range === null || windowMs === null) return;
+    const rect = axis.getBoundingClientRect();
+    const width = rect.width > 0 ? rect.width : 0;
+    if (width <= 0) return;
+    const fraction = Math.min(1, Math.max(0, (clientX - rect.left) / width));
+    commitPosition(windowMs.startMs + fraction * (windowMs.endMs - windowMs.startMs));
   }
 
   /** Кнопки «в начало»/«в конец» шкалы (ревизия 6): позиция на границе диапазона. */
@@ -1356,34 +1376,63 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
   axis.addEventListener('wheel', onWheel, { passive: false });
 
   /**
-   * Захват ползунка мышью (mousedown+move+up делает нативный range фасада):
-   * mousedown поднимает подсветку перетаскивания на всей полосе.
+   * Захват ползунка (синтетический mousedown на нативном range): mousedown
+   * поднимает подсветку перетаскивания на всей полосе. На оси range не
+   * перехватывает мышь (pointer-events: none — волна 30, ошибка cf5f03ee),
+   * поэтому реальный жест идёт через подсветку ниже.
    */
   const onSliderMouseDown = (): void => {
     if (range === null || disabled) return;
     root.setAttribute('data-timelapse-dragging', 'true');
-    document.addEventListener('mouseup', onSliderMouseUp);
+    document.addEventListener('mouseup', onDragMouseUp);
   };
 
-  /** Отпускание мыши (на ползунке или в любом месте документа) завершает drag. */
-  function onSliderMouseUp(): void {
+  /** Движение мыши при драге за промежуток: позиция следует за курсором. */
+  const onHighlightMouseMove = (event: MouseEvent): void => {
+    if (root.getAttribute('data-timelapse-dragging') !== 'true') return;
+    commitPositionFromClientX(event.clientX);
+  };
+
+  /**
+   * Перетаскивание за подсвеченный промежуток (волна 30, ошибка cf5f03ee):
+   * mousedown на подсветке ставит позицию по координате мыши, движение ведёт
+   * её до отпускания, mouseup в любом месте завершает жест. Границы
+   * промежутка остаются видимыми засечками, фокус — на ползунке (клавиатура
+   * после драга работает как раньше).
+   */
+  const onHighlightMouseDown = (event: MouseEvent): void => {
+    if (range === null || disabled) return;
+    if (event.button !== 0) return;
+    event.preventDefault();
+    sliderEl.focus({ preventScroll: true });
+    root.setAttribute('data-timelapse-dragging', 'true');
+    commitPositionFromClientX(event.clientX);
+    document.addEventListener('mousemove', onHighlightMouseMove);
+    document.addEventListener('mouseup', onDragMouseUp);
+  };
+
+  /** Отпускание мыши (на ползунке/подсветке или в любом месте документа) завершает drag. */
+  function onDragMouseUp(): void {
     if (root.getAttribute('data-timelapse-dragging') !== 'true') return;
     root.setAttribute('data-timelapse-dragging', 'false');
-    document.removeEventListener('mouseup', onSliderMouseUp);
+    document.removeEventListener('mouseup', onDragMouseUp);
+    document.removeEventListener('mousemove', onHighlightMouseMove);
   }
 
   sliderEl.addEventListener('mousedown', onSliderMouseDown);
-  sliderEl.addEventListener('mouseup', onSliderMouseUp);
+  sliderEl.addEventListener('mouseup', onDragMouseUp);
+  highlight.addEventListener('mousedown', onHighlightMouseDown);
 
-  /** Клик по оси вне ползунка — переход к периоду под курсором (2c7b1209). */
+  /**
+   * Клик по оси вне подсветки — переход к периоду под курсором (2c7b1209)
+   * с фокусом на ползунке: стрелки/Home/End работают сразу после клика,
+   * как и у прежнего нативного range во всю ось (волна 30, ошибка cf5f03ee).
+   */
   const onAxisClick = (event: MouseEvent): void => {
     if (range === null || windowMs === null) return;
-    if (event.target === sliderEl) return;
-    const rect = axis.getBoundingClientRect();
-    const width = rect.width > 0 ? rect.width : 0;
-    if (width <= 0) return;
-    const fraction = Math.min(1, Math.max(0, (event.clientX - rect.left) / width));
-    commitPosition(windowMs.startMs + fraction * (windowMs.endMs - windowMs.startMs));
+    if (event.target === sliderEl || event.target === highlight) return;
+    sliderEl.focus({ preventScroll: true });
+    commitPositionFromClientX(event.clientX);
   };
   axis.addEventListener('click', onAxisClick);
 
@@ -1403,7 +1452,7 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
     viewPlayDisabled = state.playDisabled === true;
     viewRecordPressed = state.recordPressed === true;
     viewRecordDisabled = state.recordDisabled === true;
-    if (disabled || range === null) onSliderMouseUp();
+    if (disabled || range === null) onDragMouseUp();
     if (range === null) {
       positionMs = null;
       bounds = null;
@@ -1430,8 +1479,9 @@ export function createTimeStrip(opts: TimeStripOptions = {}): TimeStripHandle {
     axis.removeEventListener('wheel', onWheel);
     axis.removeEventListener('click', onAxisClick);
     sliderEl.removeEventListener('mousedown', onSliderMouseDown);
-    sliderEl.removeEventListener('mouseup', onSliderMouseUp);
-    onSliderMouseUp();
+    sliderEl.removeEventListener('mouseup', onDragMouseUp);
+    highlight.removeEventListener('mousedown', onHighlightMouseDown);
+    onDragMouseUp();
   }
 
   setSkipping(false);

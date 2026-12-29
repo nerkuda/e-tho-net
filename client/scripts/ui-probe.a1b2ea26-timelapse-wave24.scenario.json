@@ -1,6 +1,6 @@
 {
   "name": "a1b2ea26-timelapse-wave24",
-  "description": "Волна 24а (ошибка a1b2ea26, пункты 1–6, 8) + волны 27 (ошибка 4341a02a, сегментная маска поля даты) и 28 (ошибка 581f5edb, очистка даты без кнопки, ручная очистка возвращает прежнюю дату): таймлапс. (1) Панель отборов — overlay поверх холста, ленты и хоста полосы до нижнего края вида: позиционирована абсолютно от левого/верхнего/нижнего края stage, ширины stage/холста/хоста/полосы и место полосы не меняются, клики в области панели над холстом и над полосой перехватывает панель, кнопка панели поверх всего. (2) Индикатор отбора: с применённым условием и скрытой панелью кнопка fp-toggle--indicator 36×36 (иконка 24), открытая панель индикатор снимает, очистка — гасит. (4) Поле точной даты полосы — dateField: type=text/numeric/pattern/maxlength 10, кнопка календаря, кнопки очистки нет (волна 28, ошибка 581f5edb), нативных input[type=date] в полосе нет; невалидный ввод откатывается без смены позиции, валидный применяется, ручная очистка всех сегментов возвращает прежнюю дату без смены позиции, выбор в календаре применяется. Волна 27: внутри поля даты — сегментная маска yyyy-MM-dd (три сегмента year/month/day через «-», aria-hidden, один input-фокус, активный сегмент подсвечен, цифры и стрелки/Tab ходят по сегментам, на краю маски Tab не гасится, частичный ввод откатывается, полный формат не обрезается по ширине, пустые сегменты — подсказка). (5) Порядок полосы: перемотка в начало → ось → перемотка в конец → поле даты → «Старт»/«Стоп» → переключатель записи; визуально слева направо. (6) Волна 26 (задача 9ad1ea8d): кнопки «Скриншот» в строке над холстом нет — снимок окна стал глобальной командой `app.screenshot`; проба проверяет отсутствие кнопки и атрибута `data-timelapse-screenshot-disabled`. (8) Флажок «Предварительный показ новых мыслей» в группе «Параметры воспроизведения» включён по умолчанию (старое сохранение без поля → включено); при включённом воспроизведение показывает новые мысли через demo-слой и подсвечивает playbackNew; при выключенном — сразу в места вставки (demo-батчи/показанные не растут), подсветка playbackNew сохраняется; выбор записывается в timelapse_state; на воспроизведении Ctrl-предпросмотра нет. (3) Ctrl-наведение на иконку мысли-картинки в детальном облачке открывает предпросмотр вложения (лупа, data-zoom-attachment), Ctrl-наведение на текст облачка — предпросмотр постоянного комментария; отпускание Ctrl/уход закрывают. Лента дневниковых записей (доводка волны 24а): showDiary включается в настройках; при включённой ленте overlay-панель покрывает .diarystrip, hit-test в точке ленты под панелью — элемент панели, вне панели — лента, ширины холста/ленты/хоста и top ленты не меняются; после закрытия панели клик по чипу ленты открывает мысль записи (cameraTarget = homeId). Сид ui-probe.17938f0d-timelapse-seed.mjs (Alpha alphaword 17938f0d и др.). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.a1b2ea26-timelapse-wave24.scenario.json --server-language ru --out .tmp/a1b2ea26/gui-wave24.",
+  "description": "Волна 24а (ошибка a1b2ea26, пункты 1–6, 8) + волны 27 (ошибка 4341a02a, сегментная маска поля даты) и 28 (ошибка 581f5edb, очистка даты без кнопки, ручная очистка возвращает прежнюю дату): таймлапс. (1) Панель отборов — overlay поверх холста, ленты и хоста полосы до нижнего края вида: позиционирована абсолютно от левого/верхнего/нижнего края stage, ширины stage/холста/хоста/полосы и место полосы не меняются, клики в области панели над холстом и над полосой перехватывает панель, кнопка панели поверх всего. (2) Индикатор отбора: с применённым условием и скрытой панелью кнопка fp-toggle--indicator 36×36 (иконка 24), открытая панель индикатор снимает, очистка — гасит. (4) Поле точной даты полосы — dateField: type=text/numeric/pattern/maxlength 10, кнопка календаря, кнопки очистки нет (волна 28, ошибка 581f5edb), нативных input[type=date] в полосе нет; невалидный ввод откатывается без смены позиции, валидный применяется, ручная очистка всех сегментов возвращает прежнюю дату без смены позиции, выбор в календаре применяется. Волна 30 (ошибка cf5f03ee): «шарик» нативного range скрыт, перетаскивание позиции — мышью за подсвеченный промежуток (mousedown на .timestrip-highlight + move + up двигает позицию, две засечки промежутка видны, клавиатурная перемотка и поле даты без изменений). Волна 27: внутри поля даты — сегментная маска yyyy-MM-dd (три сегмента year/month/day через «-», aria-hidden, один input-фокус, активный сегмент подсвечен, цифры и стрелки/Tab ходят по сегментам, на краю маски Tab не гасится, частичный ввод откатывается, полный формат не обрезается по ширине, пустые сегменты — подсказка). (5) Порядок полосы: перемотка в начало → ось → перемотка в конец → поле даты → «Старт»/«Стоп» → переключатель записи; визуально слева направо. (6) Волна 26 (задача 9ad1ea8d): кнопки «Скриншот» в строке над холстом нет — снимок окна стал глобальной командой `app.screenshot`; проба проверяет отсутствие кнопки и атрибута `data-timelapse-screenshot-disabled`. (8) Флажок «Предварительный показ новых мыслей» в группе «Параметры воспроизведения» включён по умолчанию (старое сохранение без поля → включено); при включённом воспроизведение показывает новые мысли через demo-слой и подсвечивает playbackNew; при выключенном — сразу в места вставки (demo-батчи/показанные не растут), подсветка playbackNew сохраняется; выбор записывается в timelapse_state; на воспроизведении Ctrl-предпросмотра нет. (3) Ctrl-наведение на иконку мысли-картинки в детальном облачке открывает предпросмотр вложения (лупа, data-zoom-attachment), Ctrl-наведение на текст облачка — предпросмотр постоянного комментария; отпускание Ctrl/уход закрывают. Лента дневниковых записей (доводка волны 24а): showDiary включается в настройках; при включённой ленте overlay-панель покрывает .diarystrip, hit-test в точке ленты под панелью — элемент панели, вне панели — лента, ширины холста/ленты/хоста и top ленты не меняются; после закрытия панели клик по чипу ленты открывает мысль записи (cameraTarget = homeId). Сид ui-probe.17938f0d-timelapse-seed.mjs (Alpha alphaword 17938f0d и др.). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.a1b2ea26-timelapse-wave24.scenario.json --server-language ru --out .tmp/a1b2ea26/gui-wave24.",
   "timeout": 30000,
   "stand": {
     "stubMain": true,
@@ -410,6 +410,49 @@
         "datePickExists": true,
         "dateClearAbsent": true,
         "nativeDateCount": 0
+      }
+    },
+    {
+      "name": "strip-handle-probe",
+      "probe": "(() => { const strip = document.querySelector('.timestrip'); const axis = document.querySelector('.timestrip-axis'); const highlight = document.querySelector('.timestrip-highlight'); const slider = document.querySelector('.timestrip-slider'); if (!strip || !axis || !highlight || !slider) return { reason: 'missing' }; const hs = getComputedStyle(highlight); const ss = getComputedStyle(slider); const hr = highlight.getBoundingClientRect(); const ar = axis.getBoundingClientRect(); const hit = document.elementFromPoint(hr.left + hr.width / 2, hr.top + hr.height / 2); return { highlightPointerEvents: hs.pointerEvents, highlightCursor: hs.cursor, highlightBorderLeft: hs.borderLeftWidth, highlightBorderRight: hs.borderRightWidth, highlightBorderStyle: hs.borderLeftStyle, highlightVisible: highlight.hidden === false && hr.width > 0 && hr.height > 0 && ar.width > 0, hitIsHighlight: hit !== null && hit === highlight, sliderPointerEvents: ss.pointerEvents, draggingIdle: strip.dataset.timelapseDragging === 'false' }; })()",
+      "expect": {
+        "highlightPointerEvents": "auto",
+        "highlightCursor": "grab",
+        "highlightBorderLeft": "2px",
+        "highlightBorderRight": "2px",
+        "highlightBorderStyle": "solid",
+        "highlightVisible": true,
+        "hitIsHighlight": true,
+        "sliderPointerEvents": "none",
+        "draggingIdle": true
+      }
+    },
+    {
+      "name": "strip-drag-before",
+      "eval": "(() => { const strip = document.querySelector('.timestrip'); const axis = document.querySelector('.timestrip-axis'); if (!strip || !axis) return 'no-strip'; window.__w30drag = { position: Number(strip.getAttribute('data-timelapse-position')), rangeStart: Number(strip.getAttribute('data-timelapse-range-start')), rangeEnd: Number(strip.getAttribute('data-timelapse-range-end')), axisWidth: Math.round(axis.getBoundingClientRect().width) }; return 'ok'; })()"
+    },
+    {
+      "name": "strip-drag-interval",
+      "drag": {
+        "from": { "selector": ".timestrip-highlight" },
+        "to": { "selector": ".timestrip-axis", "at": [150, 20] },
+        "expect": ".timestrip-axis",
+        "steps": 10,
+        "duration": 180
+      }
+    },
+    {
+      "name": "strip-drag-result",
+      "probe": "(() => { const strip = document.querySelector('.timestrip'); const highlight = document.querySelector('.timestrip-highlight'); const slider = document.querySelector('.timestrip-slider'); const b = window.__w30drag ?? {}; const pos = Number(strip.getAttribute('data-timelapse-position')); const hr = highlight.getBoundingClientRect(); const ar = document.querySelector('.timestrip-axis').getBoundingClientRect(); const leftPct = ar.width > 0 ? ((hr.left - ar.left) / ar.width) * 100 : -1; const rightPct = ar.width > 0 ? ((hr.right - ar.left) / ar.width) * 100 : -1; const periods = Number(strip.getAttribute('data-timelapse-periods')); return { positionChanged: pos !== b.position, positionMovedForward: pos > b.position, positionInsideRange: pos > b.rangeStart && pos <= b.rangeEnd, highlightStartsAtPosition: Number(highlight.getAttribute('data-period-start')) === pos, highlightVisible: highlight.hidden === false && hr.width > 0, highlightInsideAxis: leftPct >= -1 && rightPct <= 101 && rightPct > leftPct, draggingCleared: strip.dataset.timelapseDragging === 'false', sliderIndexSynced: slider !== null && Number(slider.value) >= 0 && Number(slider.value) <= Math.max(0, periods - 1) && Number(slider.value) > 0 }; })()",
+      "expect": {
+        "positionChanged": true,
+        "positionMovedForward": true,
+        "positionInsideRange": true,
+        "highlightStartsAtPosition": true,
+        "highlightVisible": true,
+        "highlightInsideAxis": true,
+        "draggingCleared": true,
+        "sliderIndexSynced": true
       }
     },
     {

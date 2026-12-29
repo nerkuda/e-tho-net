@@ -66,10 +66,15 @@
  *     `TIMELAPSE_PLURAL_FORMS` (`pluralFormViolations`).
  *  8. Полоса времени — единый ряд (ревизия 24.12.2026 по приёмке заказчика,
  *     ошибка 24bd993c): ползунок живёт внутри оси `.timestrip-axis`, отдельного
- *     ряда с ползунком нет; `.timestrip` — строка (`flex-direction: row`);
- *     у ползунка на оси вид захвата (`cursor: grab`), при перетаскивании —
- *     `cursor: grabbing` и подсветка бегунка, при наведении — подсветка
- *     бегунка. Ревизия 6 (B1/B2): слева от оси кнопка «в начало», справа —
+ *     ряда с ползунком нет; `.timestrip` — строка (`flex-direction: row`).
+ *     Волна 30 (ошибка cf5f03ee): видимый бегунок (thumb) нативного range
+ *     скрыт стилями (прозрачный фон, opacity 0, без hover/active-подсветок),
+ *     range не перехватывает мышь (`pointer-events: none`) и остаётся для
+ *     клавиатуры и фокуса; ручка перетаскивания — подсвеченный промежуток
+ *     `.timestrip-highlight` (`pointer-events: auto`, `cursor: grab`, при
+ *     драге — `cursor: grabbing`) с двумя видимыми засечками границ; драг
+ *     mousedown/move/up на подсветке двигает позицию по координате мыши.
+ *     Ревизия 6 (B1/B2): слева от оси кнопка «в начало», справа —
  *     «в конец», поле даты (`dateField`), Старт/Стоп и переключатель записи с
  *     иконкой видеокамеры (порядок волны 24, требование 44ab45ce); разметка
  *     оси — динамические подписи (годы →
@@ -1027,27 +1032,70 @@ const SINGLE_ROW_CHECKS: readonly RequirementCheck[] = [
     reason: 'ползунок обязан лежать на оси (.timestrip-axis .timestrip-slider — absolute)',
   },
   {
-    name: 'cursor: grab у ползунка',
-    // `grab\s*;` — чтобы `cursor: grabbing` соседнего правила не засчитывался
-    // за `cursor: grab` (мутационная проба M4, ревизия 24.12.2026).
-    pattern: /\.timestrip-slider\s*\{[^}]*cursor\s*:\s*grab\s*;/,
-    reason: 'у перетаскиваемого ползунка на оси обязан быть cursor: grab',
+    name: 'волна 30: ползунок не перехватывает мышь',
+    pattern: /\.timestrip-axis\s+\.timestrip-slider\s*\{[^}]*pointer-events\s*:\s*none\s*;/,
+    reason:
+      'нативный range не перехватывает мышь — клик и драг ведут ось и подсветка (волна 30, ошибка cf5f03ee)',
   },
   {
-    name: 'cursor: grabbing при перетаскивании',
-    pattern: /data-timelapse-dragging\s*=\s*['"]true['"][^{]*\{[^}]*cursor\s*:\s*grabbing/,
-    reason: 'при перетаскивании ползунка курсор обязан становиться grabbing',
-  },
-  {
-    name: 'подсветка бегунка при hover',
-    pattern: /\.timestrip-slider:hover::-webkit-slider-thumb\s*\{[^}]*(?:background|box-shadow)\s*:/,
-    reason: 'бегунок ползунка обязан подсвечиваться при наведении',
-  },
-  {
-    name: 'подсветка бегунка при перетаскивании',
+    name: 'волна 30: подсветка промежутка — ручка перетаскивания',
     pattern:
-      /data-timelapse-dragging\s*=\s*['"]true['"][^{]*::-webkit-slider-thumb[^{]*\{[^}]*(?:background|box-shadow)\s*:/,
-    reason: 'бегунок ползунка обязан подсвечиваться при перетаскивании',
+      /\.timestrip-highlight\s*\{[^}]*pointer-events\s*:\s*auto\s*;[^}]*cursor\s*:\s*grab\s*;/,
+    reason:
+      'подсвеченный промежуток — ручка перетаскивания: pointer-events auto и cursor grab (волна 30, ошибка cf5f03ee)',
+  },
+  {
+    name: 'волна 30: cursor grabbing при перетаскивании',
+    pattern: /data-timelapse-dragging\s*=\s*['"]true['"][^{]*\{[^}]*cursor\s*:\s*grabbing/,
+    reason: 'при перетаскивании за подсветку курсор обязан становиться grabbing (волна 30, ошибка cf5f03ee)',
+  },
+  {
+    name: 'волна 30: границы промежутка — две видимые засечки',
+    pattern:
+      /\.timestrip-highlight\s*\{[^}]*border-left:\s*2px\s+solid\s+var\(--accent\)\s*;[^}]*border-right:\s*2px\s+solid\s+var\(--accent\)\s*;/,
+    reason:
+      'границы промежутка остаются видимыми двумя засечками (волна 30, ошибка cf5f03ee)',
+  },
+  {
+    name: 'волна 30: thumb скрыт — прозрачный и невидимый (webkit)',
+    pattern:
+      /\.timestrip-axis\s+\.timestrip-slider::-webkit-slider-thumb\s*\{[^}]*background:\s*transparent\s*;[^}]*opacity:\s*0\s*;/,
+    reason:
+      'бегунок ползунка скрыт: прозрачный фон и opacity 0 (волна 30, ошибка cf5f03ee)',
+  },
+  {
+    name: 'волна 30: thumb скрыт — прозрачный и невидимый (firefox)',
+    pattern:
+      /\.timestrip-axis\s+\.timestrip-slider::-moz-range-thumb\s*\{[^}]*background:\s*transparent\s*;[^}]*opacity:\s*0\s*;/,
+    reason:
+      'бегунок ползунка скрыт и в Firefox: прозрачный фон и opacity 0 (волна 30, ошибка cf5f03ee)',
+  },
+  {
+    name: 'волна 30: у бегунка нет видимых состояний наведения/захвата',
+    pattern:
+      /^(?![\s\S]*\.timestrip-slider:(?:hover|active)[^{]*::-webkit-slider-thumb)(?![\s\S]*\.timestrip-slider:(?:hover|active)[^{]*::-moz-range-thumb)(?![\s\S]*data-timelapse-dragging[^{]*::-webkit-slider-thumb)(?![\s\S]*data-timelapse-dragging[^{]*::-moz-range-thumb)[\s\S]*$/,
+    reason:
+      'hover/active/drag не возвращают бегунку видимую заливку — шарик не появляется (волна 30, ошибка cf5f03ee)',
+  },
+  {
+    name: 'волна 30: подсветка слушает mousedown для перетаскивания',
+    pattern: /highlight\.addEventListener\('mousedown', onHighlightMouseDown\)/,
+    reason:
+      'драг начинается mousedown на подсвеченном промежутке (волна 30, ошибка cf5f03ee)',
+  },
+  {
+    name: 'волна 30: драг ведёт позицию за координатой мыши',
+    pattern:
+      /const onHighlightMouseDown = \(event: MouseEvent\): void => \{[\s\S]*?commitPositionFromClientX\(event\.clientX\);[\s\S]*?document\.addEventListener\('mousemove', onHighlightMouseMove\);[\s\S]*?document\.addEventListener\('mouseup', onDragMouseUp\);/,
+    reason:
+      'mousedown/move/up на подсветке двигают позицию по координате мыши (волна 30, ошибка cf5f03ee)',
+  },
+  {
+    name: 'волна 30: движение драга пересчитывает позицию',
+    pattern:
+      /const onHighlightMouseMove = \(event: MouseEvent\): void => \{[\s\S]*?commitPositionFromClientX\(event\.clientX\);/,
+    reason:
+      'mousemove при драге пересчитывает позицию по координате мыши (волна 30, ошибка cf5f03ee)',
   },
   {
     name: 'кнопка «в начало» слева от оси',
@@ -3325,6 +3373,70 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
         1,
       ),
   },
+  {
+    name: 'волна 30: перечень проверок полосы не снят',
+    run: () =>
+      assert.deepEqual(
+        SINGLE_ROW_CHECKS.map((check) => check.name).filter((name) =>
+          name.startsWith('волна 30:'),
+        ),
+        [
+          'волна 30: ползунок не перехватывает мышь',
+          'волна 30: подсветка промежутка — ручка перетаскивания',
+          'волна 30: cursor grabbing при перетаскивании',
+          'волна 30: границы промежутка — две видимые засечки',
+          'волна 30: thumb скрыт — прозрачный и невидимый (webkit)',
+          'волна 30: thumb скрыт — прозрачный и невидимый (firefox)',
+          'волна 30: у бегунка нет видимых состояний наведения/захвата',
+          'волна 30: подсветка слушает mousedown для перетаскивания',
+          'волна 30: драг ведёт позицию за координатой мыши',
+          'волна 30: движение драга пересчитывает позицию',
+        ],
+      ),
+  },
+  {
+    name: 'волна 30: thumb — проверка краснеет при видимом бегунке',
+    run: () =>
+      assert.equal(
+        requirementCheckViolations(
+          '.timestrip-axis .timestrip-slider::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--accent); }',
+          SINGLE_ROW_CHECKS.filter(
+            (check) =>
+              check.name === 'волна 30: thumb скрыт — прозрачный и невидимый (webkit)',
+          ),
+          'SINGLE_ROW_CHECKS',
+        ).length,
+        1,
+      ),
+  },
+  {
+    name: 'волна 30: ручка — проверка краснеет без pointer-events auto',
+    run: () =>
+      assert.equal(
+        requirementCheckViolations(
+          '.timestrip-highlight { border-left: 2px solid var(--accent); border-right: 2px solid var(--accent); pointer-events: none; cursor: grab; }',
+          SINGLE_ROW_CHECKS.filter(
+            (check) => check.name === 'волна 30: подсветка промежутка — ручка перетаскивания',
+          ),
+          'SINGLE_ROW_CHECKS',
+        ).length,
+        1,
+      ),
+  },
+  {
+    name: 'волна 30: драг — проверка краснеет без обработки подсветки',
+    run: () =>
+      assert.equal(
+        requirementCheckViolations(
+          "sliderEl.addEventListener('mousedown', onSliderMouseDown);",
+          SINGLE_ROW_CHECKS.filter(
+            (check) => check.name === 'волна 30: подсветка слушает mousedown для перетаскивания',
+          ),
+          'SINGLE_ROW_CHECKS',
+        ).length,
+        1,
+      ),
+  },
 ];
 
 /**
@@ -3437,6 +3549,10 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'волна 28: перечень проверок даты полосы не снят',
   'волна 28: hideClear — проверка краснеет без скрытия крестика',
   'волна 28: revertOnEmpty — проверка краснеет без возврата прежней даты',
+  'волна 30: перечень проверок полосы не снят',
+  'волна 30: thumb — проверка краснеет при видимом бегунке',
+  'волна 30: ручка — проверка краснеет без pointer-events auto',
+  'волна 30: драг — проверка краснеет без обработки подсветки',
 ];
 
 /**
@@ -3898,7 +4014,7 @@ describe('guard: полоса времени таймлапса (17938f0d, во�
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '388d50415bdb8924';
+const SELF_SOURCE_SKELETON_HASH = 'ad28d953f6d59065';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
   { name: 'полоса собирается фасадами lib/ui, классы объявлены в CSS', hash: '6337efa6f0ff1076' },
