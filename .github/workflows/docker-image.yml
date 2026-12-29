@@ -95,6 +95,12 @@ jobs:
           --revision "$(git rev-parse HEAD)"
           --github-output "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@v3
+        with:
+          # QEMU 10.2.x (на раннерах GitHub с 2026-12-29) падает SIGILL на
+          # npm install node 22 под эмуляцией arm64 (ошибка 326617e8-релиз,
+          # прогон 52492934370); QEMU 8.1.5 — известный стабильный образ для
+          # node 22 multi-arch сборок. Снять пин можно после фикса QEMU.
+          image: tonistiigi/binfmt:qemu-v8.1.5
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v4
         with:
