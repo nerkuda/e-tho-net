@@ -682,6 +682,9 @@ describe('guard: Docker-образ сервера — обязательная �
  * реестровая метка `io.modelcontextprotocol.server.name` обязаны приходить из
  * build-args (единственный источник — `server/src/mcp/server.ts`), а не быть
  * литералами. Локальный сборщик не пушит: публикация — только в конвейере.
+ * Multi-arch собирается без QEMU (ошибка f93a019a): зависимости и сборка —
+ * на BUILDPLATFORM с TARGETARCH, в стадиях целевой платформы RUN нет,
+ * проверка build-args — в стадиях validate-* (BUILDPLATFORM).
  */
 
 interface DockerMetadataLib {
@@ -700,19 +703,34 @@ const dockerMetadata = (await import(
   pathToFileURL(path.join(SERVER_ROOT, 'scripts', 'lib', 'docker-metadata.mjs')).href
 )) as DockerMetadataLib;
 
-/** Стадии Dockerfile: имя (`AS <stage>`) → текст стадии без строки `FROM`. */
-function dockerStages(text: string): Map<string, string> {
-  const stages = new Map<string, string>();
+interface DockerStage {
+  /** Строка `FROM` целиком (с флагом `--platform=...`) — платформа и образ стадии. */
+  from: string;
+  /** Тело стадии без строки `FROM`. */
+  body: string;
+}
+
+/**
+ * Стадии Dockerfile: имя (`AS <stage>`) → `FROM`-строка и тело стадии.
+ * У `FROM` может стоять флаг `--platform=<платформа>` (multi-arch без QEMU,
+ * ошибка f93a019a): он сохраняется в `from`, чтобы сторож проверял платформу
+ * стадии, а не только её тело.
+ */
+function dockerStages(text: string): Map<string, DockerStage> {
+  const stages = new Map<string, DockerStage>();
   let current: string | null = null;
+  let from = '';
   const body: string[] = [];
   const flush = (): void => {
-    if (current !== null) stages.set(current, body.join('\n'));
+    if (current !== null) stages.set(current, { from, body: body.join('\n') });
   };
   for (const line of text.split('\n')) {
-    const match = /^FROM\s+\S+\s+AS\s+(\S+)\s*$/i.exec(line.trim());
+    const trimmed = line.trim();
+    const match = /^FROM\s+(?:--platform=\S+\s+)?\S+\s+AS\s+(\S+)\s*$/i.exec(trimmed);
     if (match?.[1]) {
       flush();
       current = match[1];
+      from = trimmed;
       body.length = 0;
       continue;
     }
@@ -722,14 +740,38 @@ function dockerStages(text: string): Map<string, string> {
   return stages;
 }
 
+/**
+ * Обязательные build-args стадии: имя стадии → имена ARG. Цель и её
+ * validate-* стадия держат один набор меток OCI; реестровое имя MCP
+ * (MCP_REGISTRY_NAME) — только у MCP-цели и validate-mcp.
+ */
+const STAGE_REQUIRED_ARGS: Readonly<Record<string, readonly string[]>> = {
+  server: ['VERSION', 'REVISION', 'SOURCE_URL', 'LICENSE'],
+  mcp: ['VERSION', 'REVISION', 'SOURCE_URL', 'LICENSE', 'MCP_REGISTRY_NAME'],
+  'validate-server': ['VERSION', 'REVISION', 'SOURCE_URL', 'LICENSE'],
+  'validate-mcp': ['VERSION', 'REVISION', 'SOURCE_URL', 'LICENSE', 'MCP_REGISTRY_NAME'],
+};
+
+/** Имена из `RUN test -n "$NAME"` стадии — каждое обязано быть объявлено её ARG. */
+function runCheckedArgs(stageText: string): string[] {
+  const names: string[] = [];
+  for (const match of stageText.matchAll(/test -n "\$([A-Za-z_][A-Za-z0-9_]*)"/g)) {
+    const name = match[1];
+    if (name !== undefined && !names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
 describe('guard: Dockerfile образов и метаданные из единственного источника', () => {
   const dockerfile = fs.readFileSync(path.join(REPO_ROOT, 'server', 'Dockerfile'), 'utf8');
   const stages = dockerStages(dockerfile);
-  const stage = (name: string): string => {
-    const text = stages.get(name);
-    assert.ok(text !== undefined, `${DOCKERFILE}: нет стадии ${name} — цель образа пропала.`);
-    return text;
+  const stageInfo = (name: string): DockerStage => {
+    const info = stages.get(name);
+    assert.ok(info !== undefined, `${DOCKERFILE}: нет стадии ${name} — цель образа пропала.`);
+    return info;
   };
+  const stage = (name: string): string => stageInfo(name).body;
+  const stageFrom = (name: string): string => stageInfo(name).from;
 
   it(`${DOCKERFILE}: две цели — HTTP-сервер и MCP stdio через общий cli.js mcp`, () => {
     for (const name of ['builder', 'runtime', 'server', 'mcp']) {
@@ -786,30 +828,70 @@ describe('guard: Dockerfile образов и метаданные из един
             'обязана подставлять build-arg, а не литерал.',
         );
       }
+      // Цель объявляет ARG всех своих меток: без объявления подстановка
+      // `${...}` в LABEL даёт пустую строку.
+      for (const argName of STAGE_REQUIRED_ARGS[target] ?? []) {
+        assert.match(
+          text,
+          new RegExp(`^ARG ${escapeRe(argName)}$`, 'm'),
+          `${DOCKERFILE}: цель ${target} не объявляет ARG ${argName} — метка соберётся пустой.`,
+        );
+      }
+      // Проверка build-args вынесена на BUILDPLATFORM (без RUN в целевой
+      // стадии, ошибка f93a019a); в цель она попадает через COPY маркера.
+      const validate = target === 'server' ? 'validate-server' : 'validate-mcp';
       assert.match(
         text,
-        /^ARG VERSION$/m,
-        `${DOCKERFILE}: цель ${target} не объявляет ARG VERSION — метка версии не соберётся.`,
+        new RegExp(`^COPY --from=${validate} /validated /app/\\.validated$`, 'm'),
+        `${DOCKERFILE}: цель ${target} не копирует маркер стадии ${validate} — проверка ` +
+          'build-args не входит в граф сборки цели, и образ уедет с пустыми labels.',
       );
-      assert.match(
-        text,
-        /RUN test -n "\$VERSION"/,
-        `${DOCKERFILE}: цель ${target} не проверяет переданные метки — образ уедет с пустыми ` +
-          'labels при сборке без build-args.',
+      const validateStage = stage(validate);
+      // Каждая validate-стадия объявляет и проверяет весь свой набор ARG:
+      // без ARG `test -n` упадёт на пустой переменной (сборка падает), без
+      // `test -n` образ уедет с пустой меткой при сборке без build-args.
+      for (const argName of STAGE_REQUIRED_ARGS[validate] ?? []) {
+        assert.match(
+          validateStage,
+          new RegExp(`^ARG ${escapeRe(argName)}$`, 'm'),
+          `${DOCKERFILE}: стадия ${validate} не объявляет ARG ${argName}.`,
+        );
+        assert.match(
+          validateStage,
+          new RegExp(`test -n "\\$${escapeRe(argName)}"`),
+          `${DOCKERFILE}: стадия ${validate} не проверяет $${argName} — образ уедет с ` +
+            'пустой меткой при сборке без build-args.',
+        );
+      }
+      // Обратная сторона данных: любое имя из `RUN test -n "$X"` обязано быть
+      // объявлено ARG этой же стадии — иначе переменная в RUN пуста.
+      const checkedArgs = runCheckedArgs(validateStage);
+      assert.ok(
+        checkedArgs.length > 0,
+        `${DOCKERFILE}: стадия ${validate} не содержит RUN test -n — проверка build-args пропала.`,
       );
+      for (const argName of checkedArgs) {
+        assert.match(
+          validateStage,
+          new RegExp(`^ARG ${escapeRe(argName)}$`, 'm'),
+          `${DOCKERFILE}: стадия ${validate} проверяет $${argName} в RUN, но не объявляет ` +
+            `ARG ${argName} — переменная пуста, сборка падает.`,
+        );
+      }
     }
 
     const mcp = stage('mcp');
     assert.match(
       mcp,
-      /^ARG MCP_REGISTRY_NAME$/m,
-      `${DOCKERFILE}: MCP-цель не объявляет ARG MCP_REGISTRY_NAME.`,
-    );
-    assert.match(
-      mcp,
       /^\s*io\.modelcontextprotocol\.server\.name="\$\{MCP_REGISTRY_NAME\}"$/m,
       `${DOCKERFILE}: на stdio-образе нет метки io.modelcontextprotocol.server.name ` +
         'из MCP_REGISTRY_NAME (ADR d17c3a29 п. 2) — реестр не подтвердит владение.',
+    );
+    assert.doesNotMatch(
+      stage('validate-server'),
+      /MCP_REGISTRY_NAME/,
+      `${DOCKERFILE}: validate-server не должен требовать MCP_REGISTRY_NAME — HTTP-цель его ` +
+        'не передаёт.',
     );
     assert.doesNotMatch(
       stage('server'),
@@ -823,6 +905,104 @@ describe('guard: Dockerfile образов и метаданные из един
         '(server/src/mcp/server.ts), значение приходит build-arg.',
     );
     assert.doesNotMatch(dockerfile, /:latest/, `${DOCKERFILE}: тег latest не публикуется.`);
+  });
+
+  it(`${DOCKERFILE}: multi-arch без QEMU — RUN только на BUILDPLATFORM, целевые стадии без RUN`, () => {
+    // Установка и сборка — на нативной платформе раннера: под эмуляцией
+    // arm64 (QEMU) node 22 npm install падает SIGILL/SIGSEGV (ошибка f93a019a).
+    for (const buildStage of ['deps', 'builder']) {
+      assert.equal(
+        stageFrom(buildStage),
+        `FROM --platform=$BUILDPLATFORM node:22-alpine AS ${buildStage}`,
+        `${DOCKERFILE}: стадия ${buildStage} обязана собираться на BUILDPLATFORM — ` +
+          'иначе её RUN выполняются под эмуляцией целевой архитектуры (QEMU).',
+      );
+    }
+    // Каждая validate-* стадия проверяет build-args на BUILDPLATFORM: на
+    // целевой платформе её RUN пошли бы под эмуляцией (QEMU).
+    const validateStages = [...stages.keys()].filter((name) => name.startsWith('validate-'));
+    assert.ok(
+      validateStages.length > 0,
+      `${DOCKERFILE}: нет ни одной стадии validate-* — проверка build-args пропала.`,
+    );
+    for (const validateStage of validateStages) {
+      assert.equal(
+        stageFrom(validateStage),
+        `FROM --platform=$BUILDPLATFORM node:22-alpine AS ${validateStage}`,
+        `${DOCKERFILE}: стадия ${validateStage} обязана начинаться с ` +
+          '`FROM --platform=$BUILDPLATFORM node:22-alpine` — иначе её RUN выполняются под ' +
+          'эмуляцией целевой архитектуры (QEMU).',
+      );
+    }
+    // Инвариант общего порядка: любая стадия с RUN исполняется на BUILDPLATFORM.
+    for (const [stageName, info] of stages) {
+      if (!/^\s*RUN\b/m.test(info.body)) continue;
+      assert.match(
+        info.from,
+        /^FROM --platform=\$BUILDPLATFORM \S+ AS /,
+        `${DOCKERFILE}: стадия ${stageName} содержит RUN и обязана объявляться с ` +
+          '`--platform=$BUILDPLATFORM` — иначе её RUN выполняются под эмуляцией (QEMU).',
+      );
+    }
+    assert.equal(
+      stageFrom('runtime'),
+      'FROM node:22-alpine AS runtime',
+      `${DOCKERFILE}: runtime обязан быть обычной стадией целевой платформы (node:22-alpine).`,
+    );
+
+    const deps = stage('deps');
+    assert.match(deps, /^ARG TARGETARCH$/m, `${DOCKERFILE}: deps не объявляет ARG TARGETARCH.`);
+    assert.match(
+      deps,
+      /^ENV npm_config_libc=musl$/m,
+      `${DOCKERFILE}: deps обязан передавать npm_config_libc=musl — на alpine нужен musl-prebuilt.`,
+    );
+    // buildx даёт TARGETARCH=amd64, а Node/npm зовут эту архитектуру x64:
+    // prebuild-install ищет linuxmusl-x64 / linuxmusl-arm64, иначе уходит в
+    // node-gyp (а в alpine нет Python/toolchain).
+    assert.match(
+      deps,
+      /amd64\)\s*npm_arch=x64/,
+      `${DOCKERFILE}: deps обязан отображать TARGETARCH=amd64 в npm-архитектуру x64.`,
+    );
+    assert.match(
+      deps,
+      /arm64\)\s*npm_arch=arm64/,
+      `${DOCKERFILE}: deps обязан отображать TARGETARCH=arm64 в npm-архитектуру arm64.`,
+    );
+    assert.match(
+      deps,
+      /export npm_config_arch="\$npm_arch"/,
+      `${DOCKERFILE}: deps обязан выставлять npm_config_arch из TARGETARCH — prebuild-install ` +
+        'better-sqlite3 скачает бинарник целевой архитектуры.',
+    );
+
+    const runtime = stage('runtime');
+    assert.match(
+      runtime,
+      /^COPY --from=deps \/app \.\/$/m,
+      `${DOCKERFILE}: runtime обязан брать prod-зависимости из deps — они поставлены под ` +
+        'целевую архитектуру на BUILDPLATFORM.',
+    );
+    for (const workspace of ['shared', 'markdown', 'server']) {
+      assert.match(
+        runtime,
+        new RegExp(`^COPY --from=builder /build/${workspace}/dist \\./${workspace}/dist$`, 'm'),
+        `${DOCKERFILE}: runtime не копирует ${workspace}/dist из builder.`,
+      );
+    }
+
+    // QEMU не задействуется, только если в стадиях целевой платформы нет RUN:
+    // любая команда в них исполняется через binfmt-эмуляцию.
+    for (const targetStage of ['runtime', 'server', 'mcp']) {
+      assert.doesNotMatch(
+        stage(targetStage),
+        /^\s*RUN\b/m,
+        `${DOCKERFILE}: стадия ${targetStage} — целевая платформа, RUN в ней исполняется под ` +
+          'эмуляцией (QEMU) и ломает arm64 (ошибка f93a019a). Проверку build-args делай в ' +
+          'стадии validate-* на BUILDPLATFORM.',
+      );
+    }
   });
 
   it('метаданные образов совпадают с серверным кодом и манифестами', () => {
@@ -1229,7 +1409,7 @@ describe('guard: публикация релиза — только релизн
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '75e754fd55cc3c01';
+const SELF_SOURCE_SKELETON_HASH = 'b05a0ef7824f8ec4';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: '`${DOCKER_WORKFLOW}: workflow_call и workflow_dispatch с обязательным входом tag`', hash: '2af7a08151ef9b4b' },
   { name: '`${DOCKER_WORKFLOW}: собирает и пушит etn-server и etn-mcp в GHCR и Docker Hub`', hash: '1b8ee1e58180502d' },
@@ -1237,7 +1417,8 @@ const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: '`${RELEASE_WORKFLOW}: джоба docker-image вызывает reusable workflow с тегом релиза`', hash: 'fb035febb7233e9f' },
   { name: '`${RELEASE_WORKFLOW}: publish зависит от docker-image`', hash: 'b1345bbe2b98f89d' },
   { name: '`${DOCKERFILE}: две цели — HTTP-сервер и MCP stdio через общий cli.js mcp`', hash: '1fe75610aa0c43f0' },
-  { name: '`${DOCKERFILE}: метки OCI из build-args, MCP-метка только у stdio-образа`', hash: '45862cfe5d60b4ce' },
+  { name: '`${DOCKERFILE}: метки OCI из build-args, MCP-метка только у stdio-образа`', hash: '89349b6ed9c7bf13' },
+  { name: '`${DOCKERFILE}: multi-arch без QEMU — RUN только на BUILDPLATFORM, целевые стадии без RUN`', hash: 'b1fd88822dc77a1e' },
   { name: 'метаданные образов совпадают с серверным кодом и манифестами', hash: '945340f82b0438be' },
   { name: 'локальный сборщик: цель обязательна, пуша нет, метки из общего расчёта', hash: '427a43b5f48be9bd' },
   { name: 'docker-compose.yml собирает HTTP-цель, а не последнюю стадию', hash: 'd7304c140990f045' },
