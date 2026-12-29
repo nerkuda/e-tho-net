@@ -260,12 +260,21 @@ function near(actual: number, expected: number, eps = 1e-6): void {
 }
 
 describe('arrowHeadGeometry (стрелки направления связей, волна 10)', () => {
+  // Волна 31: облачко — пилюля (скругление = половина высоты, как cloudCornerRadius).
   const cloud = (halfWidth: number, halfHeight: number) => ({
     halfWidth,
     halfHeight,
     radius: 0,
+    cornerRadius: halfHeight,
   });
-  const point = (radius: number) => ({ halfWidth: 0, halfHeight: 0, radius });
+  // Прямоугольная форма (cornerRadius = 0) — угол, а не дуга.
+  const rect = (halfWidth: number, halfHeight: number) => ({
+    halfWidth,
+    halfHeight,
+    radius: 0,
+    cornerRadius: 0,
+  });
+  const point = (radius: number) => ({ halfWidth: 0, halfHeight: 0, radius, cornerRadius: 0 });
 
   it('облачка: остриё на границе цели, стрелка направлена от источника к цели', () => {
     const arrow = arrowHeadGeometry(0, 0, 1000, 0, cloud(60, 25), cloud(80, 30), 1);
@@ -317,8 +326,8 @@ describe('arrowHeadGeometry (стрелки направления связей,
     near(arrow.leftY, 4.5, 1e-6);
   });
 
-  it('диагональ: остриё на прямоугольной границе цели, основание перпендикулярно оси', () => {
-    const arrow = arrowHeadGeometry(0, 0, 100, 100, cloud(20, 20), cloud(20, 20), 1);
+  it('диагональ: остриё на прямоугольной границе цели (cornerRadius = 0), основание перпендикулярно оси', () => {
+    const arrow = arrowHeadGeometry(0, 0, 100, 100, rect(20, 20), rect(20, 20), 1);
     assert.ok(arrow !== null);
     const clear = 20 / Math.SQRT1_2;
     near(arrow.tipX, 100 - clear * Math.SQRT1_2, 1e-6);
@@ -341,5 +350,33 @@ describe('arrowHeadGeometry (стрелки направления связей,
     const fallback = arrowHeadGeometry(0, 0, 100, 0, cloud(10, 10), cloud(10, 10), 0);
     assert.ok(fallback !== null);
     near(fallback.tipX - fallback.leftX, 10);
+  });
+
+  it('пилюля: остриё на дуге контура облачка, а не в углу прямоугольника (волна 31)', () => {
+    // Облачко 120×60 (степень 10–14): полуширина 60, полувысота 30, скругление 30 —
+    // торцы-полукруги с центрами (±30, 0); направление луча чуть выше горизонтали.
+    const pill = cloud(60, 30);
+    const tx = 1000;
+    const ty = 300;
+    const dist = Math.hypot(tx, ty);
+    const ux = tx / dist;
+    const uy = ty / dist;
+    const arrow = arrowHeadGeometry(0, 0, tx, ty, cloud(60, 30), pill, 1);
+    assert.ok(arrow !== null);
+    // Луч выходит через дугу правого торца: центр дуги (tx − 30, ty), радиус 30.
+    const capX = tx - Math.sign(ux) * (pill.halfWidth - pill.cornerRadius);
+    const capY = ty - Math.sign(uy) * (pill.halfHeight - pill.cornerRadius);
+    near(Math.hypot(arrow.tipX - capX, arrow.tipY - capY), pill.cornerRadius, 1e-6);
+    // Прямоугольная отсечка дала бы угол дальше от центра: остриё обязано быть
+    // ближе к центру, чем граница прямоугольника.
+    const rectClear = Math.min(pill.halfWidth / Math.abs(ux), pill.halfHeight / Math.abs(uy));
+    const pillClear = Math.hypot(arrow.tipX - tx, arrow.tipY - ty);
+    assert.ok(pillClear < rectClear - 1e-3, `пилюля ${pillClear} не ближе прямоугольника ${rectClear}`);
+    // Остриё внутри габаритного прямоугольника и основание перпендикулярно оси.
+    assert.ok(Math.abs(arrow.tipX - tx) <= pill.halfWidth + 1e-6);
+    assert.ok(Math.abs(arrow.tipY - ty) <= pill.halfHeight + 1e-6);
+    const baseX = (arrow.leftX + arrow.rightX) / 2;
+    const baseY = (arrow.leftY + arrow.rightY) / 2;
+    near((arrow.tipX - baseX) * uy - (arrow.tipY - baseY) * ux, 0, 1e-6);
   });
 });

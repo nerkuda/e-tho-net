@@ -153,6 +153,15 @@
  *     `linkWidthPxAt`/`linkScreenWidthFor`, сброс кэшей в
  *     `refreshTheme`/`handleResize`/`clear`); `wrapTitleLines` из `drawCloudFill`
  *     ушёл.
+ * 12. Волна 31 (ошибка 132656d4): стрелки и обрезка линии упираются в контур
+ *     пилюли облачка, а не в невидимый прямоугольник — чистая
+ *     `linkEndpointClearance` (`LINK_ENDPOINT_CHECKS` в `layout.ts`: точка —
+ *     радиус; скруглённый контур `cornerRadius` — прямой участок стороны или
+ *     дуга скругления; `cornerRadius = 0` — прямоугольник) и проводка движка
+ *     (`ENGINE_WIRING_CHECKS`: `linkEndpointShape` с
+ *     `cornerRadius: cloudCornerRadius(node.cloudHeight)`, `arrowHeadGeometry`
+ *     и `paintHighlightLine` на `linkEndpointClearance`); мутация «вернуть
+ *     прямоугольную отсечку» краснит записи и кейсы волны 31.
  *
  * **Самопроверка (стандарт f36a5207, раздел «Самопроверка сторожа»).** Логика
  * сторожа — извлечённые чистые функции (`moduleBoundaryViolations`,
@@ -1181,6 +1190,29 @@ const ENGINE_WIRING_CHECKS: readonly RequirementCheck[] = [
     reason:
       'очистка движка сбрасывает кэш метрик наполнения (fillKey/fill) на узлах перед очисткой списка (волна 25)',
   },
+  // Волна 31 (ошибка 132656d4): стрелки и обрезка линии упираются в контур
+  // пилюли облачка, а не в невидимый прямоугольник габарита.
+  {
+    name: 'форма конца связи: облачко-пилюля (волна 31)',
+    pattern:
+      /function linkEndpointShape\(node: TimelapseNode, scale: number\): ArrowEndpointShape \{[\s\S]*?return \{\s*halfWidth: node\.cloudWidth \/ 2,\s*halfHeight: node\.cloudHeight \/ 2,\s*radius: 0,\s*cornerRadius: cloudCornerRadius\(node\.cloudHeight\),\s*\};/,
+    reason:
+      'форма конца связи облачка — пилюля: полуширина/полувысота и скругление cloudCornerRadius(node.cloudHeight) = половина высоты, те же w/h/radius, что у рисования облачка; в точках — круг точки (волна 31, ошибка 132656d4)',
+  },
+  {
+    name: 'стрелки: остриё на контуре пилюли (волна 31)',
+    pattern:
+      /const sourceClear = linkEndpointClearance\(source, ux, uy\);\s*const targetClear = linkEndpointClearance\(target, ux, uy\);/,
+    reason:
+      'геометрия стрелки (остриё и видимая длина) считается linkEndpointClearance по контуру пилюли/точке, а не прямоугольной отсечкой min(halfWidth/|ux|, halfHeight/|uy|) (волна 31, ошибка 132656d4)',
+  },
+  {
+    name: 'подсветка: линия обрезана по контуру пилюли (волна 31)',
+    pattern:
+      /const sourceClear = linkEndpointClearance\(linkEndpointShape\(s, scale\), ux, uy\);\s*const targetClear = linkEndpointClearance\(linkEndpointShape\(t, scale\), ux, uy\);/,
+    reason:
+      'подсветка связи на паузе обрезает линию по тому же linkEndpointClearance (контур пилюли), без локальной прямоугольной отсечки (волна 31, ошибка 132656d4)',
+  },
 ];
 
 /** Связи экрана `screens/timelapse/timelapse.ts` с модулями волны 4. */
@@ -1493,6 +1525,46 @@ const LINK_WIDTH_CHECKS: readonly RequirementCheck[] = [
       /const base =\s*Number\.isFinite\(baseScreenWidthPx\) && baseScreenWidthPx > 0 \? baseScreenWidthPx : 1;[\s\S]*?if \(\s*!Number\.isFinite\(sourceScreenHeightPx\) \|\|\s*!Number\.isFinite\(targetScreenHeightPx\) \|\|\s*!\(sourceScreenHeightPx > 0\) \|\|\s*!\(targetScreenHeightPx > 0\)\s*\) \{\s*return Math\.max\(1, base\);\s*\}/,
     reason:
       'при нечисловых/≤0 высотах концов кап отключается (T = max(1, base)), нечисло/≤0 base → 1 (волна 25)',
+  },
+];
+
+/**
+ * Волна 31 (ошибка 132656d4): конец связи (стрелка и обрезка линии) упирается
+ * в контур пилюли облачка, а не в невидимый прямоугольник — чистая
+ * `linkEndpointClearance` в `lib/timelapse/layout.ts`: точка — радиус;
+ * скруглённый контур (`cornerRadius`, половина высоты) — прямой участок
+ * стороны или дуга скругления; `cornerRadius = 0` — прежняя прямоугольная
+ * отсечка. Мутация «вернуть прямоугольную отсечку» краснит эти записи и
+ * проводку движка (`ENGINE_WIRING_CHECKS`, волна 31).
+ */
+const LINK_ENDPOINT_CHECKS: readonly RequirementCheck[] = [
+  {
+    name: 'волна 31: чистая linkEndpointClearance(shape, ux, uy)',
+    pattern:
+      /export function linkEndpointClearance\(\s*shape: LinkEndpointShape,\s*ux: number,\s*uy: number,\s*\): number \{/,
+    reason:
+      'обрезка конца связи — чистая функция от формы конца и направления луча, общая для стрелок и подсветки линии (волна 31, ошибка 132656d4)',
+  },
+  {
+    name: 'волна 31: дуга скругления — луч и окружность торца пилюли',
+    pattern:
+      /const b = ax \* px \+ ay \* py;\s*const disc = b \* b - \(ax \* ax \+ ay \* ay - r \* r\);\s*if \(!\(disc >= 0\)\) return Number\.isFinite\(tSide\) \? tSide : 0;\s*return b \+ Math\.sqrt\(disc\);/,
+    reason:
+      'луч упирается в дугу углового скругления (пилюля — полукруглые торцы): t = b + √(b² − (ax² + ay² − r²)), а не в угол прямоугольника; точки входа связей ложатся веером по дуге (волна 31)',
+  },
+  {
+    name: 'волна 31: прямоугольная отсечка остаётся только при cornerRadius = 0',
+    pattern:
+      /const tSide = Math\.min\(tx, ty\);[\s\S]*?if \(!\(r > 0\)\) \{\s*return Number\.isFinite\(tSide\) \? tSide : 0;\s*\}/,
+    reason:
+      'прямой участок стороны габарита — сторона пилюли; без скругления (cornerRadius = 0) — прежняя прямоугольная отсечка (волна 31)',
+  },
+  {
+    name: 'волна 31: луч выходит через сторону габарита или дугу скругления',
+    pattern:
+      /if \(tSide \* px <= ax \+ 1e-9 \|\| tSide \* py <= ay \+ 1e-9\) \{\s*return Number\.isFinite\(tSide\) \? tSide : 0;\s*\}/,
+    reason:
+      'луч выходит через прямой участок стороны (tSide) или через дугу скругления — разграничение по (ax, ay) = (halfWidth − r, halfHeight − r) (волна 31)',
   },
 ];
 
@@ -2385,6 +2457,7 @@ function assertNonEmptyLines(): void {
   assert.ok(LINK_ARROW_CHECKS.length > 0, 'линия LINK_ARROW_CHECKS пуста');
   assert.ok(CLOUD_FILL_CHECKS.length > 0, 'линия CLOUD_FILL_CHECKS пуста');
   assert.ok(LINK_WIDTH_CHECKS.length > 0, 'линия LINK_WIDTH_CHECKS пуста');
+  assert.ok(LINK_ENDPOINT_CHECKS.length > 0, 'линия LINK_ENDPOINT_CHECKS пуста');
   assert.ok(BUDGET_LOCALE_FILES.length > 0, 'линия BUDGET_LOCALE_FILES пуста');
   assert.ok(BUDGET_LOCALE_KEYS.length > 0, 'линия BUDGET_LOCALE_KEYS пуста');
   assert.ok(SELF_CHECK_CASES.length > 0, 'таблица SELF_CHECK_CASES пуста');
@@ -3504,6 +3577,184 @@ const WAVE25_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
     run: (): void => {
       assert.deepEqual(
         requirementCheckViolations(WAVE25_GOOD_ENGINE, WAVE25_ENGINE_CHECKS, 'WAVE25'),
+        [],
+      );
+    },
+  },
+];
+
+/**
+ * Волна 31 (ошибка 132656d4): конец связи (стрелка/обрезка линии) — контур
+ * пилюли облачка. Фикстура `LINK_ENDPOINT_GOOD_LAYOUT` — все записи
+ * `LINK_ENDPOINT_CHECKS` в нужной форме; мутации возвращают прямоугольную
+ * отсечку и краснят свой кейс.
+ */
+const LINK_ENDPOINT_GOOD_LAYOUT = [
+  'export interface LinkEndpointShape {',
+  '  halfWidth: number;',
+  '  halfHeight: number;',
+  '  radius: number;',
+  '  cornerRadius: number;',
+  '}',
+  'export function linkEndpointClearance(',
+  '  shape: LinkEndpointShape,',
+  '  ux: number,',
+  '  uy: number,',
+  '): number {',
+  '  const tSide = Math.min(tx, ty);',
+  '  const maxRadius = Math.min(hw, hh);',
+  '  const r = shape.cornerRadius > 0 ? Math.min(shape.cornerRadius, maxRadius) : 0;',
+  '  if (!(r > 0)) {',
+  '    return Number.isFinite(tSide) ? tSide : 0;',
+  '  }',
+  '  const ax = hw - r;',
+  '  const ay = hh - r;',
+  '  if (tSide * px <= ax + 1e-9 || tSide * py <= ay + 1e-9) {',
+  '    return Number.isFinite(tSide) ? tSide : 0;',
+  '  }',
+  '  const b = ax * px + ay * py;',
+  '  const disc = b * b - (ax * ax + ay * ay - r * r);',
+  '  if (!(disc >= 0)) return Number.isFinite(tSide) ? tSide : 0;',
+  '  return b + Math.sqrt(disc);',
+  '}',
+].join('\n');
+
+const LINK_ENDPOINT_MUTATIONS: ReadonlyArray<{ record: string; label: string; text: string }> = [
+  {
+    record: 'волна 31: чистая linkEndpointClearance(shape, ux, uy)',
+    label: 'LINK_ENDPOINT_CHECKS: функция linkEndpointClearance переименована — красный',
+    text: LINK_ENDPOINT_GOOD_LAYOUT.replace(
+      'export function linkEndpointClearance(',
+      'export function rectClearance(',
+    ),
+  },
+  {
+    record: 'волна 31: дуга скругления — луч и окружность торца пилюли',
+    label: 'LINK_ENDPOINT_CHECKS: дуга скругления заменена прямоугольной отсечкой — красный',
+    text: LINK_ENDPOINT_GOOD_LAYOUT.replace(
+      '  return b + Math.sqrt(disc);',
+      '  return Number.isFinite(tSide) ? tSide : 0;',
+    ),
+  },
+  {
+    record: 'волна 31: прямоугольная отсечка остаётся только при cornerRadius = 0',
+    label: 'LINK_ENDPOINT_CHECKS: ветка cornerRadius = 0 снята — красный',
+    text: LINK_ENDPOINT_GOOD_LAYOUT.replace(
+      '  if (!(r > 0)) {\n    return Number.isFinite(tSide) ? tSide : 0;\n  }',
+      '  if (!(r > 0)) {\n    return 0;\n  }',
+    ),
+  },
+  {
+    record: 'волна 31: луч выходит через сторону габарита или дугу скругления',
+    label: 'LINK_ENDPOINT_CHECKS: разграничение стороны и дуги снято — красный',
+    text: LINK_ENDPOINT_GOOD_LAYOUT.replace(
+      '  if (tSide * px <= ax + 1e-9 || tSide * py <= ay + 1e-9) {',
+      '  if (false) {',
+    ),
+  },
+];
+
+const LINK_ENDPOINT_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
+  ...LINK_ENDPOINT_MUTATIONS.map((m) => ({
+    name: m.label,
+    run: (): void => {
+      assert.deepEqual(
+        requirementCheckViolations(m.text, LINK_ENDPOINT_CHECKS, 'LINK_ENDPOINT_CHECKS'),
+        expectedRecordViolation(LINK_ENDPOINT_CHECKS, m.record),
+      );
+    },
+  })),
+  {
+    name: 'LINK_ENDPOINT_CHECKS: все записи на месте — чисто',
+    run: (): void => {
+      assert.deepEqual(
+        requirementCheckViolations(
+          LINK_ENDPOINT_GOOD_LAYOUT,
+          LINK_ENDPOINT_CHECKS,
+          'LINK_ENDPOINT_CHECKS',
+        ),
+        [],
+      );
+    },
+  },
+];
+
+/** Фикстура волны 31: форма конца связи — пилюля, стрелки и подсветка по контуру. */
+const WAVE31_GOOD_ENGINE = [
+  'function linkEndpointShape(node: TimelapseNode, scale: number): ArrowEndpointShape {',
+  "  if (cloudMode === 'points') {",
+  '    return {',
+  '      halfWidth: 0,',
+  '      halfHeight: 0,',
+  '      radius: pointRadius(node.degree, node.highlighted || node.playbackNew) / scale,',
+  '      cornerRadius: 0,',
+  '    };',
+  '  }',
+  '  return {',
+  '    halfWidth: node.cloudWidth / 2,',
+  '    halfHeight: node.cloudHeight / 2,',
+  '    radius: 0,',
+  '    cornerRadius: cloudCornerRadius(node.cloudHeight),',
+  '  };',
+  '}',
+  'export function arrowHeadGeometry(sx, sy, tx, ty, source, target, scaleNow) {',
+  '  const sourceClear = linkEndpointClearance(source, ux, uy);',
+  '  const targetClear = linkEndpointClearance(target, ux, uy);',
+  '}',
+  'function paintHighlightLine(link, ctx, scaleNow) {',
+  '  const sourceClear = linkEndpointClearance(linkEndpointShape(s, scale), ux, uy);',
+  '  const targetClear = linkEndpointClearance(linkEndpointShape(t, scale), ux, uy);',
+  '}',
+].join('\n');
+
+const WAVE31_ENGINE_CHECKS = ENGINE_WIRING_CHECKS.filter((check) =>
+  check.name.endsWith('(волна 31)'),
+);
+
+const WAVE31_ENGINE_MUTATIONS: ReadonlyArray<{ record: string; label: string; text: string }> = [
+  {
+    record: 'форма конца связи: облачко-пилюля (волна 31)',
+    label: 'волна 31: движок — прямоугольная форма конца (cornerRadius 0) — красный',
+    text: WAVE31_GOOD_ENGINE.replace(
+      '    cornerRadius: cloudCornerRadius(node.cloudHeight),',
+      '    cornerRadius: 0,',
+    ),
+  },
+  {
+    record: 'стрелки: остриё на контуре пилюли (волна 31)',
+    label: 'волна 31: движок — стрелка по прямоугольной отсечке — красный',
+    text: WAVE31_GOOD_ENGINE.replace(
+      '  const sourceClear = linkEndpointClearance(source, ux, uy);\n  const targetClear = linkEndpointClearance(target, ux, uy);',
+      '  const sourceClear = Math.min(source.halfWidth / Math.abs(ux), source.halfHeight / Math.abs(uy));\n  const targetClear = Math.min(target.halfWidth / Math.abs(ux), target.halfHeight / Math.abs(uy));',
+    ),
+  },
+  {
+    record: 'подсветка: линия обрезана по контуру пилюли (волна 31)',
+    label: 'волна 31: движок — подсветка по прямоугольной отсечке — красный',
+    text: WAVE31_GOOD_ENGINE.replace(
+      '  const sourceClear = linkEndpointClearance(linkEndpointShape(s, scale), ux, uy);\n  const targetClear = linkEndpointClearance(linkEndpointShape(t, scale), ux, uy);',
+      '  const sourceClear = Math.min(s.cloudWidth / 2 / Math.abs(ux), s.cloudHeight / 2 / Math.abs(uy));\n  const targetClear = Math.min(t.cloudWidth / 2 / Math.abs(ux), t.cloudHeight / 2 / Math.abs(uy));',
+    ),
+  },
+];
+
+const WAVE31_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
+  ...LINK_ENDPOINT_CASES,
+  ...WAVE31_ENGINE_MUTATIONS.map((m) => ({
+    name: m.label,
+    run: (): void => {
+      const line = ENGINE_WIRING_CHECKS.filter((check) => check.name === m.record);
+      assert.deepEqual(
+        requirementCheckViolations(m.text, line, 'WAVE31'),
+        expectedRecordViolation(line, m.record),
+      );
+    },
+  })),
+  {
+    name: 'волна 31: проводка движка (пилюля, стрелки, подсветка) — чисто',
+    run: (): void => {
+      assert.deepEqual(
+        requirementCheckViolations(WAVE31_GOOD_ENGINE, WAVE31_ENGINE_CHECKS, 'WAVE31'),
         [],
       );
     },
@@ -5204,6 +5455,7 @@ const SELF_CHECK_CASES: ReadonlyArray<{ name: string; run: () => void }> = [
       ),
   },
   ...WAVE25_CASES,
+  ...WAVE31_CASES,
 ];
 
 /**
@@ -5384,6 +5636,15 @@ const SELF_CHECK_BASELINE: readonly string[] = [
   'волна 25: движок — handleResize без сброса кэша — красный',
   'волна 25: движок — clear без сброса fillKey/fill — красный',
   'волна 25: проводка движка (метрики, кэши, кап, probe) — чисто',
+  'LINK_ENDPOINT_CHECKS: функция linkEndpointClearance переименована — красный',
+  'LINK_ENDPOINT_CHECKS: дуга скругления заменена прямоугольной отсечкой — красный',
+  'LINK_ENDPOINT_CHECKS: ветка cornerRadius = 0 снята — красный',
+  'LINK_ENDPOINT_CHECKS: разграничение стороны и дуги снято — красный',
+  'LINK_ENDPOINT_CHECKS: все записи на месте — чисто',
+  'волна 31: движок — прямоугольная форма конца (cornerRadius 0) — красный',
+  'волна 31: движок — стрелка по прямоугольной отсечке — красный',
+  'волна 31: движок — подсветка по прямоугольной отсечке — красный',
+  'волна 31: проводка движка (пилюля, стрелки, подсветка) — чисто',
 ];
 
 /**
@@ -5427,7 +5688,7 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
   {
     name: 'линии включения: assertNonEmptyLines проверяет все линии',
     pattern:
-      /function assertNonEmptyLines\(\): void \{[\s\S]*?WAVE4_MODULE_FILES\.length > 0[\s\S]*?PURE_MODULES\.length > 0[\s\S]*?EXPECTED_ENGINE_CLASSES\.length > 0[\s\S]*?ENGINE_WIRING_CHECKS\.length > 0[\s\S]*?SCREEN_WIRING_CHECKS\.length > 0[\s\S]*?ICON_SOURCE_CHECKS\.length > 0[\s\S]*?REMINDER_SELECTOR_CHECKS\.length > 0[\s\S]*?BUDGET_CONSTANT_CHECKS\.length > 0[\s\S]*?CSS_CHECKS\.length > 0[\s\S]*?HIDE_INACTIVE_CHECKS\.length > 0[\s\S]*?CLOUD_NAME_LAYOUT_CHECKS\.length > 0[\s\S]*?LINK_ARROW_CHECKS\.length > 0[\s\S]*?CLOUD_FILL_CHECKS\.length > 0[\s\S]*?LINK_WIDTH_CHECKS\.length > 0[\s\S]*?BUDGET_LOCALE_FILES\.length > 0[\s\S]*?BUDGET_LOCALE_KEYS\.length > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0/,
+      /function assertNonEmptyLines\(\): void \{[\s\S]*?WAVE4_MODULE_FILES\.length > 0[\s\S]*?PURE_MODULES\.length > 0[\s\S]*?EXPECTED_ENGINE_CLASSES\.length > 0[\s\S]*?ENGINE_WIRING_CHECKS\.length > 0[\s\S]*?SCREEN_WIRING_CHECKS\.length > 0[\s\S]*?ICON_SOURCE_CHECKS\.length > 0[\s\S]*?REMINDER_SELECTOR_CHECKS\.length > 0[\s\S]*?BUDGET_CONSTANT_CHECKS\.length > 0[\s\S]*?CSS_CHECKS\.length > 0[\s\S]*?HIDE_INACTIVE_CHECKS\.length > 0[\s\S]*?CLOUD_NAME_LAYOUT_CHECKS\.length > 0[\s\S]*?LINK_ARROW_CHECKS\.length > 0[\s\S]*?CLOUD_FILL_CHECKS\.length > 0[\s\S]*?LINK_WIDTH_CHECKS\.length > 0[\s\S]*?LINK_ENDPOINT_CHECKS\.length > 0[\s\S]*?BUDGET_LOCALE_FILES\.length > 0[\s\S]*?BUDGET_LOCALE_KEYS\.length > 0[\s\S]*?SELF_CHECK_CASES\.length > 0[\s\S]*?SELF_CHECK_BASELINE\.length > 0[\s\S]*?GUARD_POSITIVE_CHECKS\.length > 0[\s\S]*?GUARD_POSITIVE_BASELINE\.length > 0/,
     reason: 'проверка непустоты линий включения ослаблена или снята',
   },
   {
@@ -5515,6 +5776,11 @@ const GUARD_POSITIVE_CHECKS: readonly PositiveCheck[] = [
     reason: 'реальный вызов проверок толщины линии с капом (волна 25) снят из it',
   },
   {
+    name: 'позитив вызова: requirementCheckViolations(layout, LINK_ENDPOINT_CHECKS, …)',
+    pattern: /requirementCheckViolations\(layout, LINK_ENDPOINT_CHECKS, 'LINK_ENDPOINT_CHECKS'\)/,
+    reason: 'реальный вызов проверок обрезки конца связи по контуру пилюли (волна 31) снят из it',
+  },
+  {
     name: 'позитив вызова: финальный кадр покоя связывает условие и requestRedraw();',
     pattern:
       /const CLOUD_NAME_PRE_SETTLE =\s*\/if \\\(\\s\*nameLayoutState !== null &&\\s\*nameLayoutState\\\.hysteresisActive &&\\s\*now >= nameLayoutState\\\.updatedAtMs &&\\s\*now - nameLayoutState\\\.updatedAtMs >= CLOUD_NAME_LAYOUT_DEBOUNCE_MS\\s\*\\\) \\{\\s\*requestRedraw\\\(\\\);\\s\*\\\}\/;/,
@@ -5545,6 +5811,7 @@ const GUARD_POSITIVE_BASELINE: readonly string[] = [
   'позитив вызова: проводка стрелок linkArrowWiringViolations',
   'позитив вызова: requirementCheckViolations(layout, CLOUD_FILL_CHECKS, …)',
   'позитив вызова: requirementCheckViolations(layout, LINK_WIDTH_CHECKS, …)',
+  'позитив вызова: requirementCheckViolations(layout, LINK_ENDPOINT_CHECKS, …)',
   'позитив вызова: финальный кадр покоя связывает условие и requestRedraw();',
 ];
 
@@ -5623,6 +5890,11 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
       requirementCheckViolations(layout, LINK_WIDTH_CHECKS, 'LINK_WIDTH_CHECKS'),
       [],
       'волна 25: толщина линии с капом по меньшему облачку (linkScreenWidthPx) нарушена',
+    );
+    assert.deepEqual(
+      requirementCheckViolations(layout, LINK_ENDPOINT_CHECKS, 'LINK_ENDPOINT_CHECKS'),
+      [],
+      'волна 31: обрезка конца связи по контуру пилюли (linkEndpointClearance) нарушена',
     );
   });
 
@@ -5823,10 +6095,10 @@ describe('guard: движок таймлапса (ff013396, волна 4 ТП aa
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '5b4789214562b828';
+const SELF_SOURCE_SKELETON_HASH = '0e2ed4d3a0d9f1f7';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: 'линии включения по данным и самопроверка не пусты', hash: 'ac167cd371a99d2b' },
-  { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: '7872fe5d501bf6c3' },
+  { name: 'модули волны 4 соблюдают границы движка и чистоту', hash: 'f4a9ccaaf1f869fd' },
   { name: 'движок force-graph и экран связаны с проекцией, часами, камерой, живым режимом и кликами', hash: '630d091c787bb829' },
   { name: 'иконки, уведомление о недоступности движка, метрики и стили на месте', hash: '7715e78441c52b6e' },
   { name: 'ключ уведомления о недоступности движка есть во всех трёх словарях, ключей бюджета нет', hash: '992079c1d89877e8' },

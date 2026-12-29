@@ -11,7 +11,10 @@ let hoverContextSeq = 0;
  * 56637a57; ревизия 8 требования 7a6e7cdd, спека волны 25) — наполнение
  * облачка пропорционально облачку (зона иконки ¼ ширины, иконка 0.4 высоты,
  * кегль 12…64 по влезанию полного текста) и экранная толщина связи ограничена
- * половиной высоты меньшего облачка на концах; ревизия 5,
+ * половиной высоты меньшего облачка на концах; волна 31, 29.12.2026 (ошибка
+ * 132656d4) — стрелки и обрезка линии упираются в контур пилюли облачка
+ * (`linkEndpointClearance`: скругление = половина высоты), а не в невидимый
+ * прямоугольник; ревизия 5,
  * 24.12.2026 — вес виден по размеру облачка (ширина и высота), драг — штатная
  * волновая симуляция d3-force без lerp-вмешательства (буст пружин связей
  * перетаскиваемой мысли ×2, заряд базовый, без d3ReheatSimulation); ревизия 7,
@@ -52,7 +55,8 @@ let hoverContextSeq = 0;
  *  - линии связей рисуются в том же canvas ПОД облачками цветом/стилем/
  *    толщиной из свойств связи, как рёбра карты (`resolveLinkTypeVisual`,
  *    переопределения `color`/`style`/`width`; ревизия 24bd993c) — видны на
- *    любом масштабе (толщина не ниже 1 CSS px, растёт при приближении, но не
+ *    любом масштабе, стрелки и обрезка линии — по контуру пилюли облачка
+ *    (волна 31); толщина не ниже 1 CSS px, растёт при приближении, но не
  *    толще половины высоты меньшего облачка на концах — волна 25);
  *  - силовая укладка d3-force: связи притягивают, мысли отталкиваются; все
  *    связи равны (2996b7d6), сила пружины выводится из давности (fd469055) и
@@ -167,6 +171,7 @@ import {
   HOVER_HIGHLIGHT_DELAY_MS,
   IDLE_HOVER_HIGHLIGHT,
   linkArrowAlpha,
+  linkEndpointClearance,
   linkScreenWidthPx,
   HIGHLIGHT_BORDER_DETAIL_EXTRA,
   HIGHLIGHT_BORDER_WIDTH,
@@ -217,6 +222,7 @@ import {
   type HoverHighlightState,
   type HoverHighlightTarget,
   type IsolatedForce,
+  type LinkEndpointShape,
 } from './layout.js';
 import {
   parseCssColor,
@@ -839,13 +845,12 @@ export function linkTypeLabel(
   return name === '' ? null : name;
 }
 
-/** Габариты конца связи для расчёта стрелки (графовые единицы). */
-export interface ArrowEndpointShape {
-  /** Полуширина/полувысота прямоугольного облачка; radius > 0 — круг точки. */
-  halfWidth: number;
-  halfHeight: number;
-  radius: number;
-}
+/**
+ * Габариты конца связи для расчёта стрелки (графовые единицы; волна 31 —
+ * контур пилюли: `cornerRadius` = половина высоты облачка, см.
+ * `LinkEndpointShape` в layout.ts).
+ */
+export type ArrowEndpointShape = LinkEndpointShape;
 
 /** Геометрия треугольной стрелки на конце линии (графовые координаты). */
 export interface ArrowHeadGeometry {
@@ -859,10 +864,11 @@ export interface ArrowHeadGeometry {
 
 /**
  * Стрелка направления связи (волна 10, ошибка 24bd993c): остриё на границе
- * облачка/точки цели, длина и ширина — экранные px (не зависят от зума и
- * длины линии); очень длинная линия получает ту же стрелку у цели, короткая
- * — укорачивает стрелку по видимому отрезку либо стрелки не получает.
- * Чистая функция — проверяется юнит-тестами движка.
+ * облачка/точки цели (волна 31 — на контуре пилюли, `linkEndpointClearance`),
+ * длина и ширина — экранные px (не зависят от зума и длины линии); очень
+ * длинная линия получает ту же стрелку у цели, короткая — укорачивает стрелку
+ * по видимому отрезку либо стрелки не получает. Чистая функция — проверяется
+ * юнит-тестами движка.
  */
 export function arrowHeadGeometry(
   sx: number,
@@ -879,17 +885,8 @@ export function arrowHeadGeometry(
   if (!(dist > 0) || !Number.isFinite(dist)) return null;
   const ux = dx / dist;
   const uy = dy / dist;
-  const clearance = (shape: ArrowEndpointShape): number => {
-    if (shape.radius > 0) return shape.radius;
-    const ax = Math.abs(ux);
-    const ay = Math.abs(uy);
-    const cx = ax > 1e-9 ? shape.halfWidth / ax : Number.POSITIVE_INFINITY;
-    const cy = ay > 1e-9 ? shape.halfHeight / ay : Number.POSITIVE_INFINITY;
-    const value = Math.min(cx, cy);
-    return Number.isFinite(value) ? value : 0;
-  };
-  const sourceClear = clearance(source);
-  const targetClear = clearance(target);
+  const sourceClear = linkEndpointClearance(source, ux, uy);
+  const targetClear = linkEndpointClearance(target, ux, uy);
   const visible = dist - sourceClear - targetClear;
   const scale = Number.isFinite(scaleNow) && scaleNow > 1e-6 ? scaleNow : 1;
   const visiblePx = visible * scale;
@@ -2584,16 +2581,26 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     }, NODE_DOUBLE_CLICK_MS);
   }
 
-  /** Форма конца связи для стрелки/обрезки линии: облачко или техническая точка. */
+  /**
+   * Форма конца связи для стрелки/обрезки линии: облачко-пилюля (волна 31 —
+   * та же геометрия, что у рисования облачка: полуширина/полувысота и
+   * скругление `cloudCornerRadius` = половина высоты) или техническая точка.
+   */
   function linkEndpointShape(node: TimelapseNode, scale: number): ArrowEndpointShape {
     if (cloudMode === 'points') {
       return {
         halfWidth: 0,
         halfHeight: 0,
         radius: pointRadius(node.degree, node.highlighted || node.playbackNew) / scale,
+        cornerRadius: 0,
       };
     }
-    return { halfWidth: node.cloudWidth / 2, halfHeight: node.cloudHeight / 2, radius: 0 };
+    return {
+      halfWidth: node.cloudWidth / 2,
+      halfHeight: node.cloudHeight / 2,
+      radius: 0,
+      cornerRadius: cloudCornerRadius(node.cloudHeight),
+    };
   }
 
   /**
@@ -4138,8 +4145,8 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
   /**
    * Подсвеченная копия линии поверх облачков (волна 12): цвет `--warn`,
    * толщина как у обычной связи (без утолщения — волна 20, ошибка e696e23f),
-   * непрозрачность 1, штрих сохраняется; линия обрезана по границам
-   * облачков/точек концов.
+   * непрозрачность 1, штрих сохраняется; линия обрезана по контуру пилюли
+   * облачков/точек концов (`linkEndpointClearance`, волна 31).
    */
   function paintHighlightLine(
     link: TimelapseGraphLink,
@@ -4162,20 +4169,8 @@ export function createTimelapseEngine(options: TimelapseEngineOptions): Timelaps
     if (!(dist > 0)) return;
     const ux = dx / dist;
     const uy = dy / dist;
-    const clearance = (node: TimelapseNode): number => {
-      if (cloudMode === 'points') {
-        return pointRadius(node.degree, node.highlighted || node.playbackNew) / scale;
-      }
-      const shape = linkEndpointShape(node, scale);
-      const ax = Math.abs(ux);
-      const ay = Math.abs(uy);
-      const cx = ax > 1e-9 ? shape.halfWidth / ax : Number.POSITIVE_INFINITY;
-      const cy = ay > 1e-9 ? shape.halfHeight / ay : Number.POSITIVE_INFINITY;
-      const value = Math.min(cx, cy);
-      return Number.isFinite(value) ? value : 0;
-    };
-    const sourceClear = clearance(s);
-    const targetClear = clearance(t);
+    const sourceClear = linkEndpointClearance(linkEndpointShape(s, scale), ux, uy);
+    const targetClear = linkEndpointClearance(linkEndpointShape(t, scale), ux, uy);
     if (!(dist - sourceClear - targetClear > 0)) return;
     const lineWidth = linkScreenWidthFor(link, scale) / scale;
     ctx.save();
