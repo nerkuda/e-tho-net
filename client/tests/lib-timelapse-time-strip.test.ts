@@ -82,15 +82,35 @@ function historyOf(parts: Partial<TimelapseHistory> = {}): TimelapseHistory {
   };
 }
 
+/** Слушатели документа в шиме: драг подсветки вешает mousemove/mouseup на document. */
+const docListeners = new Map<string, Array<(event?: any) => void>>();
+
+/** Вызвать слушателей документа (как доставка события до `document`). */
+function fireDoc(type: string, event: any = {}): void {
+  for (const listener of [...(docListeners.get(type) ?? [])]) listener(event);
+}
+
 /** Минимальный снимок DOM для createTimeStrip (fieldInput + uiSlider). */
 function installShim(): void {
+  docListeners.clear();
   (globalThis as any).HTMLElement = ShimElement;
   (globalThis as any).document = {
     createElement: (tag: string) => new ShimElement(tag),
     createElementNS: (_ns: string, tag: string) => new ShimElement(tag),
     documentElement: { style: {} },
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
+    addEventListener: (type: string, listener: (event?: any) => void) => {
+      const list = docListeners.get(type) ?? [];
+      list.push(listener);
+      docListeners.set(type, list);
+    },
+    removeEventListener: (type: string, listener: (event?: any) => void) => {
+      const list = docListeners.get(type);
+      if (list === undefined) return;
+      docListeners.set(
+        type,
+        list.filter((entry) => entry !== listener),
+      );
+    },
     dispatchEvent: () => undefined,
     querySelector: () => null,
     activeElement: null,
@@ -805,13 +825,16 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     assert.equal(strip.root.getAttribute('data-timelapse-position'), String(range.startMs));
     assert.equal(changes.length, 3);
 
-    // Клик по оси вне ползунка — переход к периоду под курсором (середина
-    // видимого отрезка 11–15 марта — 13 марта).
+    // Клик по оси вне подсветки — переход к периоду под курсором (середина
+    // видимого отрезка 11–15 марта — 13 марта) с фокусом на ползунке: стрелки
+    // работают сразу после клика (волна 30, ошибка cf5f03ee).
     axis.rect = { left: 0, top: 0, right: 200, bottom: 44, width: 200, height: 44 };
     axis.fire('click', { clientX: 100, target: axis });
     assert.equal(strip.root.getAttribute('data-timelapse-position'), String(at(2024, 3, 13)));
     assert.equal(highlight.getAttribute('data-period-start'), String(at(2024, 3, 13)));
-    // Клик по самому ползунку ось не обрабатывает — его ведёт нативный range.
+    assert.equal(sliderShim.focused, true, 'фокус на ползунке для клавиатуры после клика по оси');
+    // Клик по самому ползунку ось не обрабатывает (ползунок скрыт и мышь не
+    // перехватывает — волна 30).
     axis.fire('click', { clientX: 0, target: strip.slider });
     assert.equal(strip.root.getAttribute('data-timelapse-position'), String(at(2024, 3, 13)));
 
@@ -847,6 +870,63 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
       'кнопка календаря выключена вместе с полем',
     );
     assert.equal(highlight.hidden, true);
+    strip.destroy();
+  });
+
+  it('createTimeStrip: перетаскивание за подсвеченный промежуток — позиция следует за мышью (волна 30, cf5f03ee)', () => {
+    const changes: number[] = [];
+    const strip = createTimeStrip({ firstDayOfWeek: 1, onPositionChange: (ms) => changes.push(ms) });
+    const range = { startMs: at(2024, 3, 11), endMs: at(2024, 3, 14) };
+    strip.setState({ range, scale: 'day', positionMs: range.startMs });
+    const axis = strip.axis as unknown as ShimElement;
+    const highlight = axis.querySelector('.timestrip-highlight') as unknown as ShimElement;
+    const sliderShim = strip.slider as unknown as ShimElement;
+    assert.ok(highlight, 'подсветка промежутка живёт на оси');
+    axis.rect = { left: 0, top: 0, right: 200, bottom: 44, width: 200, height: 44 };
+    assert.equal(highlight.hidden, false);
+    assert.equal(highlight.getAttribute('data-period-start'), String(at(2024, 3, 11)));
+    assert.equal(highlight.getAttribute('data-period-end'), String(at(2024, 3, 12)));
+
+    // mousedown на подсветке: позиция по координате мыши (середина оси —
+    // 13 марта), подсветка drag поднята, фокус — на ползунке (клавиатура
+    // после драга работает как раньше); границы промежутка на месте.
+    highlight.fire('mousedown', { button: 0, clientX: 100, preventDefault: () => undefined });
+    assert.equal(strip.root.getAttribute('data-timelapse-dragging'), 'true');
+    assert.equal(strip.root.getAttribute('data-timelapse-position'), String(at(2024, 3, 13)));
+    assert.equal(highlight.hidden, false);
+    assert.equal(highlight.getAttribute('data-period-start'), String(at(2024, 3, 13)));
+    assert.equal(highlight.getAttribute('data-period-end'), String(at(2024, 3, 14)));
+    assert.equal(sliderShim.focused, true, 'фокус остаётся на ползунке');
+    assert.deepEqual(changes, [at(2024, 3, 13)]);
+
+    // mousemove документа: позиция следует за курсором до правой границы
+    // диапазона и прижимается за его пределами (как клик по оси).
+    fireDoc('mousemove', { clientX: 150 });
+    assert.equal(strip.root.getAttribute('data-timelapse-position'), String(range.endMs));
+    assert.equal(highlight.hidden, false);
+    assert.equal(highlight.getAttribute('data-period-start'), String(range.endMs));
+    assert.equal(highlight.getAttribute('data-period-end'), String(at(2024, 3, 15)));
+    fireDoc('mousemove', { clientX: 400 });
+    assert.equal(strip.root.getAttribute('data-timelapse-position'), String(range.endMs));
+
+    // mouseup документа завершает drag: атрибут снят, движения больше не
+    // меняют позицию, слушатели движения и отпускания сняты.
+    fireDoc('mouseup');
+    assert.equal(strip.root.getAttribute('data-timelapse-dragging'), 'false');
+    const positionAfterUp = strip.root.getAttribute('data-timelapse-position');
+    fireDoc('mousemove', { clientX: 40 });
+    assert.equal(strip.root.getAttribute('data-timelapse-position'), positionAfterUp);
+    assert.equal(docListeners.get('mousemove')?.length ?? 0, 0);
+    assert.equal(docListeners.get('mouseup')?.length ?? 0, 0);
+
+    // Правая кнопка drag не начинает.
+    highlight.fire('mousedown', { button: 2, clientX: 50, preventDefault: () => undefined });
+    assert.equal(strip.root.getAttribute('data-timelapse-dragging'), 'false');
+
+    // Клик по подсветке ось не дублирует: позицию уже поставил mousedown драга.
+    const changesBeforeClick = changes.length;
+    axis.fire('click', { clientX: 100, target: highlight });
+    assert.equal(changes.length, changesBeforeClick);
     strip.destroy();
   });
 
@@ -915,6 +995,8 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     const range = { startMs: at(2024, 3, 11), endMs: at(2024, 3, 14) };
     strip.setState({ range, scale: 'day', positionMs: range.startMs });
     const sliderShim = strip.slider as unknown as ShimElement;
+    const axis = strip.axis as unknown as ShimElement;
+    axis.rect = { left: 0, top: 0, right: 200, bottom: 44, width: 200, height: 44 };
 
     sliderShim.fire('mousedown');
     assert.equal(strip.root.getAttribute('data-timelapse-dragging'), 'true');
@@ -926,6 +1008,27 @@ describe('timelapse time-strip: состояние, отбор, DOM', () => {
     assert.equal(strip.root.getAttribute('data-timelapse-dragging'), 'true');
     strip.destroy();
     assert.equal(strip.root.getAttribute('data-timelapse-dragging'), 'false');
+
+    // Драг за подсветку: выключение полосы и destroy снимают drag и слушатели
+    // документа (волна 30, ошибка cf5f03ee).
+    const strip2 = createTimeStrip({ firstDayOfWeek: 1 });
+    strip2.setState({ range, scale: 'day', positionMs: range.startMs });
+    const axis2 = strip2.axis as unknown as ShimElement;
+    const highlight2 = axis2.querySelector('.timestrip-highlight') as unknown as ShimElement;
+    axis2.rect = { left: 0, top: 0, right: 200, bottom: 44, width: 200, height: 44 };
+    highlight2.fire('mousedown', { button: 0, clientX: 100, preventDefault: () => undefined });
+    assert.equal(strip2.root.getAttribute('data-timelapse-dragging'), 'true');
+    assert.equal((docListeners.get('mousemove')?.length ?? 0) > 0, true);
+    strip2.setState({ range, scale: 'day', positionMs: range.startMs, disabled: true });
+    assert.equal(strip2.root.getAttribute('data-timelapse-dragging'), 'false');
+    assert.equal(docListeners.get('mousemove')?.length ?? 0, 0);
+    strip2.setState({ range, scale: 'day', positionMs: range.startMs });
+    highlight2.fire('mousedown', { button: 0, clientX: 100, preventDefault: () => undefined });
+    assert.equal(strip2.root.getAttribute('data-timelapse-dragging'), 'true');
+    strip2.destroy();
+    assert.equal(strip2.root.getAttribute('data-timelapse-dragging'), 'false');
+    assert.equal(docListeners.get('mousemove')?.length ?? 0, 0);
+    assert.equal(docListeners.get('mouseup')?.length ?? 0, 0);
   });
 
   it('createTimeStrip: поле даты полосы — сегментная маска yyyy-MM-dd, Tab не ломает обход', () => {

@@ -1,6 +1,6 @@
 {
   "name": "17938f0d-timelapse-live",
-  "description": "GUI-сценарий задачи 17938f0d (волна 3 ТП aa432b2b): полоса времени и настройки таймлапса. Сеть с историей (сид ui-probe.17938f0d-timelapse-seed.mjs): первый вход ставит ползунок в начало диапазона, полоса — один ряд (ползунок на оси, ревизия 24.12.2026 по ошибке 24bd993c), перетаскивание ползунка мышью по оси меняет позицию и подсветку периода; холст пуст с подсказкой, «Старт» доступна; масштаб по возрасту сети — неделя; поле точной даты и Ctrl+колесо ведут без анимации; поиск мысли переводит ползунок к её появлению и при наличии мысли наводит камеру; диалог настроек показывает масштаб/скорость 0,1–30/качество Full HD по умолчанию; отбор из редактора строит AST → серверный id-набор структур → пересечение на клиенте (3 мысли/1 связь, затем смена отбора → 1 мысль/0 связей); «Старт»/«Стоп» переключают состояние; месяц меняет границу периода (74713726); будущая дата прижимается к «сегодня» и не двигает диапазон (61c6cce2), на «сегодня» «Старт» недоступна (a1f8ad49). Русские/локальные тексты не сверяются — только DOM и программные значения. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.17938f0d-timelapse-live.scenario.json --out .tmp/17938f0d/gui-live.",
+  "description": "GUI-сценарий задачи 17938f0d (волна 3 ТП aa432b2b): полоса времени и настройки таймлапса. Сеть с историей (сид ui-probe.17938f0d-timelapse-seed.mjs): первый вход ставит ползунок в начало диапазона, полоса — один ряд (ползунок на оси, ревизия 24.12.2026 по ошибке 24bd993c), волна 30 (cf5f03ee): «шарик» range скрыт, перетаскивание позиции — мышью за подсвеченный промежуток (mousedown на подсветке + move + up, ползунок с pointer-events: none); холст пуст с подсказкой, «Старт» доступна; масштаб по возрасту сети — неделя; поле точной даты и Ctrl+колесо ведут без анимации; поиск мысли переводит ползунок к её появлению и при наличии мысли наводит камеру; диалог настроек показывает масштаб/скорость 0,1–30/качество Full HD по умолчанию; отбор из редактора строит AST → серверный id-набор структур → пересечение на клиенте (3 мысли/1 связь, затем смена отбора → 1 мысль/0 связей); «Старт»/«Стоп» переключают состояние; месяц меняет границу периода (74713726); будущая дата прижимается к «сегодня» и не двигает диапазон (61c6cce2), на «сегодня» «Старт» недоступна (a1f8ad49). Русские/локальные тексты не сверяются — только DOM и программные значения. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.17938f0d-timelapse-live.scenario.json --out .tmp/17938f0d/gui-live.",
   "timeout": 180000,
   "stand": { "stubMain": true, "scenarioSeed": "ui-probe.17938f0d-timelapse-seed.mjs" },
   "steps": [
@@ -52,19 +52,22 @@
     },
     {
       "name": "single-row-strip",
-      "probe": "(() => { const strip = document.querySelector('.timestrip'); const axis = document.querySelector('.timestrip-axis'); const slider = document.querySelector('.timestrip-slider'); const controls = document.querySelector('.timestrip-controls'); return { sliderInAxis: slider !== null && slider.parentElement === axis, sliderNotInControls: controls !== null && controls.querySelector('.timestrip-slider') === null, controlsButtons: controls !== null && controls.children.length === 4 && controls.querySelector('.timestrip-jump-end') !== null && controls.querySelector('.timestrip-play') !== null && controls.querySelector('.timestrip-date') !== null && controls.querySelector('.timestrip-record') !== null, stripIsRow: strip !== null && getComputedStyle(strip).flexDirection === 'row', sliderCursorGrab: slider !== null && getComputedStyle(slider).cursor === 'grab', draggingIdle: strip !== null && strip.dataset.timelapseDragging === 'false' }; })()",
+      "probe": "(() => { const strip = document.querySelector('.timestrip'); const axis = document.querySelector('.timestrip-axis'); const slider = document.querySelector('.timestrip-slider'); const highlight = document.querySelector('.timestrip-highlight'); const controls = document.querySelector('.timestrip-controls'); return { sliderInAxis: slider !== null && slider.parentElement === axis, sliderNotInControls: controls !== null && controls.querySelector('.timestrip-slider') === null, controlsButtons: controls !== null && controls.children.length === 4 && controls.querySelector('.timestrip-jump-end') !== null && controls.querySelector('.timestrip-play') !== null && controls.querySelector('.timestrip-date') !== null && controls.querySelector('.timestrip-record') !== null, stripIsRow: strip !== null && getComputedStyle(strip).flexDirection === 'row', sliderPointerEventsNone: slider !== null && getComputedStyle(slider).pointerEvents === 'none', highlightPointerEventsAuto: highlight !== null && getComputedStyle(highlight).pointerEvents === 'auto', highlightCursorGrab: highlight !== null && getComputedStyle(highlight).cursor === 'grab', highlightVisible: highlight !== null && !highlight.hidden && highlight.getBoundingClientRect().width > 0, draggingIdle: strip !== null && strip.dataset.timelapseDragging === 'false' }; })()",
       "expect": {
         "sliderInAxis": true,
         "sliderNotInControls": true,
         "controlsButtons": true,
         "stripIsRow": true,
-        "sliderCursorGrab": true,
+        "sliderPointerEventsNone": true,
+        "highlightPointerEventsAuto": true,
+        "highlightCursorGrab": true,
+        "highlightVisible": true,
         "draggingIdle": true
       }
     },
     {
       "name": "drag-state-synthetic",
-      "probe": "(() => { const slider = document.querySelector('.timestrip-slider'); const strip = document.querySelector('.timestrip'); if (slider === null || strip === null) return 'no-slider'; slider.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); const started = strip.dataset.timelapseDragging === 'true'; slider.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); const ended = strip.dataset.timelapseDragging === 'false'; return started && ended ? 'ok' : 'fail:' + started + ':' + ended; })()",
+      "probe": "(() => { const strip = document.querySelector('.timestrip'); const highlight = document.querySelector('.timestrip-highlight'); const axis = document.querySelector('.timestrip-axis'); if (strip === null || highlight === null || axis === null) return 'no-highlight'; const pos = Number(strip.getAttribute('data-timelapse-position')); const vs = Number(strip.getAttribute('data-timelapse-view-start')); const ve = Number(strip.getAttribute('data-timelapse-view-end')); const ar = axis.getBoundingClientRect(); const hr = highlight.getBoundingClientRect(); const x = ve > vs && ar.width > 0 ? ar.left + ((pos - vs) / (ve - vs)) * ar.width : hr.left; const y = hr.top + hr.height / 2; highlight.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: x, clientY: y })); const started = strip.dataset.timelapseDragging === 'true'; document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, clientX: x, clientY: y })); const ended = strip.dataset.timelapseDragging === 'false'; return started && ended ? 'ok' : 'fail:' + started + ':' + ended; })()",
       "expect": "ok"
     },
     {
@@ -72,11 +75,11 @@
       "eval": "(() => { const view = document.querySelector('.timelapse-view'); window.__dragBefore = { position: Number(view.dataset.timelapsePosition), rangeStart: Number(view.dataset.timelapseRangeStart), rangeEnd: Number(view.dataset.timelapseRangeEnd) }; return 'ok'; })()"
     },
     {
-      "name": "drag-axis-thumb",
+      "name": "drag-interval",
       "drag": {
-        "from": { "selector": ".timestrip-slider", "at": [10, 12] },
-        "to": { "selector": ".timestrip-slider", "at": [120, 12] },
-        "expect": ".timestrip-slider",
+        "from": { "selector": ".timestrip-highlight" },
+        "to": { "selector": ".timestrip-axis", "at": [150, 20] },
+        "expect": ".timestrip-axis",
         "steps": 12,
         "duration": 200
       }
