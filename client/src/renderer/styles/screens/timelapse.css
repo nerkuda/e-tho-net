@@ -379,6 +379,11 @@
   pointer-events: none;
 }
 
+/* Подсвеченный промежуток — ручка перетаскивания позиции (волна 30, ошибка
+   cf5f03ee): mousedown/move/up на подсветке двигают позицию по координате
+   мыши; границы промежутка остаются видимыми двумя засечками (border).
+   pointer-events: auto возвращает подсветке мышь (раньше она пропускала
+   события сквозь себя), курсор — вид захвата. */
 .timestrip-highlight {
   position: absolute;
   top: 0;
@@ -387,11 +392,18 @@
   background: var(--accent-soft);
   border-left: 2px solid var(--accent);
   border-right: 2px solid var(--accent);
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: grab;
 }
 
 .timestrip-highlight[hidden] {
   display: none;
+}
+
+.timestrip-highlight:active,
+.timestrip[data-timelapse-dragging='true'] .timestrip-axis .timestrip-highlight,
+.timestrip[data-timelapse-dragging='true'] .timestrip-axis {
+  cursor: grabbing;
 }
 
 .timestrip-skip {
@@ -492,8 +504,11 @@
   }
 }
 
-/* Ползунок — тот же ряд, что ось: фасад uiSlider растянут по оси, его
-   бегунок (thumb) и есть перетаскиваемая ручка с видом захвата. */
+/* Ползунок — тот же ряд, что ось: фасад uiSlider растянут по оси, но мышь
+   он не перехватывает (pointer-events: none): перетаскивание идёт за
+   подсвеченный промежуток, а range остаётся для клавиатуры (стрелки) и
+   фокуса F6-обхода. Видимый бегунок (thumb) скрыт стилями (волна 30, ошибка
+   cf5f03ee): прозрачный фон и opacity 0, без hover/active-подсветок. */
 .timestrip-axis .timestrip-slider {
   position: absolute;
   left: 0;
@@ -504,12 +519,7 @@
   height: calc(var(--space-8) + var(--space-4));
   margin: 0;
   padding: 0;
-  cursor: grab;
-}
-
-.timestrip-axis .timestrip-slider:active,
-.timestrip[data-timelapse-dragging='true'] .timestrip-axis .timestrip-slider {
-  cursor: grabbing;
+  pointer-events: none;
 }
 
 .timestrip-axis .timestrip-slider::-webkit-slider-runnable-track {
@@ -525,22 +535,10 @@
   height: var(--space-8);
   margin-top: calc(var(--space-2) * -1.5);
   border-radius: 50%;
-  background: var(--accent);
-  border: var(--border-thick) solid var(--surface);
-  box-shadow: var(--shadow-sm);
-}
-
-.timestrip-axis .timestrip-slider:hover::-webkit-slider-thumb {
-  background: var(--accent-strong);
-  box-shadow: var(--shadow-hover);
-}
-
-.timestrip-axis .timestrip-slider:active::-webkit-slider-thumb,
-.timestrip[data-timelapse-dragging='true']
-  .timestrip-axis
-  .timestrip-slider::-webkit-slider-thumb {
-  background: var(--accent-pressed);
-  box-shadow: var(--shadow-focus);
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  opacity: 0;
 }
 
 .timestrip-axis .timestrip-slider::-moz-range-track {
@@ -552,20 +550,11 @@
 .timestrip-axis .timestrip-slider::-moz-range-thumb {
   width: var(--space-8);
   height: var(--space-8);
+  border: none;
   border-radius: 50%;
-  background: var(--accent);
-  border: var(--border-thick) solid var(--surface);
-  box-shadow: var(--shadow-sm);
-}
-
-.timestrip-axis .timestrip-slider:hover::-moz-range-thumb {
-  background: var(--accent-strong);
-  box-shadow: var(--shadow-hover);
-}
-
-.timestrip[data-timelapse-dragging='true'] .timestrip-axis .timestrip-slider::-moz-range-thumb {
-  background: var(--accent-pressed);
-  box-shadow: var(--shadow-focus);
+  background: transparent;
+  box-shadow: none;
+  opacity: 0;
 }
 
 .timestrip-axis .timestrip-slider:focus-visible {
