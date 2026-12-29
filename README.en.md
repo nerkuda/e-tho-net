@@ -2,93 +2,91 @@
 
 # ETN — The Endless Thought Network
 
-A free, self-hosted "digital brain": notes, ideas, tasks and files live not in
-folders but as a directed graph of linked thoughts that you can browse like a
-mind — from the general to the particular and back. Inspired by TheBrain, but it
-does not copy it; instead it develops its own methods of working with
-information — your own server, your own data, no subscriptions and no clouds.
+A digital brain for you and your AI agents. Notes, ideas, tasks and files are
+linked into a graph that both you and the agents can walk. On your own server,
+free of charge, under MIT.
 
 ![CI](https://github.com/nerkuda/e-tho-net/actions/workflows/ci.yml/badge.svg) ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 
 ![demo-gif](docs/images/ETN-Вторая%20память.gif)
 
-## Why ETN when Obsidian and TheBrain exist
+## See it in action
 
-I have run a knowledge base in Obsidian and TheBrain side by side for years.
-The honest breakdown that ETN grew from:
+You ask the agent:
 
-- **Obsidian** — the best note-taker of all that I have tried. But free
-  synchronization is a headache. Understanding what a link means takes real
-  effort — and you cannot use that understanding in queries. Keeping a
-  chronicle per individual note is not easy either.
-- **TheBrain** wins you over with the plex, but it does not give Obsidian's
-  freedom. Thought and property types cost money — and even then you cannot add
-  properties to thoughts. And syncing it without someone else's server and a
-  paid subscription is next to impossible.
-- **ETN** set out to take the best of both. Thoughts in it can be genuinely
-  atomic and carry properties; links between them have meaning. Data lives only
-  where the user decides, and there is nothing to synchronize — all work
-  happens in real time.
-- **Graph memory for agents.** Unlike memory stores built only for agents, ETN
-  is a knowledge base for a human, which agents join over MCP. They walk the
-  graph of links instead of vector search — and work with the same knowledge as
-  you.
+> What is needed to migrate server X to new hardware?
 
-A feature-by-feature comparison — in the
-[documentation](docs/userdocs/comparison.md).
+The agent finds the thought "Server X", sees its links — "depends on",
+"published services", "critical procedures" and others — and follows them to
+the services, tasks, people, decisions and problems. The answer is grounded in
+explicitly connected facts, not in accidentally similar fragments.
 
-## Who it fits (and who it does not)
+> Draw up a migration plan for server X. Do not forget the backups.
 
-It fits if you:
+The agent creates a thought-plan for the migration and links it to "Server X",
+and links to that thought the backup requirements and the critical procedures.
+You see the plan on the map right away and can review and adjust it.
 
-- keep a knowledge base in files and are tired of a note living in a single
-  folder;
-- want AI agents to work with your knowledge, not the other way around;
-- value open source and control over your data;
-- have somewhere to keep an always-on server — a home PC or a VPS: without it,
-  there is no knowledge base;
-- build your own AI agents and need reliable memory and RAG.
+Hand the thought-plan to another chat or another agent: there is no need to
+retell the whole context — the agent will get it from the thought itself and
+its links.
 
-It does not fit if you:
+## A graph instead of vector search
 
-- need a mobile client "right now" (it is only planned);
-- need autonomous copies of the knowledge base on every computer;
-- are looking for a simple note-taker without graph logic.
+Vector search finds pieces of text that look similar. But "similar" does not
+mean "related": a decision, its cause and its consequences may be described in
+completely different words.
 
-## Key features
+In ETN a link is named explicitly: "depends on", "works at", "proves",
+"implemented in". That is logic, not "similarity". The agent follows it via
+MCP, and you can visually walk the same path and verify it. This is not
+theory: the project itself came to a graph instead of vectors during its own
+development — see [the creation story](docs/history-creation.md).
 
-- 🧠 **A graph instead of folders.** A thought lives in all of its contexts at
-  once; the map shows the selected thought in the center together with its
-  surroundings.
-- 🏷️ **Links with meaning.** Typed link-properties ("depends on", "works at",
-  "proves"); types and an ontology are optional, when you need them.
-- 📝 **Everything inside a thought.** A Markdown note with transclusions,
-  attachments, properties and a chronicle — in one place.
-- 🔍 **Search and views.** Across names, texts, links and the chronicle;
-  complex conditions are saved as named views.
-- 📅 **A diary, reminders and tasks.** Daily notes with entries linked to
-  thoughts and thoughts created from entries. Task and reminder lists tied
-  to dates.
-- 📖 **Publications.** A coherent document with a table of contents assembled
-  from scattered thoughts; export to Markdown/HTML/PDF.
-- 🗂️ **Layers — branches for knowledge.** Rebuild the base in a separate
-  layer: merge it if you like it, delete it without a trace if you do not.
-- 👥 **Real-time collaboration.** People and agents edit one base at the same
-  time — with authorship and locking.
-- 🤖 **Memory for AI agents.** A built-in MCP server: agents walk the graph of
-  links, append and link thoughts.
+## What you get
 
-And all of it is self-hosted, under MIT, with no subscriptions.
-
-Every capability in detail — in the
-[user documentation](docs/userdocs/overview.md).
+- 🧠 **A thought map.** One thought lives in all of its contexts, with no
+  "which folder to put it in" dilemma.
+- 📝 **Everything in one place.** Markdown notes, files, properties and a
+  chronology inside every thought.
+- 📅 **A diary, tasks and reminders**, linked to whatever they relate to.
+- 📖 **Publications.** Scattered thoughts assemble into a document with a
+  table of contents; export to Markdown, HTML and PDF.
+- 🗂️ **Layers.** Rebuild the base in a separate branch: merge it if you like
+  it, delete it if you do not.
+- 👥 **Collaboration.** People and agents edit the base in real time, with
+  authorship and locking. No synchronizations.
+- 🚀 **Easy start on Windows.** The installer sets up the server and the
+  client; the server updates right from the client.
+- 🌍 Interface in Russian, English and Chinese.
 
 ![demo-gif](docs/images/ETN-Основные%20экраны.gif)
 
+These and other capabilities in detail — in the
+[user documentation](docs/userdocs/overview.md).
+
+## Where ETN came from
+
+For years I kept a knowledge base in Obsidian and TheBrain side by side. In
+Obsidian I liked the notes; in TheBrain — the plex. But I wanted links to have
+meaning, thoughts to have properties, and my data to stay with me without a
+paid subscription. That is how ETN appeared. [A detailed
+comparison](docs/userdocs/comparison.md).
+
+## Who it fits, and who it does not
+
+- For those who feel cramped in folders. Who need the logic of links, not a
+  pile of backlinks.
+- For those who want agents to work with their knowledge. And to never lose
+  context between conversations.
+- For those who value open source and control over their data.
+
+Not a fit yet, if you need a mobile client or an autonomous copy of the base
+on every device. You need an always-on server: a home PC or a VPS.
 
 ## Quick start
 
-From zero to a first thought network in a few minutes — no terminal and no
+From zero to your first thought network in a few minutes — no terminal and no
 knowledge of servers.
 
 ### Windows — the simplest path
@@ -189,7 +187,6 @@ are organized on the basis of the thought network is described in
 Since version 0.12 the application generates user documentation files in the
 [`docs/userdocs`](docs/userdocs/) directory. Start with [`overview.md`](docs/userdocs/overview.md).
 
-
 ## Stack
 
 - **Server:** Node.js 22 LTS (`.nvmrc`; better-sqlite3 has a ready prebuilt binary for it — Node 24 requires Python in PATH), TypeScript, Fastify, better-sqlite3, WebSocket.
@@ -242,7 +239,12 @@ in [`docs/development-in-etn.en.md`](docs/development-in-etn.en.md).
 - [ ] Discussions and chats for users and agents
 - [ ] User-defined appearance styles
 - [ ] List/table/kanban view switcher
+- [ ] Local searches
 - [ ] Localization into other languages
+- [ ] Onboarding
+- [X] Timelapse of a thought network, with the ability to correct history
+- [X] Improvement of the local thought graph
+- [X] Hierarchy by selected link types in views and publications
 - [X] Command palette
 - [X] Keyboard support and keyboard shortcuts
 - [X] MCP server packaging and distribution (npm, MCPB, Docker)
