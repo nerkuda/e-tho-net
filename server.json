@@ -31,7 +31,7 @@
     {
       "registryType": "mcpb",
       "identifier": "https://github.com/nerkuda/e-tho-net/releases/download/v0.18.1/etn-mcp-0.18.1-win32-x64.mcpb",
-      "fileSha256": "1e2cc245f44f99ae25d8af0f2efb5a3ec9d2b16db1221a8c54b681663547b8ba",
+      "fileSha256": "89c9312a2e147f031f5a1cb02cb20b03c0cb5a6388a39d404d7a7366ccee31db",
       "transport": {
         "type": "stdio"
       }
