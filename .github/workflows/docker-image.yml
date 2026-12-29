@@ -9,6 +9,13 @@
 # Docker Hub выводится из реестрового имени), мультиарх linux/amd64+linux/arm64,
 # тег — только версия, `latest` не публикуется.
 #
+# Multi-arch собирается БЕЗ эмуляции QEMU (ошибка f93a019a): node 22 под
+# эмуляцией arm64 падает на `npm install` (SIGILL/SIGSEGV). Зависимости и
+# сборка идут на BUILDPLATFORM (нативный amd64 раннера), целевая архитектура
+# передаётся npm через TARGETARCH; в стадиях целевой платформы Dockerfile
+# RUN-шагов нет (сторож `server/tests/guard-release-docker.test.ts`), поэтому
+# `docker/setup-qemu-action` не нужен и убран.
+#
 # Образы — обязательная часть релиза: release.yml вызывает этот workflow
 # джобой `docker-image`, а джоба `publish` зависит от неё и без успешной
 # публикации не выпускает релиз.
@@ -94,7 +101,6 @@ jobs:
           node server/scripts/docker-metadata.mjs
           --revision "$(git rev-parse HEAD)"
           --github-output "$GITHUB_OUTPUT"
-      - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v4
         with:

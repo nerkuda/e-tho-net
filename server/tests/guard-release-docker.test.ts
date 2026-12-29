@@ -682,6 +682,9 @@ describe('guard: Docker-образ сервера — обязательная �
  * реестровая метка `io.modelcontextprotocol.server.name` обязаны приходить из
  * build-args (единственный источник — `server/src/mcp/server.ts`), а не быть
  * литералами. Локальный сборщик не пушит: публикация — только в конвейере.
+ * Multi-arch собирается без QEMU (ошибка f93a019a): зависимости и сборка —
+ * на BUILDPLATFORM с TARGETARCH, в стадиях целевой платформы RUN нет,
+ * проверка build-args — в стадиях validate-* (BUILDPLATFORM).
  */
 
 interface DockerMetadataLib {
@@ -700,7 +703,11 @@ const dockerMetadata = (await import(
   pathToFileURL(path.join(SERVER_ROOT, 'scripts', 'lib', 'docker-metadata.mjs')).href
 )) as DockerMetadataLib;
 
-/** Стадии Dockerfile: имя (`AS <stage>`) → текст стадии без строки `FROM`. */
+/**
+ * Стадии Dockerfile: имя (`AS <stage>`) → текст стадии без строки `FROM`.
+ * У `FROM` может стоять флаг `--platform=<платформа>` (multi-arch без QEMU,
+ * ошибка f93a019a): имя стадии всё равно обязано распознаваться.
+ */
 function dockerStages(text: string): Map<string, string> {
   const stages = new Map<string, string>();
   let current: string | null = null;
@@ -709,7 +716,7 @@ function dockerStages(text: string): Map<string, string> {
     if (current !== null) stages.set(current, body.join('\n'));
   };
   for (const line of text.split('\n')) {
-    const match = /^FROM\s+\S+\s+AS\s+(\S+)\s*$/i.exec(line.trim());
+    const match = /^FROM\s+(?:--platform=\S+\s+)?\S+\s+AS\s+(\S+)\s*$/i.exec(line.trim());
     if (match?.[1]) {
       flush();
       current = match[1];
@@ -791,11 +798,26 @@ describe('guard: Dockerfile образов и метаданные из един
         /^ARG VERSION$/m,
         `${DOCKERFILE}: цель ${target} не объявляет ARG VERSION — метка версии не соберётся.`,
       );
+      // Проверка build-args вынесена на BUILDPLATFORM (без RUN в целевой
+      // стадии, ошибка f93a019a); в цель она попадает через COPY маркера.
+      const validate = target === 'server' ? 'validate-server' : 'validate-mcp';
       assert.match(
         text,
+        new RegExp(`^COPY --from=${validate} /validated /app/\\.validated$`, 'm'),
+        `${DOCKERFILE}: цель ${target} не копирует маркер стадии ${validate} — проверка ` +
+          'build-args не входит в граф сборки цели, и образ уедет с пустыми labels.',
+      );
+      const validateStage = stage(validate);
+      assert.match(
+        validateStage,
+        /^ARG VERSION$/m,
+        `${DOCKERFILE}: стадия ${validate} не объявляет ARG VERSION.`,
+      );
+      assert.match(
+        validateStage,
         /RUN test -n "\$VERSION"/,
-        `${DOCKERFILE}: цель ${target} не проверяет переданные метки — образ уедет с пустыми ` +
-          'labels при сборке без build-args.',
+        `${DOCKERFILE}: стадия ${validate} не проверяет переданные метки — образ уедет с ` +
+          'пустыми labels при сборке без build-args.',
       );
     }
 
@@ -811,6 +833,18 @@ describe('guard: Dockerfile образов и метаданные из един
       `${DOCKERFILE}: на stdio-образе нет метки io.modelcontextprotocol.server.name ` +
         'из MCP_REGISTRY_NAME (ADR d17c3a29 п. 2) — реестр не подтвердит владение.',
     );
+    assert.match(
+      stage('validate-mcp'),
+      /RUN test -n "\$VERSION"[\s\S]*test -n "\$MCP_REGISTRY_NAME"/,
+      `${DOCKERFILE}: validate-mcp не проверяет MCP_REGISTRY_NAME — stdio-образ без ` +
+        'реестровой метки соберётся молча.',
+    );
+    assert.doesNotMatch(
+      stage('validate-server'),
+      /MCP_REGISTRY_NAME/,
+      `${DOCKERFILE}: validate-server не должен требовать MCP_REGISTRY_NAME — HTTP-цель его ` +
+        'не передаёт.',
+    );
     assert.doesNotMatch(
       stage('server'),
       /^\s*io\.modelcontextprotocol\.server\.name=/m,
@@ -823,6 +857,78 @@ describe('guard: Dockerfile образов и метаданные из един
         '(server/src/mcp/server.ts), значение приходит build-arg.',
     );
     assert.doesNotMatch(dockerfile, /:latest/, `${DOCKERFILE}: тег latest не публикуется.`);
+  });
+
+  it(`${DOCKERFILE}: multi-arch без QEMU — RUN только на BUILDPLATFORM, целевые стадии без RUN`, () => {
+    // Установка и сборка — на нативной платформе раннера: под эмуляцией
+    // arm64 (QEMU) node 22 npm install падает SIGILL/SIGSEGV (ошибка f93a019a).
+    for (const buildStage of ['deps', 'builder']) {
+      assert.match(
+        dockerfile,
+        new RegExp(`^FROM --platform=\\$BUILDPLATFORM node:22-alpine AS ${buildStage}$`, 'm'),
+        `${DOCKERFILE}: стадия ${buildStage} обязана собираться на BUILDPLATFORM — ` +
+          'иначе её RUN выполняются под эмуляцией целевой архитектуры (QEMU).',
+      );
+    }
+    assert.match(
+      dockerfile,
+      /^FROM node:22-alpine AS runtime$/m,
+      `${DOCKERFILE}: runtime обязан быть обычной стадией целевой платформы (node:22-alpine).`,
+    );
+
+    const deps = stage('deps');
+    assert.match(deps, /^ARG TARGETARCH$/m, `${DOCKERFILE}: deps не объявляет ARG TARGETARCH.`);
+    assert.match(
+      deps,
+      /^ENV npm_config_libc=musl$/m,
+      `${DOCKERFILE}: deps обязан передавать npm_config_libc=musl — на alpine нужен musl-prebuilt.`,
+    );
+    // buildx даёт TARGETARCH=amd64, а Node/npm зовут эту архитектуру x64:
+    // prebuild-install ищет linuxmusl-x64 / linuxmusl-arm64, иначе уходит в
+    // node-gyp (а в alpine нет Python/toolchain).
+    assert.match(
+      deps,
+      /amd64\)\s*npm_arch=x64/,
+      `${DOCKERFILE}: deps обязан отображать TARGETARCH=amd64 в npm-архитектуру x64.`,
+    );
+    assert.match(
+      deps,
+      /arm64\)\s*npm_arch=arm64/,
+      `${DOCKERFILE}: deps обязан отображать TARGETARCH=arm64 в npm-архитектуру arm64.`,
+    );
+    assert.match(
+      deps,
+      /export npm_config_arch="\$npm_arch"/,
+      `${DOCKERFILE}: deps обязан выставлять npm_config_arch из TARGETARCH — prebuild-install ` +
+        'better-sqlite3 скачает бинарник целевой архитектуры.',
+    );
+
+    const runtime = stage('runtime');
+    assert.match(
+      runtime,
+      /^COPY --from=deps \/app \.\/$/m,
+      `${DOCKERFILE}: runtime обязан брать prod-зависимости из deps — они поставлены под ` +
+        'целевую архитектуру на BUILDPLATFORM.',
+    );
+    for (const workspace of ['shared', 'markdown', 'server']) {
+      assert.match(
+        runtime,
+        new RegExp(`^COPY --from=builder /build/${workspace}/dist \\./${workspace}/dist$`, 'm'),
+        `${DOCKERFILE}: runtime не копирует ${workspace}/dist из builder.`,
+      );
+    }
+
+    // QEMU не задействуется, только если в стадиях целевой платформы нет RUN:
+    // любая команда в них исполняется через binfmt-эмуляцию.
+    for (const targetStage of ['runtime', 'server', 'mcp']) {
+      assert.doesNotMatch(
+        stage(targetStage),
+        /^\s*RUN\b/m,
+        `${DOCKERFILE}: стадия ${targetStage} — целевая платформа, RUN в ней исполняется под ` +
+          'эмуляцией (QEMU) и ломает arm64 (ошибка f93a019a). Проверку build-args делай в ' +
+          'стадии validate-* на BUILDPLATFORM.',
+      );
+    }
   });
 
   it('метаданные образов совпадают с серверным кодом и манифестами', () => {
@@ -1229,7 +1335,7 @@ describe('guard: публикация релиза — только релизн
  * (пересчёт — `npm run guard:anchors -- <путь файла>`, свежесть —
  * `guard-anchors-fresh.test.ts`, два взаимных якорных `it` — `selfSourceAnchorSuite`).
  */
-const SELF_SOURCE_SKELETON_HASH = '75e754fd55cc3c01';
+const SELF_SOURCE_SKELETON_HASH = '5636b3972cd27518';
 const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: '`${DOCKER_WORKFLOW}: workflow_call и workflow_dispatch с обязательным входом tag`', hash: '2af7a08151ef9b4b' },
   { name: '`${DOCKER_WORKFLOW}: собирает и пушит etn-server и etn-mcp в GHCR и Docker Hub`', hash: '1b8ee1e58180502d' },
@@ -1237,7 +1343,8 @@ const SELF_SOURCE_ANCHORS: ReadonlyArray<{ name: string; hash: string }> = [
   { name: '`${RELEASE_WORKFLOW}: джоба docker-image вызывает reusable workflow с тегом релиза`', hash: 'fb035febb7233e9f' },
   { name: '`${RELEASE_WORKFLOW}: publish зависит от docker-image`', hash: 'b1345bbe2b98f89d' },
   { name: '`${DOCKERFILE}: две цели — HTTP-сервер и MCP stdio через общий cli.js mcp`', hash: '1fe75610aa0c43f0' },
-  { name: '`${DOCKERFILE}: метки OCI из build-args, MCP-метка только у stdio-образа`', hash: '45862cfe5d60b4ce' },
+  { name: '`${DOCKERFILE}: метки OCI из build-args, MCP-метка только у stdio-образа`', hash: 'f13f43a2ac183722' },
+  { name: '`${DOCKERFILE}: multi-arch без QEMU — RUN только на BUILDPLATFORM, целевые стадии без RUN`', hash: '2c69d1fa2427f4b1' },
   { name: 'метаданные образов совпадают с серверным кодом и манифестами', hash: '945340f82b0438be' },
   { name: 'локальный сборщик: цель обязательна, пуша нет, метки из общего расчёта', hash: '427a43b5f48be9bd' },
   { name: 'docker-compose.yml собирает HTTP-цель, а не последнюю стадию', hash: 'd7304c140990f045' },
