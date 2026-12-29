@@ -11,7 +11,10 @@
  * ширины — зона иконки, иконка 0.4 высоты, паддинги пропорциональны высоте,
  * кегль надписи 12…64 растёт, пока полный текст влезает в зону надписи
  * (`cloudFillMetrics`); экранная толщина связи ограничена половиной высоты
- * меньшего облачка на концах (`linkScreenWidthPx`);
+ * меньшего облачка на концах (`linkScreenWidthPx`); волна 31, 29.12.2026
+ * (ошибка 132656d4) — стрелки и обрезка линий упираются в контур пилюли
+ * облачка (`linkEndpointClearance`: скругление = половина высоты), а не в
+ * невидимый прямоугольник;
  * ревизия 5, 24.12.2026 — вес = размер виден: ширина `40 + степень·14` (кап 220),
  * высота 0.5 ширины (Москва-10 ≈ 180×90, Аптека-3 ≈ 82×41), размеры и физика —
  * штатная симуляция драга без lerp-вмешательства (буст пружин перетаскиваемой
@@ -37,6 +40,10 @@
  *  - экранная толщина связи (`linkScreenWidthPx`, волна 25): минимум из
  *    толщины по свойствам связи и половины высоты меньшего облачка на концах,
  *    не ниже 1 CSS px — линия не толще облачка на близком плане;
+ *  - конец связи (стрелка и обрезка линии, `linkEndpointClearance`, волна 31):
+ *    расстояние от центра облачка до его контура вдоль луча — скруглённый
+ *    прямоугольник-пилюля (радиус скругления `cloudCornerRadius`) или круг
+ *    технической точки; точки входа связей ложатся веером по дуге;
  *  - два профиля детализации по зуму с плавным переходом (`cloudDetailFactor`):
  *    мини-облачко (без иконки/текста внутри, имя сверху) до 48 CSS px ширины,
  *    обычное облачко (иконка + текст внутри) от 112 CSS px;
@@ -395,6 +402,67 @@ export function cloudSize(degree: number, highlighted: boolean): CloudSize {
 export function cloudCornerRadius(height: number): number {
   if (!(height > 0)) return 0;
   return height / 2;
+}
+
+/** Габариты конца связи для стрелки и обрезки линии (графовые единицы, волна 31). */
+export interface LinkEndpointShape {
+  /** Полуширина/полувысота облачка; `radius > 0` — круг технической точки. */
+  halfWidth: number;
+  halfHeight: number;
+  /** Радиус технической точки (режим «points»); 0 — облачко-пилюля. */
+  radius: number;
+  /** Радиус скругления контура облачка (`cloudCornerRadius`, половина высоты); 0 — прямоугольник. */
+  cornerRadius: number;
+}
+
+/**
+ * Расстояние от центра конца связи до его контура вдоль единичного
+ * направления `(ux, uy)` (волна 31, ошибка 132656d4): стрелки и обрезка линии
+ * упираются в контур пилюли облачка, а не в невидимый прямоугольник.
+ * Техническая точка (`radius > 0`) — её радиус; скруглённый контур облачка
+ * (радиус скругления `cornerRadius` = половина высоты, `cloudCornerRadius`) —
+ * луч упирается в прямой участок стороны или в дугу углового скругления
+ * (решение `|t·p − (ax, ay)| = r`); `cornerRadius = 0` — прежняя прямоугольная
+ * отсечка. Точки входа разных связей ложатся веером по дуге контура. Чистая
+ * функция O(1) на конец связи — замена прямоугольной формуле той же стоимости;
+ * общая для стрелок (`arrowHeadGeometry`) и подсветки линии (`paintHighlightLine`).
+ */
+export function linkEndpointClearance(
+  shape: LinkEndpointShape,
+  ux: number,
+  uy: number,
+): number {
+  if (shape.radius > 0) return shape.radius;
+  const len = Math.hypot(ux, uy);
+  if (!(len > 0) || !Number.isFinite(len)) return 0;
+  const px = Math.abs(ux) / len;
+  const py = Math.abs(uy) / len;
+  const hw = Number.isFinite(shape.halfWidth) && shape.halfWidth > 0 ? shape.halfWidth : 0;
+  const hh = Number.isFinite(shape.halfHeight) && shape.halfHeight > 0 ? shape.halfHeight : 0;
+  if (!(hw > 0) && !(hh > 0)) return 0;
+  // Прямой участок стороны: пересечение луча с габаритным прямоугольником.
+  const tx = px > 1e-9 ? hw / px : Number.POSITIVE_INFINITY;
+  const ty = py > 1e-9 ? hh / py : Number.POSITIVE_INFINITY;
+  const tSide = Math.min(tx, ty);
+  const maxRadius = Math.min(hw, hh);
+  const r =
+    Number.isFinite(shape.cornerRadius) && shape.cornerRadius > 0
+      ? Math.min(shape.cornerRadius, maxRadius)
+      : 0;
+  if (!(r > 0)) {
+    return Number.isFinite(tSide) ? tSide : 0;
+  }
+  const ax = hw - r;
+  const ay = hh - r;
+  // Луч выходит через прямой участок стороны, а не через дугу скругления.
+  if (tSide * px <= ax + 1e-9 || tSide * py <= ay + 1e-9) {
+    return Number.isFinite(tSide) ? tSide : 0;
+  }
+  // Дуга углового скругления: |t·p − (ax, ay)| = r, положительный корень.
+  const b = ax * px + ay * py;
+  const disc = b * b - (ax * ax + ay * ay - r * r);
+  if (!(disc >= 0)) return Number.isFinite(tSide) ? tSide : 0;
+  return b + Math.sqrt(disc);
 }
 
 /**
